@@ -1723,3 +1723,8 @@ reply — no mocks, no page errors.
 - Canvas interactions use the existing sandbox bridge: `window.openroom.emit(event, payload)` is caught from the canvas iframe and queued as `[Canvas interaction] ...` for the model, so choosing options/prototypes can drive the next response.
 - Updated the canvas tool/system prompt to describe the persistent draggable window, versions, image URLs, and `window.openroom.emit`.
 - Verified at 390×844 with a mocked model: window 361×525 at x=16/y=133, header drag moved it, an in-canvas button triggered a `[Canvas interaction]` model call, download produced `Canvas-1.html`, history rendered, and no page errors. Tests/lint/build pass.
+
+## 60. Work log — canvas desktop icon + Audrey menu
+
+- Replaced the chat-header canvas button with a **Canvas desktop icon** (special app id 19, not an AppWindow route). It dispatches `openroom-open-canvas`; ChatPanel can render the canvas window even when the chat panel is hidden, so the icon works from the mobile desktop. With no saved canvas it opens a simple placeholder.
+- Audrey’s desktop instructions now require a chalkboard menu whose items call `window.openroom.emit("menu_choice", { item, price })`; her next response reacts to the `[Canvas interaction]` and can update the canvas. Added defaults migration v5 to apply the instruction to existing Audrey installs.

@@ -614,6 +614,24 @@ const ChatPanel: React.FC<{
     [openCanvas],
   );
 
+  useEffect(() => {
+    const handler = () => {
+      const latest = canvas ?? canvasHistory[0];
+      if (latest) {
+        if (!canvas) setCanvas(latest);
+        centerCanvas();
+        setCanvasOpen(true);
+        return;
+      }
+      openCanvas({
+        title: 'Canvas',
+        html: '<html><body style="margin:0;background:#15161a;color:#cfd3dc;font:14px system-ui;display:flex;align-items:center;justify-content:center;height:100vh;text-align:center;padding:24px;box-sizing:border-box">No canvas yet. Ask the character to show you something.</body></html>',
+      });
+    };
+    window.addEventListener('openroom-open-canvas', handler);
+    return () => window.removeEventListener('openroom-open-canvas', handler);
+  }, [canvas, canvasHistory, centerCanvas, openCanvas]);
+
   const handleDeleteCanvas = useCallback(
     (id: string) => {
       const entries = deleteCanvasEntry(character.id, id);
@@ -2287,7 +2305,86 @@ const ChatPanel: React.FC<{
   const effectiveBubbleOpacity =
     bubbleBlur > 0 ? Math.min(bubbleOpacity, Math.max(15, 100 - bubbleBlur * 1.5)) : bubbleOpacity;
 
-  if (!visible) return null;
+  const canvasNode =
+    canvas && canvasOpen ? (
+      <div
+        className={styles.canvasWindow}
+        style={{
+          left: canvasPos.x,
+          top: canvasPos.y,
+          width: canvasDimensions().width,
+          height: canvasDimensions().height,
+        }}
+        data-testid="canvas-window"
+      >
+        <div className={styles.canvasHeader} onPointerDown={handleCanvasDragStart}>
+          <button
+            className={styles.canvasIconBtn}
+            onClick={() => setShowCanvasHistory((v) => !v)}
+            title="Canvas history"
+            data-testid="canvas-menu"
+          >
+            <Menu size={15} />
+          </button>
+          <span className={styles.canvasTitle}>{canvas.title}</span>
+          <button
+            className={styles.canvasIconBtn}
+            onClick={downloadCanvas}
+            title="Download HTML"
+            data-testid="canvas-download"
+          >
+            <Download size={15} />
+          </button>
+          <button
+            className={styles.canvasClose}
+            onClick={() => setCanvasOpen(false)}
+            title="Close canvas"
+            data-testid="canvas-close"
+          >
+            <X size={16} />
+          </button>
+        </div>
+        {showCanvasHistory && (
+          <div className={styles.canvasHistoryList} data-testid="canvas-history">
+            {canvasHistory.length === 0 && (
+              <div className={styles.canvasHistoryEmpty}>No saved canvases</div>
+            )}
+            {canvasHistory.map((entry) => (
+              <div key={entry.id} className={styles.canvasHistoryRow}>
+                <button
+                  className={`${styles.canvasHistoryItem} ${
+                    entry.id === canvas.id ? styles.canvasHistoryActive : ''
+                  }`}
+                  onClick={() => selectCanvasEntry(entry)}
+                >
+                  <span className={styles.canvasHistoryTitle}>{entry.title}</span>
+                  <span className={styles.canvasHistoryDate}>
+                    {new Date(entry.updatedAt).toLocaleString()}
+                  </span>
+                </button>
+                <button
+                  className={styles.canvasHistoryDelete}
+                  onClick={() => handleDeleteCanvas(entry.id)}
+                  title="Delete canvas"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        <iframe
+          ref={canvasIframeRef}
+          className={styles.canvasFrame}
+          title={canvas.title}
+          srcDoc={SANDBOX_BRIDGE + canvas.html}
+          sandbox="allow-scripts allow-forms allow-modals"
+          data-testid="canvas-frame"
+        />
+      </div>
+    ) : null;
+
+  if (!visible) return <>{canvasNode}</>;
 
   return (
     <>
@@ -2336,25 +2433,6 @@ const ChatPanel: React.FC<{
             >
               <List size={16} />
             </button>
-            {canvasHistory.length > 0 && (
-              <button
-                className={styles.iconBtn}
-                onClick={() => {
-                  const latest = canvas ?? canvasHistory[0];
-                  if (!latest) return;
-                  if (!canvas) {
-                    setCanvas(latest);
-                    centerCanvas();
-                  }
-                  setCanvasOpen(true);
-                  setShowCanvasHistory(true);
-                }}
-                title="Canvases"
-                data-testid="canvas-history-toggle"
-              >
-                <Menu size={16} />
-              </button>
-            )}
             <div
               className={styles.headerLeft}
               onClick={() => setShowCharacterPanel(true)}
@@ -2625,83 +2703,7 @@ const ChatPanel: React.FC<{
         </div>
       </div>
 
-      {canvas && canvasOpen && (
-        <div
-          className={styles.canvasWindow}
-          style={{
-            left: canvasPos.x,
-            top: canvasPos.y,
-            width: canvasDimensions().width,
-            height: canvasDimensions().height,
-          }}
-          data-testid="canvas-window"
-        >
-          <div className={styles.canvasHeader} onPointerDown={handleCanvasDragStart}>
-            <button
-              className={styles.canvasIconBtn}
-              onClick={() => setShowCanvasHistory((v) => !v)}
-              title="Canvas history"
-              data-testid="canvas-menu"
-            >
-              <Menu size={15} />
-            </button>
-            <span className={styles.canvasTitle}>{canvas.title}</span>
-            <button
-              className={styles.canvasIconBtn}
-              onClick={downloadCanvas}
-              title="Download HTML"
-              data-testid="canvas-download"
-            >
-              <Download size={15} />
-            </button>
-            <button
-              className={styles.canvasClose}
-              onClick={() => setCanvasOpen(false)}
-              title="Close canvas"
-              data-testid="canvas-close"
-            >
-              <X size={16} />
-            </button>
-          </div>
-          {showCanvasHistory && (
-            <div className={styles.canvasHistoryList} data-testid="canvas-history">
-              {canvasHistory.length === 0 && (
-                <div className={styles.canvasHistoryEmpty}>No saved canvases</div>
-              )}
-              {canvasHistory.map((entry) => (
-                <div key={entry.id} className={styles.canvasHistoryRow}>
-                  <button
-                    className={`${styles.canvasHistoryItem} ${
-                      entry.id === canvas.id ? styles.canvasHistoryActive : ''
-                    }`}
-                    onClick={() => selectCanvasEntry(entry)}
-                  >
-                    <span className={styles.canvasHistoryTitle}>{entry.title}</span>
-                    <span className={styles.canvasHistoryDate}>
-                      {new Date(entry.updatedAt).toLocaleString()}
-                    </span>
-                  </button>
-                  <button
-                    className={styles.canvasHistoryDelete}
-                    onClick={() => handleDeleteCanvas(entry.id)}
-                    title="Delete canvas"
-                  >
-                    <X size={12} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-          <iframe
-            ref={canvasIframeRef}
-            className={styles.canvasFrame}
-            title={canvas.title}
-            srcDoc={SANDBOX_BRIDGE + canvas.html}
-            sandbox="allow-scripts allow-forms allow-modals"
-            data-testid="canvas-frame"
-          />
-        </div>
-      )}
+      {canvasNode}
 
       {showChatList && (
         <div className={styles.chatListOverlay} onClick={() => setShowChatList(false)}>

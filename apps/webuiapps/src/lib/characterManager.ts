@@ -208,10 +208,10 @@ export const DEFAULT_COLLECTION: CharacterCollection = {
     [DEFAULT_CHARACTER_ID]: DEFAULT_CHARACTER,
     [DEFAULT_AUDREY.id]: DEFAULT_AUDREY,
   },
-  defaultsVersion: 4,
+  defaultsVersion: 5,
 };
 
-const DEFAULTS_VERSION = 4;
+const DEFAULTS_VERSION = 5;
 
 /**
  * Add bundled defaults that were introduced after a collection was created and
@@ -272,6 +272,14 @@ export function migrateDefaultCharacters(collection: CharacterCollection): Chara
     if (items.audrey) {
       items.audrey = { ...items.audrey, mod_id: null };
     }
+  }
+
+  // v5: Audrey's canvas instructions include the clickable cafe menu.
+  if (version < 5 && items.audrey) {
+    items.audrey = {
+      ...items.audrey,
+      desktop_instructions: DEFAULT_AUDREY.desktop_instructions,
+    };
   }
 
   // Audrey becomes the default when the current selection is still a bundled default.

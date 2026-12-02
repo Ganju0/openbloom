@@ -21,6 +21,7 @@ import {
   Radio,
   Sparkles,
   Video,
+  PanelTop,
   VideoOff,
   Plus,
   X,
@@ -113,6 +114,7 @@ const ICON_MAP: Record<string, LucideIcon> = {
 };
 
 const SETTINGS_APP_ID = 18;
+const CANVAS_APP_ID = 19;
 
 const DESKTOP_APPS = getDesktopApps().map((app) => ({
   ...app,
@@ -402,6 +404,14 @@ const Shell: React.FC = () => {
             color: '#5b8def',
             IconComp: Globe,
           })),
+        {
+          appId: CANVAS_APP_ID,
+          appName: 'canvas',
+          displayName: 'Canvas',
+          icon: 'PanelTop',
+          color: '#38bdf8',
+          IconComp: PanelTop,
+        },
       ].filter((app) => !activeCharacter.disabled_apps?.includes(String(app.appId))),
     [sandboxApps, activeCharacter],
   );
@@ -584,7 +594,11 @@ const Shell: React.FC = () => {
               className={styles.appIcon}
               data-testid={`app-icon-${app.appId}`}
               onClick={() => {
-                openWindow(app.appId);
+                if (app.appId === CANVAS_APP_ID) {
+                  window.dispatchEvent(new Event('openroom-open-canvas'));
+                } else {
+                  openWindow(app.appId);
+                }
                 reportUserOsAction('OPEN_APP', { app_id: String(app.appId) });
               }}
               title={`Open ${app.displayName}`}
