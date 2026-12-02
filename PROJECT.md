@@ -1661,3 +1661,10 @@ reply — no mocks, no page errors.
 - ChatPanel resolves the active mod from the character (`characterModEntry`) instead of the global active mod. `modManager` is recreated on character/mod change and is `null` when the character has no mod.
 - When `modManager` is null: no stage reminder in the system prompt, no centered stage indicator, and no Story Mods entry point. Prologue/greeting fallback and opening replies use the character's mod only.
 - Verified at 390×844: Audrey header is just “Audrey” with zero stage elements; Aoi shows “Stage 1/4”; a custom character with no `mod_id` shows no stage. No page errors. 162 tests, lint 0 errors, build succeeds.
+
+## 49. Work log — mobile appearance sliders + Settings minimize
+
+- **Slider stability.** Chat background transparency/blur now keep local slider state and debounce character writes by 80 ms (immediate commit on pointer-up), instead of writing the full character collection on every range tick. Background blur is capped at 20px on mobile to reduce full-screen `backdrop-filter` repaint pressure. Appearance labels still update live.
+- **Settings updates.** The Settings app no longer dispatches character updates from inside a state updater; it computes the updated collection once, then saves/dispatches, avoiding repeated cross-window updates during a drag.
+- **Home behavior.** Verified the Settings app is a normal window: mobile Home minimizes it (window count 0/not visible), and tapping the gear restores the same window. Desktop leaves it open as a normal window.
+- Verified at 390×844 with rapid transparency/blur changes: no page errors or console errors, Settings remains alive, Home minimizes and gear reopens it. 162 tests, lint 0 errors, build succeeds.

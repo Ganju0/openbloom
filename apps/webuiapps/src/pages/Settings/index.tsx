@@ -45,19 +45,20 @@ const Settings: React.FC = () => {
       .catch(() => {});
   }, []);
 
-  const updateCharacter = useCallback((patch: Partial<typeof character>) => {
-    setCollection((prev) => {
-      const active = prev.items[prev.activeId];
-      if (!active) return prev;
+  const updateCharacter = useCallback(
+    (patch: Partial<typeof character>) => {
+      const active = collection.items[collection.activeId];
+      if (!active) return;
       const updated: CharacterCollection = {
-        ...prev,
-        items: { ...prev.items, [active.id]: { ...active, ...patch } },
+        ...collection,
+        items: { ...collection.items, [active.id]: { ...active, ...patch } },
       };
+      setCollection(updated);
       void saveCharacterCollection(updated);
       window.dispatchEvent(new CustomEvent('openroom-character-changed', { detail: updated }));
-      return updated;
-    });
-  }, []);
+    },
+    [collection],
+  );
 
   const saveGlobal = useCallback((next: LLMConfig, nextImage: ImageGenConfig | null) => {
     setConfig(next);

@@ -2132,7 +2132,7 @@ const ChatPanel: React.FC<{
             '--chat-scrim': String(chatScrim),
             '--chat-scrim-mid': String(chatScrim * 0.8),
             '--chat-scrim-top': String(chatScrim * 0.4),
-            '--chat-blur': `${Math.max(0, Math.min(30, character.chat_blur ?? 10))}px`,
+            '--chat-blur': `${Math.max(0, Math.min(20, character.chat_blur ?? 10))}px`,
             '--bubble-opacity': `${Math.max(0, Math.min(100, character.bubble_opacity ?? 100))}%`,
             '--bubble-blur': `${Math.max(0, Math.min(30, character.bubble_blur ?? 0))}px`,
           } as React.CSSProperties
@@ -2678,6 +2678,30 @@ const ChatSettingsModal: React.FC<{
   embedded = false,
 }) => {
   const [tab, setTab] = useState<'chat' | 'samplers' | 'appearance' | 'apps' | 'global'>('chat');
+  const [bgTransparency, setBgTransparency] = useState(character.chat_transparency ?? 0);
+  const [bgBlur, setBgBlur] = useState(character.chat_blur ?? 10);
+  const bgTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setBgTransparency(character.chat_transparency ?? 0);
+    setBgBlur(character.chat_blur ?? 10);
+  }, [character.chat_transparency, character.chat_blur]);
+
+  useEffect(
+    () => () => {
+      if (bgTimerRef.current) clearTimeout(bgTimerRef.current);
+    },
+    [],
+  );
+
+  const updateBackground = (patch: { chat_transparency?: number; chat_blur?: number }) => {
+    if (bgTimerRef.current) clearTimeout(bgTimerRef.current);
+    bgTimerRef.current = setTimeout(() => {
+      bgTimerRef.current = null;
+      onUpdate(patch);
+    }, 80);
+  };
+
   const [draft, setDraft] = useState<Record<string, string>>(() =>
     Object.fromEntries(
       SAMPLER_FIELDS.map((f) => [f.key, String(character.sampler_overrides?.[f.key] ?? '')]),
@@ -2807,30 +2831,36 @@ const ChatSettingsModal: React.FC<{
       {tab === 'appearance' && (
         <>
           <div className={styles.field}>
-            <label className={styles.label}>
-              Chat background transparency: {character.chat_transparency ?? 0}%
-            </label>
+            <label className={styles.label}>Chat background transparency: {bgTransparency}%</label>
             <input
               className={styles.rangeInput}
               type="range"
               min={0}
               max={100}
-              value={character.chat_transparency ?? 0}
-              onChange={(e) => onUpdate({ chat_transparency: Number(e.target.value) })}
+              value={bgTransparency}
+              onChange={(e) => {
+                const value = Number(e.target.value);
+                setBgTransparency(value);
+                updateBackground({ chat_transparency: value });
+              }}
+              onPointerUp={() => onUpdate({ chat_transparency: bgTransparency })}
               data-testid="chat-transparency"
             />
           </div>
           <div className={styles.field}>
-            <label className={styles.label}>
-              Chat background blur: {character.chat_blur ?? 10}px
-            </label>
+            <label className={styles.label}>Chat background blur: {bgBlur}px</label>
             <input
               className={styles.rangeInput}
               type="range"
               min={0}
-              max={30}
-              value={character.chat_blur ?? 10}
-              onChange={(e) => onUpdate({ chat_blur: Number(e.target.value) })}
+              max={20}
+              value={bgBlur}
+              onChange={(e) => {
+                const value = Number(e.target.value);
+                setBgBlur(value);
+                updateBackground({ chat_blur: value });
+              }}
+              onPointerUp={() => onUpdate({ chat_blur: bgBlur })}
               data-testid="chat-blur"
             />
           </div>
