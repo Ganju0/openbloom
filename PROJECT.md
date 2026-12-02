@@ -1728,3 +1728,8 @@ reply — no mocks, no page errors.
 
 - Replaced the chat-header canvas button with a **Canvas desktop icon** (special app id 19, not an AppWindow route). It dispatches `openroom-open-canvas`; ChatPanel can render the canvas window even when the chat panel is hidden, so the icon works from the mobile desktop. With no saved canvas it opens a simple placeholder.
 - Audrey’s desktop instructions now require a chalkboard menu whose items call `window.openroom.emit("menu_choice", { item, price })`; her next response reacts to the `[Canvas interaction]` and can update the canvas. Added defaults migration v5 to apply the instruction to existing Audrey installs.
+
+## 61. Work log — stop canvas redraws every turn
+
+- Audre's desktop instructions now explicitly say to call `show_canvas` only when the user asks for a visual or the visual content changes; ordinary replies/greetings/acknowledgements must leave the canvas alone. The global canvas prompt/tool description now says the same.
+- Added defaults migration v6 to apply the instruction change to existing Audrey installs.

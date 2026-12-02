@@ -27,7 +27,7 @@ export function getCanvasToolDefinitions(): Array<{
       function: {
         name: TOOL_NAME,
         description:
-          'Show the user a visual on a floating, draggable HTML canvas window. Use it for menus, diagrams, whiteboards, prototypes, images dressed in HTML, or interactive choices. It can look like anything and supports inline CSS/JS. The window stays open after the turn. Previous canvases are saved per character. Interactive controls can call window.openroom.emit("event", payload); that event is sent back to you as a [Canvas interaction] message so you can react. Call show_canvas again with updated HTML to create a new version; use the image URL from generate_image in img/background-image when useful.',
+          'Show the user a visual on a floating, draggable HTML canvas window. Use it for menus, diagrams, whiteboards, prototypes, images dressed in HTML, or interactive choices. It can look like anything and supports inline CSS/JS. The window stays open after the turn. Previous canvases are saved per character. Interactive controls can call window.openroom.emit("event", payload); that event is sent back to you as a [Canvas interaction] message so you can react. Call show_canvas again only when the visual actually changes or the user asks; do not refresh it on ordinary conversational turns. Use the image URL from generate_image in img/background-image when useful.',
         parameters: {
           type: 'object',
           properties: {

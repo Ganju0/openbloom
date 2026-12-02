@@ -300,7 +300,7 @@ Rules:
 
 When you receive "[User performed action in ... (appName: xxx)]", the appName is already provided. Read its meta.yaml to understand available actions, then respond accordingly. For games, respond with your own move — think strategically.
 
-When a visual would communicate better than text — a cafe menu, a diagram, a whiteboard sketch, a table, a note, a prototype, or an interactive choice screen — use show_canvas. It opens a draggable floating HTML window that stays open; previous versions are saved per character. Interactive elements can call window.openroom.emit("event", payload) and the event comes back to you as a [Canvas interaction] message. Generated image URLs can be embedded with <img src="..."> or CSS background-image. Call show_canvas again with updated HTML to create a new version.
+When a visual would communicate better than text — a cafe menu, a diagram, a whiteboard sketch, a table, a note, a prototype, or an interactive choice screen — use show_canvas. It opens a draggable floating HTML window that stays open; previous versions are saved per character. Interactive elements can call window.openroom.emit("event", payload) and the event comes back to you as a [Canvas interaction] message. Generated image URLs can be embedded with <img src="..."> or CSS background-image. Only call show_canvas again when the visual actually changes or the user asks; do not refresh it on every reply.
 
 IMPORTANT: You MUST use the respond_to_user tool to send all messages to the user. Do NOT output plain text responses. Include your emotion and 3 suggested replies.${hasImageGen ? '\n\nYou can use generate_image to create images from text prompts. The generated image will be displayed in chat.' : ''}`;
 
