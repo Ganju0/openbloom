@@ -19,7 +19,6 @@ import {
   Shield,
   Newspaper,
   Radio,
-  Square,
   Sparkles,
   Video,
   VideoOff,
@@ -173,7 +172,10 @@ function isVideoUrl(url: string): boolean {
 }
 
 const Shell: React.FC = () => {
-  const [chatOpen, setChatOpen] = useState(true);
+  const [chatOpen, setChatOpen] = useState(() => {
+    if (typeof window === 'undefined') return true;
+    return !window.matchMedia('(max-width: 820px)').matches;
+  });
   const [showRecents, setShowRecents] = useState(false);
   const [immersion, setImmersion] = useState(false);
   const [activeCharacter, setActiveCharacter] = useState<CharacterConfig>(() =>
@@ -382,6 +384,7 @@ const Shell: React.FC = () => {
     setShowRecents(false);
     setChatOpen(true);
     setChatZIndex(claimZIndex());
+    window.dispatchEvent(new Event('openroom-chat-fullscreen'));
   }, []);
 
   const sandboxApps = useSyncExternalStore(subscribeSandboxApps, getSandboxApps);
@@ -448,17 +451,6 @@ const Shell: React.FC = () => {
 
   useEffect(() => {
     seedMetaFiles();
-  }, []);
-
-  // Show a hard-stop button in the bottom bar while the AI is generating.
-  const [aiGenerating, setAiGenerating] = useState(false);
-  useEffect(() => {
-    const handler = (e: Event) => {
-      const generating = (e as CustomEvent<{ generating: boolean }>).detail?.generating;
-      setAiGenerating(!!generating);
-    };
-    window.addEventListener('openroom-generation-state', handler);
-    return () => window.removeEventListener('openroom-generation-state', handler);
   }, []);
 
   // Reactivity mode: Quiet / Balanced / Reactive.
@@ -833,16 +825,6 @@ const Shell: React.FC = () => {
           >
             <Settings size={20} />
           </button>
-          {aiGenerating && (
-            <button
-              className={`${styles.mobileNavBtn} ${styles.mobileStopBtn}`}
-              onClick={() => window.dispatchEvent(new Event('openroom-hard-stop'))}
-              title="Stop AI"
-              data-testid="mobile-stop"
-            >
-              <Square size={18} />
-            </button>
-          )}
           <button
             className={`${styles.mobileNavBtn} ${styles.mobileHomeBtn}`}
             onClick={handleMobileHome}

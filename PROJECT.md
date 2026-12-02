@@ -1668,3 +1668,10 @@ reply — no mocks, no page errors.
 - **Settings updates.** The Settings app no longer dispatches character updates from inside a state updater; it computes the updated collection once, then saves/dispatches, avoiding repeated cross-window updates during a drag.
 - **Home behavior.** Verified the Settings app is a normal window: mobile Home minimizes it (window count 0/not visible), and tapping the gear restores the same window. Desktop leaves it open as a normal window.
 - Verified at 390×844 with rapid transparency/blur changes: no page errors or console errors, Settings remains alive, Home minimizes and gear reopens it. 162 tests, lint 0 errors, build succeeds.
+
+## 50. Work log — mobile startup, nav stop, safe area
+
+- **Mobile startup.** Mobile now opens on the desktop with chat closed; desktop still opens with chat visible. The Chat nav button opens chat and dispatches `openroom-chat-fullscreen`, so it always returns to full-screen even if the user had resized it, and always raises above app windows.
+- **Bottom stop removed.** Removed the redundant mobile-nav Stop button (it sat in the safe-area zone and could be clipped). Stop remains in the chat header and the input area.
+- **Safe-area gap.** The mobile nav is now `box-sizing: border-box` with height `56px + safe-area-inset-bottom`; chat/AppWindow heights and bottom offsets use the same inset. This prevents the nav/chat from leaving a gap or sliding under the home indicator. Chat bottom and nav top now meet exactly (gap 0 in test).
+- Verified at 390×844: initial chat count 0 with app icons visible; Chat opens at 789px; resizing to 299px then pressing Chat returns to 789px; Home returns to desktop; no nav gap. Tests/lint/build pass.

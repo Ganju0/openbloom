@@ -1166,10 +1166,18 @@ const ChatPanel: React.FC<{
   }, []);
 
   useEffect(() => {
+    const handler = () => setMobileChatFull(true);
+    window.addEventListener('openroom-chat-fullscreen', handler);
+    return () => window.removeEventListener('openroom-chat-fullscreen', handler);
+  }, []);
+
+  useEffect(() => {
     if (isMobile) {
       document.documentElement.style.setProperty(
         '--mobile-chat-h',
-        mobileChatFull ? 'calc(100dvh - 56px)' : `${mobileChatHeight}dvh`,
+        mobileChatFull
+          ? 'calc(100dvh - 56px - env(safe-area-inset-bottom))'
+          : `${mobileChatHeight}dvh`,
       );
     } else {
       document.documentElement.style.removeProperty('--mobile-chat-h');
@@ -2126,7 +2134,9 @@ const ChatPanel: React.FC<{
             ...(zIndex !== null && zIndex !== undefined ? { zIndex } : {}),
             ...(isMobile
               ? {
-                  height: mobileChatFull ? 'calc(100dvh - 56px)' : `${mobileChatHeight}dvh`,
+                  height: mobileChatFull
+                    ? 'calc(100dvh - 56px - env(safe-area-inset-bottom))'
+                    : `${mobileChatHeight}dvh`,
                 }
               : {}),
             '--chat-scrim': String(chatScrim),

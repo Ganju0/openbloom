@@ -141,7 +141,7 @@ const AppWindow: React.FC<Props> = ({ win }) => {
               left: 0,
               top: 0,
               width: '100vw',
-              height: 'calc(100dvh - 56px)',
+              height: 'calc(100dvh - 56px - env(safe-area-inset-bottom))',
               zIndex: win.zIndex,
             }
           : {
