@@ -110,6 +110,9 @@ Section for the user to manually add project notes and change requests.
 | Runtime app registration/icons | Implemented for HTML sandbox (dynamic icons/windows) |
 | Character card import | Implemented: character + card wallpaper + generated palette |
 | Bundled default characters | Aoi + Audrey (Audrey active by default; original card wallpaper; no generated clips) |
+| Card greetings / starting-message swipes | Implemented: imported/edited greetings, new-chat swipe before first user turn |
+| Avatar presentation | Implemented: card-only or emotion-animated (Audrey is card-only) |
+| Mobile presentation | Implemented: portrait wallpaper, transparent bottom-third chat, floating bottom bar, Immersion |
 | Character canvas | Implemented: `show_canvas` centered sandboxed overlay + per-character desktop/canvas instructions |
 | Global system instructions | Implemented: Settings textarea applied to every character (writing style, desktop/canvas conventions) |
 | Built-in codegen loop | Not implemented (HTML tool bypasses it) |
@@ -1525,3 +1528,26 @@ reply — no mocks, no page errors.
   mod stage reminder → built-in tool guide → memories.
 - Verified: the text appears in the outgoing system prompt and survives reload. 161 tests pass,
   lint 0 errors, build succeeds.
+
+## 43. Work log — greetings, static avatars, mobile presentation
+
+- **Greetings:** `CharacterConfig.greetings` stores first + alternate messages. Card import fills them
+  from `firstMessage`/`alternateGreetings`; the character editor has an editable “Starting Messages”
+  field (`---` separates alternates). New chats start on greeting 0 and reuse the existing swipe
+  controls; sending a user turn locks it. Audrey has 3 greetings. An untouched chat that still holds
+  the old mod prologue is replaced with the character greeting on load; chats with user messages are
+  left alone.
+- **Static avatar:** `avatar_mode` (`card` | `animated`) plus editor control. Audrey is `card`, so the
+  avatar side always shows her card and never an emotion video. `defaultsVersion: 3` adds greetings
+  and the card mode to existing Audrey data.
+- **Mobile:** chat panel is now a translucent bottom `34dvh` panel (`min 240px`, gradient scrim) over
+  the portrait wallpaper; avatar side stays hidden. The floating bottom bar is visible while chat is
+  open and floats above the chat at `56px + 34dvh + 10px`. The mobile navigation bar is unchanged.
+- **Immersion:** floating-bottom-bar toggle hides the app icon grid only; not persisted per character.
+- **Stop:** removed the duplicate Stop from the floating bottom bar. Stop remains in the chat
+  header/input and the mobile nav (replacing Back while generating).
+- Verified at 1280×800 and 390×844: card greetings swipe `1/2`, no Aoi prologue, no avatar video for
+  Audrey, mobile chat 288px high at bottom 788, floating bar above it, nav present, Immersion hides
+  the icon grid, no page errors. 161 tests, lint 0 errors, build succeeds.
+- **Still pending:** Auto theme rederive on startup, manual card-import flow (automatic mod still
+  runs), and Studio idle-clip attachment/presentation modes.

@@ -590,7 +590,7 @@
 
   .bottomBar.chatOpen {
     display: flex;
-    bottom: calc(56px + 34dvh + 10px);
+    bottom: calc(56px + var(--mobile-chat-h, 34dvh) + 10px);
     transform: translateX(-50%);
   }
 }
@@ -783,4 +783,10 @@
 
 .desktop.immersion .iconGrid {
   display: none;
+}
+
+@media (max-width: 820px) {
+  .settingsBarBtn {
+    display: none;
+  }
 }

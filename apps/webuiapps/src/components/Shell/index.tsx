@@ -760,6 +760,18 @@ const Shell: React.FC = () => {
         </button>
 
         <button
+          className={`${styles.barBtn} ${styles.settingsBarBtn}`}
+          onClick={() => {
+            setChatOpen(true);
+            window.dispatchEvent(new Event('openroom-open-settings'));
+          }}
+          title="Settings"
+          data-testid="settings-bottom"
+        >
+          <Settings size={16} />
+        </button>
+
+        <button
           className={`${styles.barBtn} ${immersion ? styles.liveOn : styles.liveOff}`}
           onClick={() => setImmersion((v) => !v)}
           title={immersion ? 'Immersion: ON' : 'Immersion: OFF'}

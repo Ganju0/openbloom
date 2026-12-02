@@ -49,6 +49,8 @@ export interface CharacterConfig {
   greetings?: string[];
   /** Whether the avatar may play emotion clips or must stay on the card image. */
   avatar_mode?: 'card' | 'animated';
+  /** Mobile chat transparency, 0 (opaque scrim) to 100 (fully transparent). */
+  chat_transparency?: number;
   character_emotion_list: readonly string[];
   character_meta_info?: CharacterMetaInfo;
   /** Theme preset id (see lib/themes.ts) or a generated palette id. */

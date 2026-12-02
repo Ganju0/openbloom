@@ -130,3 +130,12 @@ Isolated HOME, real llama-swap `Hy4-flash-EXL3` and real ComfyUI `:8189`, no moc
 - Mobile 390×844: transparent chat panel 288px high at bottom 788; floating bottom bar above it;
   mobile nav present; Immersion hid the icon grid.
 - Floating duplicate Stop removed; mobile nav Stop remains while generating.
+
+## Chat settings / mobile controls / canvas reopen
+
+- Top Settings/Reset/Clear removed; bottom Settings and drawer Clear/Reset present.
+- `{character}'s Chat Settings` full-screen on mobile (390×844), Cancel works, transparency 100%
+  sets scrim to 0.
+- Chat drag handle resized 288→412px; Maximize reached 659px; bottom bar follows.
+- Card-only character hides the avatar panel (no duplicate card).
+- Canvas close minimizes; header reopen button restores the sandboxed canvas.

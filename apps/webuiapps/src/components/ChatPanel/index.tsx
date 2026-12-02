@@ -1,8 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback, memo } from 'react';
 import {
-  Settings,
   Trash2,
-  RotateCcw,
   Minus,
   Maximize2,
   ChevronDown,
@@ -16,6 +14,7 @@ import {
   Plus,
   X,
   Upload,
+  PanelTop,
 } from 'lucide-react';
 import {
   chat,
@@ -83,6 +82,7 @@ import {
 } from '@/lib/canvasTools';
 import { SANDBOX_BRIDGE } from '@/lib/sandboxBridge';
 import { getH3EditToolDefinitions, isH3EditTool, executeH3EditTool } from '@/lib/h3EditTools';
+import { useIsMobile } from '@/lib/useIsMobile';
 import { loadModelParams, saveModelParams } from '@/lib/backend/modelParams';
 import {
   loadChatHistorySync,
@@ -518,10 +518,13 @@ const ChatPanel: React.FC<{
   }, []);
 
   // Chat state — initialized from session-scoped cache
+  const isMobile = useIsMobile();
+  const [mobileChatHeight, setMobileChatHeight] = useState(34);
   const [chatIndex, setChatIndex] = useState<ChatEntry[]>([]);
   const [activeChatId, setActiveChatId] = useState('');
   const [showChatList, setShowChatList] = useState(false);
   const [canvas, setCanvas] = useState<CanvasPayload | null>(null);
+  const [canvasOpen, setCanvasOpen] = useState(false);
   const [chatImportError, setChatImportError] = useState<string | null>(null);
   const [chatSearch, setChatSearch] = useState('');
   const [swipeState, setSwipeState] = useState<ChatSwipe | null>(null);
@@ -640,6 +643,7 @@ const ChatPanel: React.FC<{
     setSuggestedReplies(openingReplies?.length ? openingReplies.map((r) => r.reply_text) : []);
     setSwipeState(lines.length > 1 ? { historyIndex: 0, index: 0, contents: lines } : null);
     setCanvas(null);
+    setCanvasOpen(false);
     setCurrentEmotion(undefined);
   }, [modCollection, character]);
 
@@ -650,6 +654,7 @@ const ChatPanel: React.FC<{
     setChatIndex([]);
     setSwipeState(null);
     setCanvas(null);
+    setCanvasOpen(false);
     (async () => {
       const index = await ensureChatIndex(sessionPath);
       if (cancelled) return;
@@ -1058,6 +1063,51 @@ const ChatPanel: React.FC<{
     },
     [loading, persistCurrentChat, sessionPath, applySnapshot],
   );
+
+  const updateActiveCharacter = useCallback((patch: Partial<CharacterConfig>) => {
+    setCharCollection((prev) => {
+      const active = prev.items[prev.activeId];
+      if (!active) return prev;
+      const updated = {
+        ...prev,
+        items: { ...prev.items, [active.id]: { ...active, ...patch } },
+      };
+      saveCharacterCollection(updated);
+      return updated;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (isMobile) {
+      document.documentElement.style.setProperty('--mobile-chat-h', `${mobileChatHeight}dvh`);
+    } else {
+      document.documentElement.style.removeProperty('--mobile-chat-h');
+    }
+  }, [isMobile, mobileChatHeight]);
+
+  const handleChatDragStart = useCallback(
+    (e: React.PointerEvent) => {
+      if (!isMobile) return;
+      e.preventDefault();
+      const startY = e.clientY;
+      const startH = mobileChatHeight;
+      const onMove = (ev: PointerEvent) => {
+        const delta = ((startY - ev.clientY) / window.innerHeight) * 100;
+        setMobileChatHeight(Math.max(20, Math.min(78, startH + delta)));
+      };
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    },
+    [isMobile, mobileChatHeight],
+  );
+
+  const toggleChatMax = useCallback(() => {
+    setMobileChatHeight((h) => (h > 60 ? 34 : 78));
+  }, []);
 
   const addMessage = useCallback((msg: CharacterDisplayMessage) => {
     setMessages((prev) => [...prev, msg]);
@@ -1668,6 +1718,7 @@ const ChatPanel: React.FC<{
           try {
             const payload = parseCanvasArgs(params as Record<string, string>);
             setCanvas(payload);
+            setCanvasOpen(true);
             currentMessages = [
               ...currentMessages,
               { role: 'tool', content: 'success: canvas shown to the user', tool_call_id: tc.id },
@@ -1915,17 +1966,34 @@ const ChatPanel: React.FC<{
 
   const lastAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
   const lastHistoryAssistant = chatHistory.map((m) => m.role).lastIndexOf('assistant');
+  const chatTransparency = Math.max(0, Math.min(100, character.chat_transparency ?? 0));
+  const chatScrim = (1 - chatTransparency / 100) * 0.94;
 
   if (!visible) return null;
 
   return (
     <>
       <div
-        className={styles.panel}
+        className={`${styles.panel} ${character.avatar_mode === 'card' ? styles.cardOnly : ''}`}
         data-testid="chat-panel"
-        style={zIndex !== null && zIndex !== undefined ? { zIndex } : undefined}
+        style={
+          {
+            ...(zIndex !== null && zIndex !== undefined ? { zIndex } : {}),
+            ...(isMobile ? { height: `${mobileChatHeight}dvh` } : {}),
+            '--chat-scrim': String(chatScrim),
+            '--chat-scrim-mid': String(chatScrim * 0.8),
+            '--chat-scrim-top': String(chatScrim * 0.4),
+          } as React.CSSProperties
+        }
         onMouseDown={onFocus}
       >
+        {isMobile && (
+          <div
+            className={styles.chatDragHandle}
+            onPointerDown={handleChatDragStart}
+            data-testid="chat-drag-handle"
+          />
+        )}
         {/* Left: Character Avatar */}
         <div className={styles.avatarSide}>
           <CharacterAvatar
@@ -1995,14 +2063,6 @@ const ChatPanel: React.FC<{
               </button>
               <button
                 className={styles.iconBtn}
-                onClick={handleResetSession}
-                title="Reset session"
-                data-testid="reset-session"
-              >
-                <RotateCcw size={16} />
-              </button>
-              <button
-                className={styles.iconBtn}
                 onClick={() => setShowChatList(true)}
                 title="Chats"
                 data-testid="chat-list-toggle"
@@ -2017,26 +2077,25 @@ const ChatPanel: React.FC<{
               >
                 <Download size={16} />
               </button>
-              <button
-                className={styles.iconBtn}
-                onClick={handleClearHistory}
-                title="Clear chat"
-                data-testid="clear-chat"
-              >
-                <Trash2 size={16} />
-              </button>
-              <button
-                className={styles.iconBtn}
-                onClick={() => setShowSettings(true)}
-                title="Settings"
-                data-testid="settings-btn"
-              >
-                <Settings size={16} />
-              </button>
+              {canvas && !canvasOpen && (
+                <button
+                  className={styles.iconBtn}
+                  onClick={() => setCanvasOpen(true)}
+                  title="Reopen canvas"
+                  data-testid="canvas-reopen"
+                >
+                  <PanelTop size={16} />
+                </button>
+              )}
               <button className={styles.iconBtn} onClick={onClose} title="Minimize">
                 <Minus size={16} />
               </button>
-              <button className={styles.iconBtn} title="Maximize">
+              <button
+                className={styles.iconBtn}
+                onClick={isMobile ? toggleChatMax : undefined}
+                title="Maximize chat"
+                data-testid="chat-maximize"
+              >
                 <Maximize2 size={16} />
               </button>
             </div>
@@ -2067,7 +2126,7 @@ const ChatPanel: React.FC<{
               <div className={styles.emptyState}>
                 {hasUsableLLMConfig(config)
                   ? `${character.character_name} is ready to chat...`
-                  : 'Click the gear icon to configure your LLM connection'}
+                  : 'Open settings to configure your LLM connection'}
               </div>
             )}
             {messages.map((msg) => (
@@ -2231,14 +2290,14 @@ const ChatPanel: React.FC<{
         </div>
       </div>
 
-      {canvas && (
-        <div className={styles.canvasOverlay} onClick={() => setCanvas(null)}>
+      {canvas && canvasOpen && (
+        <div className={styles.canvasOverlay} onClick={() => setCanvasOpen(false)}>
           <div className={styles.canvasWindow} onClick={(e) => e.stopPropagation()}>
             <div className={styles.canvasHeader}>
               <span className={styles.canvasTitle}>{canvas.title}</span>
               <button
                 className={styles.canvasClose}
-                onClick={() => setCanvas(null)}
+                onClick={() => setCanvasOpen(false)}
                 title="Close canvas"
                 data-testid="canvas-close"
               >
@@ -2324,6 +2383,28 @@ const ChatPanel: React.FC<{
                 ))}
               {chatIndex.length === 0 && <div className={styles.chatListEmpty}>No chats yet.</div>}
             </div>
+            <div className={styles.chatListFooter}>
+              <button
+                className={styles.chatListFooterBtn}
+                onClick={() => {
+                  handleClearHistory();
+                  setShowChatList(false);
+                }}
+                data-testid="drawer-clear-chat"
+              >
+                <Trash2 size={13} /> Clear chat
+              </button>
+              <button
+                className={styles.chatListFooterDanger}
+                onClick={() => {
+                  handleResetSession();
+                  setShowChatList(false);
+                }}
+                data-testid="drawer-reset-session"
+              >
+                Reset session
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -2332,6 +2413,12 @@ const ChatPanel: React.FC<{
         <SettingsModal
           config={config}
           imageGenConfig={imageGenConfig}
+          character={character}
+          onCharacterUpdate={updateActiveCharacter}
+          onOpenChats={() => {
+            setShowSettings(false);
+            setShowChatList(true);
+          }}
           onSave={(c, igc) => {
             setConfig(c);
             setImageGenConfig(igc);
@@ -2386,9 +2473,12 @@ const ChatPanel: React.FC<{
 const SettingsModal: React.FC<{
   config: LLMConfig | null;
   imageGenConfig: ImageGenConfig | null;
+  character: CharacterConfig;
+  onCharacterUpdate: (patch: Partial<CharacterConfig>) => void;
+  onOpenChats: () => void;
   onSave: (_config: LLMConfig, _igConfig: ImageGenConfig | null) => void;
   onClose: () => void;
-}> = ({ config, imageGenConfig, onSave, onClose }) => {
+}> = ({ config, imageGenConfig, character, onCharacterUpdate, onOpenChats, onSave, onClose }) => {
   // LLM settings
   const [provider, setProvider] = useState<LLMProvider>(config?.provider || 'llama.cpp');
   const [apiKey, setApiKey] = useState(config?.apiKey || '');
@@ -2527,8 +2617,30 @@ const SettingsModal: React.FC<{
   };
 
   return (
-    <div className={styles.overlay} data-testid="settings-overlay">
+    <div className={`${styles.overlay} ${styles.settingsOverlay}`} data-testid="settings-overlay">
       <div className={styles.settingsModal} data-testid="settings-modal">
+        <div className={styles.settingsTitle}>{character.character_name}&apos;s Chat Settings</div>
+
+        <div className={styles.field}>
+          <label className={styles.label}>
+            Chat transparency (mobile): {character.chat_transparency ?? 0}%
+          </label>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={character.chat_transparency ?? 0}
+            onChange={(e) => onCharacterUpdate({ chat_transparency: Number(e.target.value) })}
+            className={styles.rangeInput}
+            data-testid="chat-transparency"
+          />
+          <button type="button" className={styles.settingsChatBtn} onClick={onOpenChats}>
+            Chat &amp; branch management
+          </button>
+        </div>
+
+        <div className={styles.settingsDivider} />
         <div className={styles.settingsTitle}>LLM Settings</div>
 
         <div className={styles.field}>
