@@ -49,7 +49,10 @@ export function isHtmlAppTool(name: string): boolean {
   return name === TOOL_NAME;
 }
 
-export async function executeHtmlAppTool(params: Record<string, string>): Promise<string> {
+export async function executeHtmlAppTool(
+  params: Record<string, string>,
+  characterId?: string,
+): Promise<string> {
   const title = (params.title || '').trim() || 'HTML App';
   const html = params.html || '';
   if (!html.trim()) return 'error: html is empty';
@@ -58,7 +61,7 @@ export async function executeHtmlAppTool(params: Record<string, string>): Promis
   if (!/<(html|body|div|canvas|script)/i.test(html)) {
     return 'error: html does not look like a document';
   }
-  const app = createSandboxApp(title, html);
+  const app = createSandboxApp(title, html, characterId);
   openWindow(app.appId);
   return `success: created "${app.title}" and opened it (appId ${app.appId})`;
 }

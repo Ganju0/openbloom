@@ -60,14 +60,18 @@ export function openWindow(appId: number): void {
   const sandbox = getSandboxApp(appId);
   const size = sandbox ? { width: 900, height: 640 } : getAppDefaultSize(appId);
   const offset = (offsetCounter++ % 5) * 30;
+  const viewportW = typeof window === 'undefined' ? 1280 : window.innerWidth;
+  const viewportH = typeof window === 'undefined' ? 800 : window.innerHeight;
+  const width = Math.min(size.width, Math.max(300, viewportW - 24));
+  const height = Math.min(size.height, Math.max(200, viewportH - 72));
 
   const win: WindowState = {
     appId,
     title: sandbox?.title ?? getAppDisplayName(appId),
-    x: 80 + offset,
-    y: 40 + offset,
-    width: size.width,
-    height: size.height,
+    x: Math.max(8, Math.min(80 + offset, viewportW - width - 16)),
+    y: Math.max(38, Math.min(40 + offset, viewportH - height - 16)),
+    width,
+    height,
     zIndex: ++nextZ,
     minimized: false,
   };

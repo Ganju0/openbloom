@@ -174,6 +174,9 @@ const Shell: React.FC = () => {
   const [chatOpen, setChatOpen] = useState(true);
   const [showRecents, setShowRecents] = useState(false);
   const [immersion, setImmersion] = useState(false);
+  const [activeCharacter, setActiveCharacter] = useState<CharacterConfig>(() =>
+    getActiveCharacter(loadCharacterCollectionSync() ?? DEFAULT_COLLECTION),
+  );
   const isMobile = useIsMobile();
   const [reportEnabled, setReportEnabled] = useState(true);
   const [liveWallpaper, setLiveWallpaper] = useState(false);
@@ -375,18 +378,21 @@ const Shell: React.FC = () => {
 
   const sandboxApps = useSyncExternalStore(subscribeSandboxApps, getSandboxApps);
   const desktopApps = useMemo(
-    () => [
-      ...DESKTOP_APPS,
-      ...sandboxApps.map((app) => ({
-        appId: app.appId,
-        appName: 'html',
-        displayName: app.title,
-        icon: 'Globe',
-        color: '#5b8def',
-        IconComp: Globe,
-      })),
-    ],
-    [sandboxApps],
+    () =>
+      [
+        ...DESKTOP_APPS,
+        ...sandboxApps
+          .filter((app) => !app.characterId || app.characterId === activeCharacter.id)
+          .map((app) => ({
+            appId: app.appId,
+            appName: 'html',
+            displayName: app.title,
+            icon: 'Globe',
+            color: '#5b8def',
+            IconComp: Globe,
+          })),
+      ].filter((app) => !activeCharacter.disabled_apps?.includes(String(app.appId))),
+    [sandboxApps, activeCharacter],
   );
 
   const themeVars = useMemo(() => themeToCssVars(activeTheme), [activeTheme]);
@@ -497,6 +503,7 @@ const Shell: React.FC = () => {
     const apply = (col?: CharacterCollection | null) => {
       const collection = col ?? loadCharacterCollectionSync() ?? DEFAULT_COLLECTION;
       const char = getActiveCharacter(collection);
+      setActiveCharacter(char);
       setActiveTheme(
         char.themePalette
           ? themeFromPalette(char.theme || `custom-${char.id}`, 'From card', char.themePalette)

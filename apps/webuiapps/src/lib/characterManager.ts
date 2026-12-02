@@ -58,6 +58,8 @@ export interface CharacterConfig {
   bubble_blur?: number;
   /** Generate/show starting follow-up suggestions. */
   suggested_replies_enabled?: boolean;
+  /** Desktop app ids hidden for this character. */
+  disabled_apps?: string[];
   /** Wallpaper crop center and zoom (percent / scale). */
   wallpaper_x?: number;
   wallpaper_y?: number;

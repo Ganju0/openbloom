@@ -50,6 +50,7 @@ import {
   getListAppsToolDefinition,
   executeListApps,
   APP_REGISTRY,
+  getDesktopApps,
   loadActionsFromMeta,
 } from '@/lib/appRegistry';
 import { seedMetaFiles } from '@/lib/seedMeta';
@@ -79,6 +80,7 @@ import {
   type CanvasPayload,
 } from '@/lib/canvasTools';
 import { SANDBOX_BRIDGE } from '@/lib/sandboxBridge';
+import { getSandboxApps } from '@/lib/sandboxApps';
 import { getH3EditToolDefinitions, isH3EditTool, executeH3EditTool } from '@/lib/h3EditTools';
 import { useIsMobile } from '@/lib/useIsMobile';
 import { loadModelParams, saveModelParams } from '@/lib/backend/modelParams';
@@ -518,7 +520,7 @@ const ChatPanel: React.FC<{
   // Chat state — initialized from session-scoped cache
   const isMobile = useIsMobile();
   const [mobileChatHeight, setMobileChatHeight] = useState(34);
-  const [mobileChatFull, setMobileChatFull] = useState(false);
+  const [mobileChatFull, setMobileChatFull] = useState(isMobile);
   const [chatIndex, setChatIndex] = useState<ChatEntry[]>([]);
   const [activeChatId, setActiveChatId] = useState('');
   const [showChatList, setShowChatList] = useState(false);
@@ -1857,7 +1859,7 @@ const ChatPanel: React.FC<{
         if (isHtmlAppTool(tc.function.name)) {
           pendingToolCallsRef.current.push('create_html_app');
           try {
-            const result = await executeHtmlAppTool(params as Record<string, string>);
+            const result = await executeHtmlAppTool(params as Record<string, string>, character.id);
             currentMessages = [
               ...currentMessages,
               { role: 'tool', content: result, tool_call_id: tc.id },
@@ -2145,6 +2147,14 @@ const ChatPanel: React.FC<{
             onPointerDown={handleHeaderPointerDown}
             data-testid="chat-header"
           >
+            <button
+              className={styles.iconBtn}
+              onClick={() => setShowChatList(true)}
+              title="Chats"
+              data-testid="chat-list-toggle"
+            >
+              <List size={16} />
+            </button>
             <div
               className={styles.headerLeft}
               onClick={() => setShowCharacterPanel(true)}
@@ -2160,10 +2170,12 @@ const ChatPanel: React.FC<{
               </span>
               <ChevronRight size={14} style={{ color: 'rgba(255,255,255,0.4)' }} />
             </div>
-            <div className={styles.headerActions}>
+            <div className={styles.stageCenter}>
               <div onClick={() => setShowModPanel(true)} style={{ cursor: 'pointer' }}>
                 <StageIndicator modManager={modManager} />
               </div>
+            </div>
+            <div className={styles.headerActions}>
               {loading && (
                 <button
                   className={styles.iconBtn}
@@ -2199,14 +2211,6 @@ const ChatPanel: React.FC<{
                 data-testid="model-thinking-toggle"
               >
                 <Zap size={16} style={{ opacity: modelThinking ? 1 : 0.45 }} />
-              </button>
-              <button
-                className={styles.iconBtn}
-                onClick={() => setShowChatList(true)}
-                title="Chats"
-                data-testid="chat-list-toggle"
-              >
-                <List size={16} />
               </button>
               <button
                 className={styles.iconBtn}
@@ -2655,7 +2659,7 @@ const ChatSettingsModal: React.FC<{
   onSaveGlobal: (_config: LLMConfig, _igConfig: ImageGenConfig | null) => void;
   onClose: () => void;
 }> = ({ character, config, imageGenConfig, onUpdate, onOpenChats, onSaveGlobal, onClose }) => {
-  const [tab, setTab] = useState<'chat' | 'samplers' | 'appearance' | 'global'>('chat');
+  const [tab, setTab] = useState<'chat' | 'samplers' | 'appearance' | 'apps' | 'global'>('chat');
   const [draft, setDraft] = useState<Record<string, string>>(() =>
     Object.fromEntries(
       SAMPLER_FIELDS.map((f) => [f.key, String(character.sampler_overrides?.[f.key] ?? '')]),
@@ -2675,6 +2679,21 @@ const ChatSettingsModal: React.FC<{
       next[key] = num;
     }
     onUpdate({ sampler_overrides: next });
+  };
+
+  const appOptions = [
+    ...getDesktopApps().map((app) => ({ id: String(app.appId), label: app.displayName })),
+    ...getSandboxApps()
+      .filter((app) => !app.characterId || app.characterId === character.id)
+      .map((app) => ({ id: String(app.appId), label: app.title })),
+  ];
+  const disabledApps = character.disabled_apps ?? [];
+  const toggleApp = (id: string, enabled: boolean) => {
+    onUpdate({
+      disabled_apps: enabled
+        ? disabledApps.filter((appId) => appId !== id)
+        : [...new Set([...disabledApps, id])],
+    });
   };
 
   return (
@@ -2706,6 +2725,13 @@ const ChatSettingsModal: React.FC<{
             onClick={() => setTab('appearance')}
           >
             Appearance
+          </button>
+          <button
+            type="button"
+            className={`${styles.settingsTab} ${tab === 'apps' ? styles.settingsTabActive : ''}`}
+            onClick={() => setTab('apps')}
+          >
+            Apps
           </button>
           <button
             type="button"
@@ -2761,7 +2787,7 @@ const ChatSettingsModal: React.FC<{
           <>
             <div className={styles.field}>
               <label className={styles.label}>
-                Chat transparency: {character.chat_transparency ?? 0}%
+                Chat background transparency: {character.chat_transparency ?? 0}%
               </label>
               <input
                 className={styles.rangeInput}
@@ -2774,7 +2800,9 @@ const ChatSettingsModal: React.FC<{
               />
             </div>
             <div className={styles.field}>
-              <label className={styles.label}>Chat blur: {character.chat_blur ?? 10}px</label>
+              <label className={styles.label}>
+                Chat background blur: {character.chat_blur ?? 10}px
+              </label>
               <input
                 className={styles.rangeInput}
                 type="range"
@@ -2864,6 +2892,28 @@ const ChatSettingsModal: React.FC<{
               Reset wallpaper position &amp; zoom
             </button>
           </>
+        )}
+
+        {tab === 'apps' && (
+          <div className={styles.field}>
+            <p className={styles.settingsNote}>
+              Choose which apps appear on this character&apos;s desktop. Generated HTML apps are
+              scoped to the character that created them.
+            </p>
+            <div className={styles.appToggles}>
+              {appOptions.map((app) => (
+                <label key={app.id} className={styles.settingsCheck}>
+                  <input
+                    type="checkbox"
+                    checked={!disabledApps.includes(app.id)}
+                    onChange={(e) => toggleApp(app.id, e.target.checked)}
+                    data-testid={`app-toggle-${app.id}`}
+                  />
+                  {app.label}
+                </label>
+              ))}
+            </div>
+          </div>
         )}
 
         {tab === 'global' && (

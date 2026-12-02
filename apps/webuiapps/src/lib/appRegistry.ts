@@ -139,16 +139,6 @@ const APP_STATIC_REGISTRY: AppStaticDef[] = [
     defaultSize: { width: 700, height: 500 },
   },
   {
-    appId: 14,
-    appName: 'cyberNews',
-    route: '/cyberNews',
-    displayName: 'CyberNews',
-    sourceDir: 'CyberNews',
-    icon: 'Newspaper',
-    color: '#FAEA5F',
-    defaultSize: { width: 1100, height: 750 },
-  },
-  {
     appId: 15,
     appName: 'backend',
     route: '/backend',

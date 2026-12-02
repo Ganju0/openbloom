@@ -108,14 +108,16 @@ Section for the user to manually add project notes and change requests.
 | Global vs character settings | Implemented: LLM provider/model/API key, image gen, model params, post-history, and global instructions are global; chat/branches, samplers, and appearance are per character |
 | Prompt stats / post-history instructions | Implemented (header token estimate; Settings textarea appended after history) |
 | Cloud defaults blank | Partial |
-| Vibe apps from chat | HTML sandbox implemented; compiled React still dev-time; app icons open on a single click |
+| Vibe apps from chat | HTML sandbox implemented; apps are owned by the character that created them, with per-character app hiding; compiled React still dev-time; single-click icons |
 | Runtime app registration/icons | Implemented for HTML sandbox (dynamic icons/windows) |
 | Character card import | Implemented: character + card wallpaper + generated palette |
 | Bundled default characters | Aoi + Audrey (Audrey active by default; original card wallpaper; no generated clips) |
 | Card greetings / starting-message swipes | Implemented: imported/edited greetings, new-chat swipe before first user turn; LLM-generated starting follow-ups with a toggle |
 | Avatar presentation | Implemented: card-only or emotion-animated (Audrey is card-only) |
-| Mobile presentation | Implemented: portrait wallpaper, transparent bottom-third chat, floating bottom bar, Immersion; pull-to-max header drag, transparency + blur, bubble opacity/blur; wallpaper x/y/zoom |
+| Mobile presentation | Implemented: portrait wallpaper, transparent chat, floating bottom bar, Immersion; starts maximized, pull-to-max header drag, fixed-visibility header, transparency + blur, bubble opacity/blur; wallpaper x/y/zoom |
 | Character canvas | Implemented: `show_canvas` centered sandboxed overlay + per-character desktop/canvas instructions; each assistant message and each swipe alternative carries its own canvas, with a **Show canvas** button |
+| App visibility / scoping | Implemented: generated HTML apps carry `characterId`; Chat Settings → Apps hides any desktop app per character; CyberNews removed |
+| llama-swap Backend app | Responsive mobile layout with model-list toggle, scrollable tabs/tables; windows clamp to the viewport |
 | Global system instructions | Implemented: Settings textarea applied to every character (writing style, desktop/canvas conventions) |
 | Built-in codegen loop | Not implemented (HTML tool bypasses it) |
 | One standalone server (no sidecar) | Implemented: one dev process and one production preview process (dist + APIs) |
@@ -1631,3 +1633,13 @@ reply — no mocks, no page errors.
   card-only panel 361px, no Back/language/max buttons, settings first in nav, chat drag 288→789 and
   back to 181, global footer stays at y=733 after scrolling. 161 tests, lint 0 errors, build
   succeeds.
+
+## 46. Work log — locked header, per-character apps, mobile layout
+
+- **Header visibility.** The chat header now uses a fixed 84% background plus `blur(14px)` so it stays legible regardless of chat background transparency. The chat list button is the leftmost header control; the stage indicator moved to the horizontal center of the header. Message action buttons and suggested replies use the bubble opacity/blur variables so they visually track the message bubbles.
+- **Mobile default.** Mobile chat now starts maximized (`100dvh - 56px` above the nav). Pulling the header down restores a smaller size; pulling it to the top maximizes again.
+- **Labels.** Appearance controls are now **Chat background transparency** and **Chat background blur**; message bubble opacity/blur remain separate.
+- **App scoping.** `SandboxApp.characterId` is set when the character creates an HTML app. The desktop only shows apps owned by the active character (legacy owner-less apps remain global), and `CharacterConfig.disabled_apps` hides any app per character. Chat Settings has an **Apps** tab listing built-in and generated apps with checkboxes.
+- **CyberNews removed.** Removed from the static registry, route, and source directory entirely.
+- **llama-swap Backend app.** Added a model-list toggle in the header; list is hidden by default on narrow screens, opens as an overlay drawer, and the stats tabs/table scroll horizontally. Mobile header wraps and the app uses the full window without horizontal document overflow (390px viewport, scrollWidth 390). Windows opened on desktop are clamped to the viewport (900×700 → 876×628).
+- Verified at 390×844 and 900×700: mobile chat starts at 789px, header background is 84% + 14px blur, chat-list button sits 10px from the left edge, CyberNews icon absent, Audrey-owned app visible, Aoi-owned app hidden, legacy app retained, Apps tab lists 14 apps, disabling/enabling Backend removes/restores its icon, model list toggles, no page errors. Tests/lint/build pass.

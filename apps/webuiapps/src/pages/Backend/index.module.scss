@@ -312,3 +312,60 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+@media (max-width: 700px) {
+  .header {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 8px;
+  }
+
+  .title {
+    font-size: $font-size-md;
+  }
+
+  .counts {
+    margin-left: 0;
+    font-size: 10px;
+  }
+
+  .body {
+    position: relative;
+  }
+
+  .listPane {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: min(86vw, 320px);
+    min-width: 0;
+    z-index: 20;
+    box-shadow: 8px 0 24px rgba(0, 0, 0, 0.45);
+  }
+
+  .detailPane {
+    width: 100%;
+  }
+
+  .detailHeader {
+    padding: 6px 8px;
+  }
+
+  .tabs {
+    overflow-x: auto;
+    padding: 4px 8px;
+  }
+
+  .tab {
+    white-space: nowrap;
+  }
+
+  .tabBody {
+    padding: 8px;
+  }
+
+  .table {
+    display: block;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+}

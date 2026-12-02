@@ -26,6 +26,7 @@ import { APP_ID, ActionTypes } from './actions/constants';
 import './i18n';
 import {
   Server,
+  List,
   RefreshCw,
   Play,
   Square,
@@ -75,6 +76,9 @@ const Backend: React.FC = () => {
   const [configPath, setConfigPath] = useState('');
   const [paramsText, setParamsText] = useState('{}');
   const [filter, setFilter] = useState('');
+  const [listOpen, setListOpen] = useState(() =>
+    typeof window === 'undefined' ? true : window.innerWidth > 700,
+  );
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -381,6 +385,15 @@ const Backend: React.FC = () => {
         <button
           type="button"
           className={styles.iconBtn}
+          onClick={() => setListOpen((v) => !v)}
+          title={listOpen ? 'Hide model list' : 'Show model list'}
+          data-testid="backend-models-toggle"
+        >
+          <List size={14} />
+        </button>
+        <button
+          type="button"
+          className={styles.iconBtn}
           onClick={() => {
             reportAction(APP_ID, ActionTypes.REFRESH_MODELS, {});
             void refresh();
@@ -396,8 +409,8 @@ const Backend: React.FC = () => {
 
       {error && <div className={styles.error}>{error}</div>}
 
-      <div className={styles.body}>
-        <aside className={styles.listPane}>
+      <div className={`${styles.body} ${listOpen ? styles.listOpen : ''}`}>
+        <aside className={styles.listPane} style={{ display: listOpen ? undefined : 'none' }}>
           <input
             className={styles.filter}
             value={filter}

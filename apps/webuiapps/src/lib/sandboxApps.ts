@@ -9,6 +9,8 @@ export interface SandboxApp {
   title: string;
   html: string;
   createdAt: number;
+  /** Character that created the app; legacy apps have no owner. */
+  characterId?: string;
 }
 
 const STORAGE_KEY = 'openroom_html_apps';
@@ -62,7 +64,7 @@ export function getSandboxApp(appId: number): SandboxApp | undefined {
   return getSandboxApps().find((a) => a.appId === appId);
 }
 
-export function createSandboxApp(title: string, html: string): SandboxApp {
+export function createSandboxApp(title: string, html: string, characterId?: string): SandboxApp {
   const apps = getSandboxApps();
   const nextAppId = apps.reduce((max, a) => Math.max(max, a.appId), FIRST_APP_ID - 1) + 1;
   const app: SandboxApp = {
@@ -71,6 +73,7 @@ export function createSandboxApp(title: string, html: string): SandboxApp {
     title: title.trim() || 'HTML App',
     html,
     createdAt: Date.now(),
+    characterId,
   };
   cache = [...apps, app];
   persist();
