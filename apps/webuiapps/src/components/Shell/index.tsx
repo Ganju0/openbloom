@@ -31,6 +31,7 @@ import {
   Globe,
   Home,
   Settings,
+  Square,
   Eye,
   EyeOff,
   type LucideIcon,
@@ -384,7 +385,6 @@ const Shell: React.FC = () => {
     setShowRecents(false);
     setChatOpen(true);
     setChatZIndex(claimZIndex());
-    window.dispatchEvent(new Event('openroom-chat-fullscreen'));
   }, []);
 
   const sandboxApps = useSyncExternalStore(subscribeSandboxApps, getSandboxApps);
@@ -451,6 +451,16 @@ const Shell: React.FC = () => {
 
   useEffect(() => {
     seedMetaFiles();
+  }, []);
+
+  const [aiGenerating, setAiGenerating] = useState(false);
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const generating = (e as CustomEvent<{ generating: boolean }>).detail?.generating;
+      setAiGenerating(!!generating);
+    };
+    window.addEventListener('openroom-generation-state', handler);
+    return () => window.removeEventListener('openroom-generation-state', handler);
   }, []);
 
   // Reactivity mode: Quiet / Balanced / Reactive.
@@ -705,9 +715,21 @@ const Shell: React.FC = () => {
 
       <div
         className={`${styles.bottomBar} ${chatOpen ? styles.chatOpen : ''} ${
-          isMobile && windows.some((w) => !w.minimized) ? styles.mobileAppHidden : ''
+          isMobile && windows.some((w) => !w.minimized) && !aiGenerating
+            ? styles.mobileAppHidden
+            : ''
         }`}
       >
+        {aiGenerating && (
+          <button
+            className={`${styles.barBtn} ${styles.stopBarBtn}`}
+            onClick={() => window.dispatchEvent(new Event('openroom-hard-stop'))}
+            title="Stop AI"
+            data-testid="dock-stop"
+          >
+            <Square size={16} />
+          </button>
+        )}
         <button
           className={`${styles.barBtn} ${liveWallpaper ? styles.liveOn : styles.liveOff}`}
           onClick={() => setLiveWallpaper((prev) => !prev)}

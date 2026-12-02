@@ -215,6 +215,23 @@ function getFinishTargetToolDef() {
 // Build system prompt with Character + Mod context
 // ---------------------------------------------------------------------------
 
+const MOBILE_CHAT_SIZE_KEY = 'openroom-mobile-chat-size';
+
+function readMobileChatSize(): { full: boolean; height: number } {
+  try {
+    const raw = localStorage.getItem(MOBILE_CHAT_SIZE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { full?: unknown; height?: unknown };
+      if (typeof parsed.full === 'boolean' && typeof parsed.height === 'number') {
+        return { full: parsed.full, height: parsed.height };
+      }
+    }
+  } catch {
+    // storage unavailable
+  }
+  return { full: true, height: 34 };
+}
+
 function getSeedGreetings(character: CharacterConfig, prologue?: string): string[] {
   const greetings = (character.greetings ?? [])
     .map((g) =>
@@ -529,8 +546,9 @@ const ChatPanel: React.FC<{
 
   // Chat state — initialized from session-scoped cache
   const isMobile = useIsMobile();
-  const [mobileChatHeight, setMobileChatHeight] = useState(34);
-  const [mobileChatFull, setMobileChatFull] = useState(isMobile);
+  const savedMobileChat = readMobileChatSize();
+  const [mobileChatHeight, setMobileChatHeight] = useState(savedMobileChat.height);
+  const [mobileChatFull, setMobileChatFull] = useState(savedMobileChat.full);
   const [chatIndex, setChatIndex] = useState<ChatEntry[]>([]);
   const [activeChatId, setActiveChatId] = useState('');
   const [showChatList, setShowChatList] = useState(false);
@@ -1166,23 +1184,27 @@ const ChatPanel: React.FC<{
   }, []);
 
   useEffect(() => {
-    const handler = () => setMobileChatFull(true);
-    window.addEventListener('openroom-chat-fullscreen', handler);
-    return () => window.removeEventListener('openroom-chat-fullscreen', handler);
-  }, []);
-
-  useEffect(() => {
     if (isMobile) {
       document.documentElement.style.setProperty(
         '--mobile-chat-h',
-        mobileChatFull
-          ? 'calc(100dvh - 56px - env(safe-area-inset-bottom))'
-          : `${mobileChatHeight}dvh`,
+        mobileChatFull ? 'calc(100dvh - 56px)' : `${mobileChatHeight}dvh`,
       );
     } else {
       document.documentElement.style.removeProperty('--mobile-chat-h');
     }
   }, [isMobile, mobileChatHeight, mobileChatFull]);
+
+  useEffect(() => {
+    if (!isMobile) return;
+    try {
+      localStorage.setItem(
+        MOBILE_CHAT_SIZE_KEY,
+        JSON.stringify({ full: mobileChatFull, height: mobileChatHeight }),
+      );
+    } catch {
+      // storage unavailable
+    }
+  }, [isMobile, mobileChatFull, mobileChatHeight]);
 
   const handleChatDragStart = useCallback(
     (e: React.PointerEvent) => {
@@ -2134,9 +2156,7 @@ const ChatPanel: React.FC<{
             ...(zIndex !== null && zIndex !== undefined ? { zIndex } : {}),
             ...(isMobile
               ? {
-                  height: mobileChatFull
-                    ? 'calc(100dvh - 56px - env(safe-area-inset-bottom))'
-                    : `${mobileChatHeight}dvh`,
+                  height: mobileChatFull ? 'calc(100dvh - 56px)' : `${mobileChatHeight}dvh`,
                 }
               : {}),
             '--chat-scrim': String(chatScrim),

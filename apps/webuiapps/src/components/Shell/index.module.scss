@@ -1,5 +1,5 @@
 .shell {
-  height: 100vh;
+  height: 100dvh;
   width: 100vw;
   background-color: var(--cc-bg-2, #121214);
   background-repeat: no-repeat;
@@ -590,7 +590,7 @@
 
   .bottomBar.chatOpen {
     display: flex;
-    bottom: calc(56px + env(safe-area-inset-bottom) + var(--mobile-chat-h, 34dvh) + 10px);
+    bottom: calc(56px + var(--mobile-chat-h, 34dvh) + 10px);
     transform: translateX(-50%);
   }
 }
@@ -598,15 +598,16 @@
 /* ---- Phone navigation ---- */
 .mobileNav {
   box-sizing: border-box;
+  transform: translateZ(0);
   position: fixed;
   left: 0;
   right: 0;
   bottom: 0;
   z-index: 200000;
   display: flex;
-  height: calc(56px + env(safe-area-inset-bottom));
+  height: 56px;
   align-items: center;
-  padding: 0 8px env(safe-area-inset-bottom);
+  padding: 0 8px;
   background: rgba(10, 10, 12, 0.94);
   border-top: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.12);
   backdrop-filter: blur(16px);
@@ -790,4 +791,15 @@
   .settingsBarBtn {
     display: none;
   }
+}
+
+@media (max-width: 820px) {
+  .addBtn {
+    display: none;
+  }
+}
+
+.stopBarBtn {
+  color: var(--cc-danger, #ff3f4d);
+  border-color: rgba(255, 63, 77, 0.45);
 }

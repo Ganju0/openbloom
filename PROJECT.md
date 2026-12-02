@@ -1675,3 +1675,11 @@ reply — no mocks, no page errors.
 - **Bottom stop removed.** Removed the redundant mobile-nav Stop button (it sat in the safe-area zone and could be clipped). Stop remains in the chat header and the input area.
 - **Safe-area gap.** The mobile nav is now `box-sizing: border-box` with height `56px + safe-area-inset-bottom`; chat/AppWindow heights and bottom offsets use the same inset. This prevents the nav/chat from leaving a gap or sliding under the home indicator. Chat bottom and nav top now meet exactly (gap 0 in test).
 - Verified at 390×844: initial chat count 0 with app icons visible; Chat opens at 789px; resizing to 299px then pressing Chat returns to 789px; Home returns to desktop; no nav gap. Tests/lint/build pass.
+
+## 51. Work log — remembered chat size, dock stop, nav height
+
+- **Remembered chat size.** `mobileChatHeight`/`mobileChatFull` persist to `openroom-mobile-chat-size` on every change. Mobile still opens to the desktop, but the Chat button now restores the last size instead of forcing full screen. First visit defaults to full.
+- **Stray plus removed.** The floating upload/plus circle is hidden on mobile.
+- **Dock Stop restored.** The floating dock has a hard Stop button (`dock-stop`) only while generating. On mobile it remains visible above the nav even with an app open, so High/Reactive users can fully stop the turn until sending again.
+- **Nav height correction.** Removed safe-area padding/height from the fixed nav and all chat/AppWindow offsets; the nav is exactly 56px and the chat bottom meets it with gap 0. Kept `100dvh` shell sizing and a translateZ compositing hint.
+- Verified at 390×844: chat size 299px survives reload (279px restored in an earlier run), plus button hidden, dock Stop visible while generating and gone after stopping, chat-to-nav gap 0. Tests/lint/build pass.

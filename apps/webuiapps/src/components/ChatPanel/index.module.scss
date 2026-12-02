@@ -727,7 +727,7 @@
 @media (max-width: 820px) {
   .panel {
     top: auto;
-    bottom: calc(56px + env(safe-area-inset-bottom));
+    bottom: 56px;
     width: 100vw;
     height: var(--mobile-chat-h, 34dvh);
     min-height: 180px;
