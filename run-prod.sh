@@ -12,6 +12,14 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 REPO="$ROOT"
 
+# Optional local overrides (gitignored).
+if [ -f "$REPO/.env.local" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . "$REPO/.env.local"
+  set +a
+fi
+
 export NODE_ENV=production
 export LLAMA_SWAP_URL="${LLAMA_SWAP_URL:-http://127.0.0.1:8888}"
 export COMFY_URL="${COMFY_URL:-http://127.0.0.1:8189}"

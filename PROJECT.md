@@ -1753,3 +1753,8 @@ reply — no mocks, no page errors.
 - The terminal is now **off by default**. `/api/terminal` returns 503 unless `OPENROOM_TERMINAL_ENABLED=1`. Remote clients also require `OPENROOM_TERMINAL_ALLOW_REMOTE=1`; otherwise 403.
 - Terminal UI now shows “Terminal disabled or unavailable on this host” instead of hanging on Connecting when the socket is refused or closes before opening.
 - Added both env flags to the `run.sh` / `run-prod.sh` headers. Remote terminal remains unsafe until authentication exists.
+
+## 66. Work log — local remote-terminal override
+
+- `run.sh` and `run-prod.sh` now source an optional gitignored `.env.local` before applying defaults. Created `.env.local` with `OPENROOM_TERMINAL_ENABLED=1` and `OPENROOM_TERMINAL_ALLOW_REMOTE=1` for this machine's build.
+- The committed defaults remain terminal-off. Restart the dev/prod launcher for the override to take effect. Auth is the next task.
