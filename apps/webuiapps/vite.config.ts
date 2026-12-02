@@ -13,6 +13,7 @@ import { generateLogFileName, createLogMiddleware } from './src/lib/logPlugin';
 import { appGeneratorPlugin } from './src/lib/appGeneratorPlugin';
 import { handleServerRequest } from '../server/src/server.mjs';
 import { attachTerminalServer, getTerminalStatus } from './terminalServer.mjs';
+import { authMiddleware } from './authServer.mjs';
 
 const LLM_CONFIG_FILE = resolve(os.homedir(), '.openroom', 'config.json');
 const SESSIONS_DIR = resolve(os.homedir(), '.openroom', 'sessions');
@@ -309,7 +310,21 @@ function previewApiPlugin(apiPlugins: Plugin[]): Plugin {
   };
 }
 
-/** Local PTY terminal over WebSocket (loopback-only by default). */
+/** Single-user password auth; protects APIs and terminal WebSockets. */
+function authPlugin(): Plugin {
+  const attach = (server: { middlewares?: { use: (handler: any) => void } }) => {
+    server.middlewares?.use((req: any, res: any, next: () => void) => {
+      void authMiddleware(req, res, next);
+    });
+  };
+  return {
+    name: 'openroom-auth',
+    configureServer: attach,
+    configurePreviewServer: attach,
+  } as Plugin;
+}
+
+/** Local PTY terminal over WebSocket (loopback-only by default). */ /** Local PTY terminal over WebSocket (loopback-only by default). */
 function terminalPlugin(): Plugin {
   const attach = (server: {
     httpServer?: { on: unknown } | null;
@@ -593,6 +608,7 @@ const config = ({ mode }: ConfigEnv): UserConfigExport => {
     jsonFilePlugin('mods', '/api/mods', MODS_FILE),
   ];
   const plugins: PluginOption[] = [
+    authPlugin(),
     ...apiPlugins,
     previewApiPlugin(apiPlugins),
     terminalPlugin(),

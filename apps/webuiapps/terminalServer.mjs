@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
+import { isAuthenticatedRequest } from './authServer.mjs';
 
 const attached = new WeakSet();
 
@@ -117,11 +118,9 @@ export function getTerminalStatus(req) {
     reason = 'Terminal disabled on host (set OPENROOM_TERMINAL_ENABLED=1)';
   } else if (!loopback && !allowRemote) {
     reason = 'Remote terminal disabled on host (set OPENROOM_TERMINAL_ALLOW_REMOTE=1)';
-  } else if (
-    !loopback &&
-    allowedIps.length > 0 &&
-    !allowedIps.some((rule) => ipMatches(address, rule))
-  ) {
+  } else if (!loopback && allowedIps.length === 0) {
+    reason = 'Remote terminal requires an IP allowlist entry';
+  } else if (!loopback && !allowedIps.some((rule) => ipMatches(address, rule))) {
     reason = `IP ${address || 'unknown'} is not in the terminal allowlist`;
   } else {
     allowed = true;
@@ -146,6 +145,12 @@ export function attachTerminalServer(httpServer) {
       return;
     }
     if (pathname !== '/api/terminal') return;
+    if (!isAuthenticatedRequest(req)) {
+      console.warn('[terminal] rejected: authentication required', 'client:', clientIp(req));
+      socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
     const status = getTerminalStatus(req);
     if (!status.allowed) {
       console.warn('[terminal] rejected:', status.reason, 'client:', status.address);

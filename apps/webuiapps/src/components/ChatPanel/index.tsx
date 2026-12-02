@@ -3736,7 +3736,7 @@ const GlobalSettingsModal: React.FC<{
               : ' (remote; settings are read-only here)'}
             .{' '}
             {terminalAccess.allowRemote && !terminalAccess.allowedIps.trim()
-              ? 'Warning: an empty allowlist allows every remote IP.'
+              ? 'An empty allowlist blocks all remote IPs.'
               : ''}
           </p>
           <div className={styles.settingsActions}>

@@ -3,6 +3,7 @@ import { RouteObject } from 'react-router-dom';
 import { cleanNil } from '@/utils/nil';
 
 const Shell = lazy(() => import('@/components/Shell'));
+const Login = lazy(() => import('@/pages/Login'));
 const Home = lazy(() => import('@/pages/Home'));
 const Twitter = lazy(() => import('@/pages/Twitter'));
 const MusicApp = lazy(() => import('@/pages/MusicApp'));
@@ -158,6 +159,14 @@ const standaloneMode = true;
 
 const rootRouter: RouteObject[] = standaloneMode
   ? [
+      {
+        path: '/login',
+        element: (
+          <React.Suspense>
+            <Login />
+          </React.Suspense>
+        ),
+      },
       {
         path: '*',
         element: (

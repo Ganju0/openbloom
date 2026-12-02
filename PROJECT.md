@@ -1766,3 +1766,11 @@ reply — no mocks, no page errors.
 - Settings → Global → **Terminal Access** can enable/disable, allow remote, and edit allowed IPs. POSTs are host-loopback-only; remote clients get read-only fields.
 - Terminal UI checks status first and reports the exact reason (disabled, remote disabled, IP not allowlisted) instead of hanging on Connecting. Fixed terminal spawn fallback if `$HOME` is missing.
 - Verified `/api/terminal-status` from loopback and LAN; LAN allowlist match, fake non-listed IP denied with reason, remote settings POST 403; remote WebSocket ran `echo remote_ok`. If a reverse proxy is in front, it must forward WebSocket Upgrade for `/api/terminal`.
+
+## 68. Work log — password auth
+
+- Added `authServer.mjs`: single-user password auth with scrypt hashes stored in `~/.openroom/auth.json`, HMAC-signed HttpOnly session cookies (30 days), and auth APIs (`/api/auth/status|setup|login|logout`).
+- First-run setup is **host-loopback only**. If `OPENROOM_AUTH_PASSWORD` is set in `.env.local`, that password configures auth directly and remote users can log in without host setup.
+- `authMiddleware` now protects document routes, all non-auth APIs, and terminal WebSockets. Unauthenticated HTML requests redirect to `/login`; APIs return 401. Login page supports setup and normal sign-in.
+- Terminal WebSocket handshake now requires a valid session cookie. Remote terminal still requires `ALLOW_REMOTE=1` plus a non-empty IP allowlist match; empty allowlist now fails closed.
+- Verified with temp HOME: unauth `/` → 302 `/login`, `/login` renders, host setup sets cookie, authenticated `/` 200, unauth API 401, terminal WS without cookie 401, browser login → Shell → Terminal `Connected`. Tests/lint/build pass.
