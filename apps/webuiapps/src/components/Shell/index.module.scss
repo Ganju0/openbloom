@@ -589,7 +589,9 @@
   }
 
   .bottomBar.chatOpen {
-    display: none;
+    display: flex;
+    bottom: calc(56px + 34dvh + 10px);
+    transform: translateX(-50%);
   }
 }
 
@@ -777,4 +779,8 @@
 
 .mobileStopBtn {
   color: var(--cc-danger, #ff3f4d);
+}
+
+.desktop.immersion .iconGrid {
+  display: none;
 }

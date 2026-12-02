@@ -48,6 +48,7 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({ collection, onSave, onC
       character_desc: '',
       character_emotion_list: [...CHARACTER_EMOTION_LIST],
       character_meta_info: { base_image_url: '' },
+      avatar_mode: 'card',
       theme: DEFAULT_THEME_ID,
       wallpaper: DEFAULT_WALLPAPER,
       wallpaperFit: 'cover',
@@ -171,6 +172,10 @@ const CharacterEditor: React.FC<{
   const [desktopInstructions, setDesktopInstructions] = useState(
     character.desktop_instructions || '',
   );
+  const [greetingsText, setGreetingsText] = useState((character.greetings ?? []).join('\n---\n'));
+  const [avatarMode, setAvatarMode] = useState<'card' | 'animated'>(
+    character.avatar_mode ?? (character.character_meta_info?.emotion_videos ? 'animated' : 'card'),
+  );
   const [imageUrl, setImageUrl] = useState(character.character_meta_info?.base_image_url || '');
   const [theme, setTheme] = useState(character.theme || DEFAULT_THEME_ID);
   const [customPalette, setCustomPalette] = useState<ThemePalette | null>(
@@ -271,6 +276,11 @@ const CharacterEditor: React.FC<{
       character_gender_desc: gender.trim(),
       character_desc: desc.trim(),
       desktop_instructions: desktopInstructions.trim() || undefined,
+      greetings: greetingsText
+        .split(/\n\s*---\s*\n/)
+        .map((g) => g.trim())
+        .filter(Boolean),
+      avatar_mode: avatarMode,
       character_emotion_list: emotions,
       character_meta_info: {
         ...character.character_meta_info,
@@ -342,6 +352,33 @@ const CharacterEditor: React.FC<{
               onChange={(e) => setDesktopInstructions(e.target.value)}
               rows={4}
               placeholder="How should this character use apps, tools, and the HTML canvas? e.g. show the cafe menu as a chalkboard."
+            />
+          </div>
+
+          <div className={styles.field}>
+            <label className={styles.label}>Avatar Presentation</label>
+            <select
+              className={styles.input}
+              value={avatarMode}
+              onChange={(e) => setAvatarMode(e.target.value as 'card' | 'animated')}
+              data-testid="character-avatar-mode"
+            >
+              <option value="card">Card only (no avatar animation)</option>
+              <option value="animated">Animate with emotion clips</option>
+            </select>
+          </div>
+
+          <div className={styles.field}>
+            <label className={styles.label}>
+              Starting Messages (separate alternatives with a line containing ---)
+            </label>
+            <textarea
+              className={styles.textarea}
+              value={greetingsText}
+              onChange={(e) => setGreetingsText(e.target.value)}
+              rows={5}
+              placeholder="First message from the character card; alternates separated by ---"
+              data-testid="character-greetings"
             />
           </div>
 

@@ -111,6 +111,7 @@ Section for the user to manually add project notes and change requests.
 | Character card import | Implemented: character + card wallpaper + generated palette |
 | Bundled default characters | Aoi + Audrey (Audrey active by default; original card wallpaper; no generated clips) |
 | Character canvas | Implemented: `show_canvas` centered sandboxed overlay + per-character desktop/canvas instructions |
+| Global system instructions | Implemented: Settings textarea applied to every character (writing style, desktop/canvas conventions) |
 | Built-in codegen loop | Not implemented (HTML tool bypasses it) |
 | One standalone server (no sidecar) | Implemented: one dev process and one production preview process (dist + APIs) |
 | Mobile phone shell | Implemented: full-screen apps; Back/Stop + Home + Chat + Settings + Recents; minimize/restore |
@@ -1510,3 +1511,17 @@ reply — no mocks, no page errors.
   no app icon is registered, Audrey's instructions appear in the system prompt, and closing removes
   the canvas. Desktop overlay measured 762×562; mobile overlay 361×525 with the nav still present.
   Build/tests pass.
+
+## 42. Work log — global system instructions
+
+- There was already a **hardcoded global guide** in `buildSystemPrompt`: the app workflow
+  (list_apps → read meta/guide → file tools → app_action), canvas guidance, and the respond_to_user
+  rule. This is always present for every character.
+- Added a user-editable **Global System Instructions** textarea in Settings. It is saved to
+  localStorage (`openroom-global-instructions`) and appended to every character's system prompt
+  before the per-character `desktop_instructions`. Use it for shared writing style, tone, and
+  desktop/canvas conventions.
+- Ordering: character context → global instructions → per-character desktop/canvas instructions →
+  mod stage reminder → built-in tool guide → memories.
+- Verified: the text appears in the outgoing system prompt and survives reload. 161 tests pass,
+  lint 0 errors, build succeeds.

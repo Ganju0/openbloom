@@ -33,6 +33,8 @@ import {
   Home,
   ArrowLeft,
   Settings,
+  Eye,
+  EyeOff,
   type LucideIcon,
 } from 'lucide-react';
 import ChatPanel from '../ChatPanel';
@@ -159,6 +161,7 @@ function isVideoUrl(url: string): boolean {
 const Shell: React.FC = () => {
   const [chatOpen, setChatOpen] = useState(true);
   const [showRecents, setShowRecents] = useState(false);
+  const [immersion, setImmersion] = useState(false);
   const isMobile = useIsMobile();
   const [reportEnabled, setReportEnabled] = useState(true);
   const [lang, setLang] = useState<'en' | 'zh'>('en');
@@ -297,6 +300,10 @@ const Shell: React.FC = () => {
             character_name: info.name?.trim() || 'Imported Character',
             character_gender_desc: '',
             character_desc: description || info.firstMessage || '',
+            greetings: [info.firstMessage, ...(info.alternateGreetings ?? [])]
+              .map((g) => g?.trim())
+              .filter((g): g is string => !!g),
+            avatar_mode: 'card',
             character_emotion_list: [...CHARACTER_EMOTION_LIST],
             character_meta_info: {
               base_image_url: cardUrl,
@@ -306,7 +313,7 @@ const Shell: React.FC = () => {
             theme: palette ? `custom-${id}` : undefined,
             themePalette: palette,
             wallpaper: cardUrl,
-            wallpaperFit: 'cover',
+            wallpaperFit: 'contain',
             wallpaperPosition: 'center',
           };
           const current = loadCharacterCollectionSync() ?? DEFAULT_COLLECTION;
@@ -564,7 +571,10 @@ const Shell: React.FC = () => {
         </div>
       )}
       {/* Desktop with app icons */}
-      <div className={styles.desktop} data-testid="desktop">
+      <div
+        className={`${styles.desktop} ${immersion ? styles.immersion : ''}`}
+        data-testid="desktop"
+      >
         <div className={styles.iconGrid}>
           {desktopApps.map((app) => (
             <button
@@ -704,18 +714,6 @@ const Shell: React.FC = () => {
           isMobile && windows.some((w) => !w.minimized) ? styles.mobileAppHidden : ''
         }`}
       >
-        {aiGenerating && (
-          <button
-            className={styles.barBtn}
-            onClick={() => window.dispatchEvent(new Event('openroom-hard-stop'))}
-            title="Stop AI"
-            data-testid="hard-stop-bottom"
-            style={{ color: '#ef4444' }}
-          >
-            <Square size={16} />
-          </button>
-        )}
-
         <button
           className={`${styles.barBtn} ${liveWallpaper ? styles.liveOn : styles.liveOff}`}
           onClick={() => setLiveWallpaper((prev) => !prev)}
@@ -759,6 +757,15 @@ const Shell: React.FC = () => {
           data-testid="recents-toggle"
         >
           <LayoutGrid size={16} />
+        </button>
+
+        <button
+          className={`${styles.barBtn} ${immersion ? styles.liveOn : styles.liveOff}`}
+          onClick={() => setImmersion((v) => !v)}
+          title={immersion ? 'Immersion: ON' : 'Immersion: OFF'}
+          data-testid="immersion-toggle"
+        >
+          {immersion ? <EyeOff size={16} /> : <Eye size={16} />}
         </button>
 
         <button

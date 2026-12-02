@@ -121,3 +121,12 @@ Isolated HOME, real llama-swap `Hy4-flash-EXL3` and real ComfyUI `:8189`, no moc
   before per-character `desktop_instructions`.
 - Verified the text reaches the model request and persists across reload.
 - Built-in tool/desktop/canvas guide remains hardcoded and always present.
+
+## Greetings, static avatars, mobile presentation
+
+- Card greetings: first + alternate messages seed a new chat; swipe 1/2 worked; Aoi's prologue was
+  absent. Existing untouched prologues are replaced; chatted histories are preserved.
+- `avatar_mode: card` kept Audrey's avatar image-only (0 videos, 1 image) even with old clip data.
+- Mobile 390×844: transparent chat panel 288px high at bottom 788; floating bottom bar above it;
+  mobile nav present; Immersion hid the icon grid.
+- Floating duplicate Stop removed; mobile nav Stop remains while generating.

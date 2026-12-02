@@ -214,6 +214,19 @@ function getFinishTargetToolDef() {
 // Build system prompt with Character + Mod context
 // ---------------------------------------------------------------------------
 
+function getSeedGreetings(character: CharacterConfig, prologue?: string): string[] {
+  const greetings = (character.greetings ?? [])
+    .map((g) =>
+      g
+        .replace(/\{\{char\}\}/gi, character.character_name)
+        .replace(/\{\{user\}\}/gi, 'you')
+        .trim(),
+    )
+    .filter(Boolean);
+  if (greetings.length > 0) return greetings;
+  return prologue?.trim() ? [prologue] : [];
+}
+
 function buildSystemPrompt(
   character: CharacterConfig,
   modManager: ModManager | null,
@@ -365,7 +378,13 @@ const CharacterAvatar: React.FC<{
   onEmotionEnd: () => void;
 }> = memo(({ character, emotion, onEmotionEnd }) => {
   const isIdle = !emotion;
-  const media = resolveEmotionMedia(character, emotion || 'default');
+  const baseImage = character.character_meta_info?.base_image_url;
+  const media =
+    character.avatar_mode === 'card'
+      ? baseImage
+        ? { url: baseImage, type: 'image' as const }
+        : undefined
+      : resolveEmotionMedia(character, emotion || 'default');
 
   const [layers, setLayers] = useState<AvatarLayer[]>(() =>
     media ? [{ url: media.url, type: media.type, active: true }] : [],
@@ -606,28 +625,23 @@ const ChatPanel: React.FC<{
     };
   }, [messages, chatHistory, suggestedReplies, activeChatId, swipeState]);
 
-  /** Seed prologue and opening replies from active mod */
+  /** Seed greeting(s) from the character card, falling back to the mod prologue. */
   const seedPrologue = useCallback(() => {
     const entry = getActiveModEntry(modCollection);
-    const prologue = entry.config.prologue;
-    if (prologue) {
-      const prologueMsg: CharacterDisplayMessage = {
-        id: 'prologue',
-        role: 'assistant',
-        content: prologue,
-      };
-      setMessages([prologueMsg]);
-      setChatHistory([{ role: 'assistant', content: prologue }]);
+    const lines = getSeedGreetings(character, entry.config.prologue);
+    if (lines.length > 0) {
+      setMessages([{ id: 'prologue', role: 'assistant', content: lines[0] }]);
+      setChatHistory([{ role: 'assistant', content: lines[0] }]);
     } else {
       setMessages([]);
       setChatHistory([]);
     }
     const openingReplies = entry.config.opening_rec_replies;
     setSuggestedReplies(openingReplies?.length ? openingReplies.map((r) => r.reply_text) : []);
-    setSwipeState(null);
+    setSwipeState(lines.length > 1 ? { historyIndex: 0, index: 0, contents: lines } : null);
     setCanvas(null);
     setCurrentEmotion(undefined);
-  }, [modCollection]);
+  }, [modCollection, character]);
 
   // Load the chat index + active chat when the session (character × mod) changes.
   useEffect(() => {
@@ -663,6 +677,24 @@ const ChatPanel: React.FC<{
         seedPrologue();
         return;
       }
+
+      // Replace an untouched old mod prologue with the character's card greeting.
+      const prologue = getActiveModEntry(modCollection).config.prologue;
+      const greetingLines = getSeedGreetings(character, prologue);
+      const untouched =
+        data.messages.length === 1 &&
+        data.chatHistory.length === 1 &&
+        data.chatHistory[0].role === 'assistant';
+      if (
+        untouched &&
+        greetingLines.length > 0 &&
+        data.chatHistory[0].content === prologue &&
+        data.chatHistory[0].content !== greetingLines[0]
+      ) {
+        seedPrologue();
+        return;
+      }
+
       setMessages(data.messages as CharacterDisplayMessage[]);
       setChatHistory(data.chatHistory);
       setSuggestedReplies(data.suggestedReplies ?? []);
@@ -858,19 +890,19 @@ const ChatPanel: React.FC<{
 
   const buildSeedChat = useCallback((): ChatHistoryData => {
     const entry = getActiveModEntry(modCollection);
-    const prologue = entry.config.prologue;
-    const seedMessages = prologue
-      ? [{ id: 'prologue', role: 'assistant' as const, content: prologue }]
-      : [];
+    const lines = getSeedGreetings(character, entry.config.prologue);
+    const seedMessages =
+      lines.length > 0 ? [{ id: 'prologue', role: 'assistant' as const, content: lines[0] }] : [];
     const replies = entry.config.opening_rec_replies?.map((r) => r.reply_text) ?? [];
     return {
       version: 1,
       savedAt: Date.now(),
       messages: seedMessages,
-      chatHistory: prologue ? [{ role: 'assistant' as const, content: prologue }] : [],
+      chatHistory: lines.length > 0 ? [{ role: 'assistant' as const, content: lines[0] }] : [],
       suggestedReplies: replies,
+      swipe: lines.length > 1 ? { historyIndex: 0, index: 0, contents: lines } : undefined,
     };
-  }, [modCollection]);
+  }, [modCollection, character]);
 
   const openChat = useCallback(
     async (id: string) => {

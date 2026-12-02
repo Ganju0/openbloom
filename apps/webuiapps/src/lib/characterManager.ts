@@ -45,6 +45,10 @@ export interface CharacterConfig {
   character_desc: string;
   /** Per-character guidance for tools, desktop actions, and the HTML canvas. */
   desktop_instructions?: string;
+  /** SillyTavern starting messages: first message + alternate greetings. */
+  greetings?: string[];
+  /** Whether the avatar may play emotion clips or must stay on the card image. */
+  avatar_mode?: 'card' | 'animated';
   character_emotion_list: readonly string[];
   character_meta_info?: CharacterMetaInfo;
   /** Theme preset id (see lib/themes.ts) or a generated palette id. */
@@ -184,10 +188,10 @@ export const DEFAULT_COLLECTION: CharacterCollection = {
     [DEFAULT_CHARACTER_ID]: DEFAULT_CHARACTER,
     [DEFAULT_AUDREY.id]: DEFAULT_AUDREY,
   },
-  defaultsVersion: 2,
+  defaultsVersion: 3,
 };
 
-const DEFAULTS_VERSION = 2;
+const DEFAULTS_VERSION = 3;
 
 /**
  * Add bundled defaults that were introduced after a collection was created and
@@ -221,6 +225,19 @@ export function migrateDefaultCharacters(collection: CharacterCollection): Chara
       wallpaperFit: DEFAULT_AUDREY.wallpaperFit,
       wallpaperPosition: DEFAULT_AUDREY.wallpaperPosition,
       character_meta_info: meta,
+    };
+  }
+
+  // v3: import card greetings and keep a static-card character static.
+  if (version < 3 && items.audrey) {
+    const existing = items.audrey;
+    items.audrey = {
+      ...existing,
+      greetings:
+        existing.greetings && existing.greetings.length > 0
+          ? existing.greetings
+          : DEFAULT_AUDREY.greetings,
+      avatar_mode: existing.avatar_mode ?? DEFAULT_AUDREY.avatar_mode,
     };
   }
 
