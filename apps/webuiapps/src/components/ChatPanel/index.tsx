@@ -14,7 +14,6 @@ import {
   Plus,
   X,
   Upload,
-  PanelTop,
 } from 'lucide-react';
 import {
   chat,
@@ -520,11 +519,13 @@ const ChatPanel: React.FC<{
   // Chat state — initialized from session-scoped cache
   const isMobile = useIsMobile();
   const [mobileChatHeight, setMobileChatHeight] = useState(34);
+  const [mobileChatFull, setMobileChatFull] = useState(false);
   const [chatIndex, setChatIndex] = useState<ChatEntry[]>([]);
   const [activeChatId, setActiveChatId] = useState('');
   const [showChatList, setShowChatList] = useState(false);
   const [canvas, setCanvas] = useState<CanvasPayload | null>(null);
   const [canvasOpen, setCanvasOpen] = useState(false);
+  const pendingCanvasRef = useRef<CanvasPayload | null>(null);
   const [chatImportError, setChatImportError] = useState<string | null>(null);
   const [chatSearch, setChatSearch] = useState('');
   const [swipeState, setSwipeState] = useState<ChatSwipe | null>(null);
@@ -557,6 +558,7 @@ const ChatPanel: React.FC<{
     }
   });
   const [showSettings, setShowSettings] = useState(false);
+  const [showChatSettings, setShowChatSettings] = useState(false);
   const [config, setConfig] = useState<LLMConfig | null>(loadConfigSync);
   const [imageGenConfig, setImageGenConfig] = useState<ImageGenConfig | null>(
     loadImageGenConfigSync,
@@ -655,6 +657,7 @@ const ChatPanel: React.FC<{
     setSwipeState(null);
     setCanvas(null);
     setCanvasOpen(false);
+    pendingCanvasRef.current = null;
     (async () => {
       const index = await ensureChatIndex(sessionPath);
       if (cancelled) return;
@@ -1079,20 +1082,26 @@ const ChatPanel: React.FC<{
 
   useEffect(() => {
     if (isMobile) {
-      document.documentElement.style.setProperty('--mobile-chat-h', `${mobileChatHeight}dvh`);
+      document.documentElement.style.setProperty(
+        '--mobile-chat-h',
+        mobileChatFull ? 'calc(100dvh - 56px)' : `${mobileChatHeight}dvh`,
+      );
     } else {
       document.documentElement.style.removeProperty('--mobile-chat-h');
     }
-  }, [isMobile, mobileChatHeight]);
+  }, [isMobile, mobileChatHeight, mobileChatFull]);
 
   const handleChatDragStart = useCallback(
     (e: React.PointerEvent) => {
       if (!isMobile) return;
       e.preventDefault();
       const startY = e.clientY;
-      const startH = mobileChatHeight;
+      const startH = mobileChatFull
+        ? ((window.innerHeight - 56) / window.innerHeight) * 100
+        : mobileChatHeight;
       const onMove = (ev: PointerEvent) => {
         const delta = ((startY - ev.clientY) / window.innerHeight) * 100;
+        setMobileChatFull(false);
         setMobileChatHeight(Math.max(20, Math.min(78, startH + delta)));
       };
       const onUp = () => {
@@ -1102,15 +1111,29 @@ const ChatPanel: React.FC<{
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
     },
-    [isMobile, mobileChatHeight],
+    [isMobile, mobileChatHeight, mobileChatFull],
   );
 
   const toggleChatMax = useCallback(() => {
-    setMobileChatHeight((h) => (h > 60 ? 34 : 78));
+    setMobileChatFull((full) => {
+      if (full) setMobileChatHeight(34);
+      return !full;
+    });
   }, []);
 
+  const handleHeaderPointerDown = useCallback(
+    (e: React.PointerEvent) => {
+      if (!isMobile) return;
+      if ((e.target as HTMLElement).closest('button')) return;
+      handleChatDragStart(e);
+    },
+    [isMobile, handleChatDragStart],
+  );
+
   const addMessage = useCallback((msg: CharacterDisplayMessage) => {
-    setMessages((prev) => [...prev, msg]);
+    const canvasPayload = msg.role === 'assistant' ? pendingCanvasRef.current : null;
+    setMessages((prev) => [...prev, canvasPayload ? { ...msg, canvas: canvasPayload } : msg]);
+    if (msg.role === 'assistant') pendingCanvasRef.current = null;
   }, []);
 
   const configRef = useRef(config);
@@ -1302,6 +1325,8 @@ const ChatPanel: React.FC<{
         chatHistory.slice(0, lastAssistant + 1),
         config,
         controller.signal,
+        256,
+        characterRef.current.sampler_overrides,
       );
       if (!extra) return;
       const join = (base: string) => `${base}${base.endsWith(' ') ? '' : ' '}${extra}`;
@@ -1374,7 +1399,7 @@ const ChatPanel: React.FC<{
   }, [handleStop]);
 
   useEffect(() => {
-    const handler = () => setShowSettings(true);
+    const handler = () => setShowChatSettings(true);
     window.addEventListener('openroom-open-settings', handler);
     return () => window.removeEventListener('openroom-open-settings', handler);
   }, []);
@@ -1452,7 +1477,10 @@ const ChatPanel: React.FC<{
           [getRespondToUserToolDef()],
           cfg,
           signal,
-          { disableThinking: !modelThinkingRef.current },
+          {
+            disableThinking: !modelThinkingRef.current,
+            requestOverrides: characterRef.current.sampler_overrides,
+          },
         );
         const tc = res.toolCalls.find((t) => t.function.name === 'respond_to_user');
         if (tc) {
@@ -1521,6 +1549,7 @@ const ChatPanel: React.FC<{
       iterations++;
       const response = await chat(currentMessages, tools, cfg, signal, {
         disableThinking: !modelThinkingRef.current,
+        requestOverrides: characterRef.current.sampler_overrides,
       });
 
       if (response.toolCalls.length === 0) {
@@ -1717,6 +1746,7 @@ const ChatPanel: React.FC<{
           pendingToolCallsRef.current.push('show_canvas');
           try {
             const payload = parseCanvasArgs(params as Record<string, string>);
+            pendingCanvasRef.current = payload;
             setCanvas(payload);
             setCanvasOpen(true);
             currentMessages = [
@@ -1979,21 +2009,19 @@ const ChatPanel: React.FC<{
         style={
           {
             ...(zIndex !== null && zIndex !== undefined ? { zIndex } : {}),
-            ...(isMobile ? { height: `${mobileChatHeight}dvh` } : {}),
+            ...(isMobile
+              ? {
+                  height: mobileChatFull ? 'calc(100dvh - 56px)' : `${mobileChatHeight}dvh`,
+                }
+              : {}),
             '--chat-scrim': String(chatScrim),
             '--chat-scrim-mid': String(chatScrim * 0.8),
             '--chat-scrim-top': String(chatScrim * 0.4),
+            '--chat-blur': `${Math.max(0, Math.min(30, character.chat_blur ?? 10))}px`,
           } as React.CSSProperties
         }
         onMouseDown={onFocus}
       >
-        {isMobile && (
-          <div
-            className={styles.chatDragHandle}
-            onPointerDown={handleChatDragStart}
-            data-testid="chat-drag-handle"
-          />
-        )}
         {/* Left: Character Avatar */}
         <div className={styles.avatarSide}>
           <CharacterAvatar
@@ -2005,7 +2033,7 @@ const ChatPanel: React.FC<{
 
         {/* Right: Chat */}
         <div className={styles.chatSide}>
-          <div className={styles.header}>
+          <div className={styles.header} onPointerDown={handleHeaderPointerDown}>
             <div
               className={styles.headerLeft}
               onClick={() => setShowCharacterPanel(true)}
@@ -2077,16 +2105,6 @@ const ChatPanel: React.FC<{
               >
                 <Download size={16} />
               </button>
-              {canvas && !canvasOpen && (
-                <button
-                  className={styles.iconBtn}
-                  onClick={() => setCanvasOpen(true)}
-                  title="Reopen canvas"
-                  data-testid="canvas-reopen"
-                >
-                  <PanelTop size={16} />
-                </button>
-              )}
               <button className={styles.iconBtn} onClick={onClose} title="Minimize">
                 <Minus size={16} />
               </button>
@@ -2186,6 +2204,20 @@ const ChatPanel: React.FC<{
                 </div>
                 {msg.toolCalls && msg.toolCalls.length > 0 && (
                   <ActionsTaken calls={msg.toolCalls} />
+                )}
+                {msg.role === 'assistant' && msg.canvas && (
+                  <div className={styles.messageActions}>
+                    <button
+                      className={styles.actionBtn}
+                      onClick={() => {
+                        setCanvas(msg.canvas!);
+                        setCanvasOpen(true);
+                      }}
+                      data-testid="message-canvas"
+                    >
+                      Show canvas
+                    </button>
+                  </div>
                 )}
                 {!loading && msg.role === 'user' && editingMessageId !== msg.id && (
                   <div className={styles.messageActions}>
@@ -2409,16 +2441,26 @@ const ChatPanel: React.FC<{
         </div>
       )}
 
-      {showSettings && (
-        <SettingsModal
-          config={config}
-          imageGenConfig={imageGenConfig}
+      {showChatSettings && (
+        <ChatSettingsModal
           character={character}
-          onCharacterUpdate={updateActiveCharacter}
+          onUpdate={updateActiveCharacter}
           onOpenChats={() => {
-            setShowSettings(false);
+            setShowChatSettings(false);
             setShowChatList(true);
           }}
+          onOpenGlobal={() => {
+            setShowChatSettings(false);
+            setShowSettings(true);
+          }}
+          onClose={() => setShowChatSettings(false)}
+        />
+      )}
+
+      {showSettings && (
+        <GlobalSettingsModal
+          config={config}
+          imageGenConfig={imageGenConfig}
           onSave={(c, igc) => {
             setConfig(c);
             setImageGenConfig(igc);
@@ -2470,15 +2512,220 @@ const ChatPanel: React.FC<{
 // Settings Modal (extended with Character + Mod)
 // ---------------------------------------------------------------------------
 
-const SettingsModal: React.FC<{
+const SAMPLER_FIELDS: Array<{
+  key: string;
+  label: string;
+  step: string;
+  text?: boolean;
+}> = [
+  { key: 'temperature', label: 'Temperature', step: '0.01' },
+  { key: 'min_p', label: 'Min P', step: '0.01' },
+  { key: 'top_p', label: 'Top P', step: '0.01' },
+  { key: 'nsigma', label: 'NSigma', step: '0.01' },
+  { key: 'adaptive_p', label: 'Adaptive P', step: '0.01' },
+  { key: 'top_k', label: 'Top K', step: '1' },
+  { key: 'dry_multiplier', label: 'DRY multiplier', step: '0.01' },
+  { key: 'dry_base', label: 'DRY base', step: '0.01' },
+  { key: 'dry_allowed_length', label: 'DRY allowed length', step: '1' },
+  { key: 'dry_penalty_last_n', label: 'DRY penalty last n', step: '1' },
+  { key: 'reasoning_budget', label: 'Reasoning budget', step: '1' },
+  { key: 'reasoning_budget_message', label: 'Reasoning budget message', text: true },
+];
+
+const ChatSettingsModal: React.FC<{
+  character: CharacterConfig;
+  onUpdate: (patch: Partial<CharacterConfig>) => void;
+  onOpenChats: () => void;
+  onOpenGlobal: () => void;
+  onClose: () => void;
+}> = ({ character, onUpdate, onOpenChats, onOpenGlobal, onClose }) => {
+  const [tab, setTab] = useState<'chat' | 'samplers' | 'appearance'>('chat');
+  const [draft, setDraft] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      SAMPLER_FIELDS.map((f) => [f.key, String(character.sampler_overrides?.[f.key] ?? '')]),
+    ),
+  );
+
+  const commitSampler = (key: string, text: string, isText: boolean) => {
+    const next = { ...(character.sampler_overrides ?? {}) };
+    const raw = text.trim();
+    if (!raw) {
+      delete next[key];
+    } else if (isText) {
+      next[key] = text;
+    } else {
+      const num = Number(raw);
+      if (!Number.isFinite(num)) return;
+      next[key] = num;
+    }
+    onUpdate({ sampler_overrides: next });
+  };
+
+  return (
+    <div
+      className={`${styles.overlay} ${styles.settingsOverlay}`}
+      data-testid="chat-settings-overlay"
+    >
+      <div className={styles.settingsModal} data-testid="chat-settings-modal">
+        <div className={styles.settingsTitle}>{character.character_name}&apos;s Chat Settings</div>
+
+        <div className={styles.settingsTabs}>
+          <button
+            type="button"
+            className={`${styles.settingsTab} ${tab === 'chat' ? styles.settingsTabActive : ''}`}
+            onClick={() => setTab('chat')}
+          >
+            Chat &amp; branches
+          </button>
+          <button
+            type="button"
+            className={`${styles.settingsTab} ${tab === 'samplers' ? styles.settingsTabActive : ''}`}
+            onClick={() => setTab('samplers')}
+          >
+            Samplers
+          </button>
+          <button
+            type="button"
+            className={`${styles.settingsTab} ${tab === 'appearance' ? styles.settingsTabActive : ''}`}
+            onClick={() => setTab('appearance')}
+          >
+            Appearance
+          </button>
+        </div>
+
+        {tab === 'chat' && (
+          <div className={styles.field}>
+            <p className={styles.settingsNote}>
+              Manage chats, branches, and starting-message swipes. Branch management currently uses
+              the main chat swipe controls.
+            </p>
+            <button type="button" className={styles.settingsChatBtn} onClick={onOpenChats}>
+              Manage chats
+            </button>
+          </div>
+        )}
+
+        {tab === 'samplers' && (
+          <div className={styles.samplerGrid}>
+            {SAMPLER_FIELDS.map((f) => (
+              <label key={f.key} className={styles.samplerField}>
+                <span>{f.label}</span>
+                <input
+                  className={styles.fieldInput}
+                  type={f.text ? 'text' : 'number'}
+                  step={f.text ? undefined : f.step}
+                  value={draft[f.key] ?? ''}
+                  onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
+                  onBlur={(e) => commitSampler(f.key, e.target.value, !!f.text)}
+                  placeholder="default"
+                  data-testid={`sampler-${f.key}`}
+                />
+              </label>
+            ))}
+          </div>
+        )}
+
+        {tab === 'appearance' && (
+          <>
+            <div className={styles.field}>
+              <label className={styles.label}>
+                Chat transparency: {character.chat_transparency ?? 0}%
+              </label>
+              <input
+                className={styles.rangeInput}
+                type="range"
+                min={0}
+                max={100}
+                value={character.chat_transparency ?? 0}
+                onChange={(e) => onUpdate({ chat_transparency: Number(e.target.value) })}
+                data-testid="chat-transparency"
+              />
+            </div>
+            <div className={styles.field}>
+              <label className={styles.label}>Chat blur: {character.chat_blur ?? 10}px</label>
+              <input
+                className={styles.rangeInput}
+                type="range"
+                min={0}
+                max={30}
+                value={character.chat_blur ?? 10}
+                onChange={(e) => onUpdate({ chat_blur: Number(e.target.value) })}
+                data-testid="chat-blur"
+              />
+            </div>
+            <div className={styles.field}>
+              <label className={styles.label}>
+                Wallpaper horizontal: {character.wallpaper_x ?? 50}%
+              </label>
+              <input
+                className={styles.rangeInput}
+                type="range"
+                min={0}
+                max={100}
+                value={character.wallpaper_x ?? 50}
+                onChange={(e) => onUpdate({ wallpaper_x: Number(e.target.value) })}
+                data-testid="wallpaper-x"
+              />
+            </div>
+            <div className={styles.field}>
+              <label className={styles.label}>
+                Wallpaper vertical: {character.wallpaper_y ?? 50}%
+              </label>
+              <input
+                className={styles.rangeInput}
+                type="range"
+                min={0}
+                max={100}
+                value={character.wallpaper_y ?? 50}
+                onChange={(e) => onUpdate({ wallpaper_y: Number(e.target.value) })}
+                data-testid="wallpaper-y"
+              />
+            </div>
+            <div className={styles.field}>
+              <label className={styles.label}>
+                Wallpaper zoom: {(character.wallpaper_zoom ?? 1).toFixed(1)}×
+              </label>
+              <input
+                className={styles.rangeInput}
+                type="range"
+                min={1}
+                max={3}
+                step={0.1}
+                value={character.wallpaper_zoom ?? 1}
+                onChange={(e) => onUpdate({ wallpaper_zoom: Number(e.target.value) })}
+                data-testid="wallpaper-zoom"
+              />
+            </div>
+            <button
+              type="button"
+              className={styles.settingsChatBtn}
+              onClick={() => onUpdate({ wallpaper_x: 50, wallpaper_y: 50, wallpaper_zoom: 1 })}
+            >
+              Reset wallpaper position &amp; zoom
+            </button>
+          </>
+        )}
+
+        <div className={styles.settingsDivider} />
+        <div className={styles.settingsActions}>
+          <button type="button" className={styles.cancelBtn} onClick={onOpenGlobal}>
+            Global LLM settings
+          </button>
+          <button type="button" className={styles.saveBtn} onClick={onClose}>
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const GlobalSettingsModal: React.FC<{
   config: LLMConfig | null;
   imageGenConfig: ImageGenConfig | null;
-  character: CharacterConfig;
-  onCharacterUpdate: (patch: Partial<CharacterConfig>) => void;
-  onOpenChats: () => void;
   onSave: (_config: LLMConfig, _igConfig: ImageGenConfig | null) => void;
   onClose: () => void;
-}> = ({ config, imageGenConfig, character, onCharacterUpdate, onOpenChats, onSave, onClose }) => {
+}> = ({ config, imageGenConfig, onSave, onClose }) => {
   // LLM settings
   const [provider, setProvider] = useState<LLMProvider>(config?.provider || 'llama.cpp');
   const [apiKey, setApiKey] = useState(config?.apiKey || '');
@@ -2619,29 +2866,7 @@ const SettingsModal: React.FC<{
   return (
     <div className={`${styles.overlay} ${styles.settingsOverlay}`} data-testid="settings-overlay">
       <div className={styles.settingsModal} data-testid="settings-modal">
-        <div className={styles.settingsTitle}>{character.character_name}&apos;s Chat Settings</div>
-
-        <div className={styles.field}>
-          <label className={styles.label}>
-            Chat transparency (mobile): {character.chat_transparency ?? 0}%
-          </label>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            step={1}
-            value={character.chat_transparency ?? 0}
-            onChange={(e) => onCharacterUpdate({ chat_transparency: Number(e.target.value) })}
-            className={styles.rangeInput}
-            data-testid="chat-transparency"
-          />
-          <button type="button" className={styles.settingsChatBtn} onClick={onOpenChats}>
-            Chat &amp; branch management
-          </button>
-        </div>
-
-        <div className={styles.settingsDivider} />
-        <div className={styles.settingsTitle}>LLM Settings</div>
+        <div className={styles.settingsTitle}>Global Settings</div>
 
         <div className={styles.field}>
           <label className={styles.label}>Provider</label>

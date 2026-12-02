@@ -87,7 +87,7 @@ Section for the user to manually add project notes and change requests.
 | Desktop shell / windows / built-in apps | Existing upstream |
 | Character chat, mods/stages, memory, suggestions | Existing upstream |
 | Themes / per-character wallpaper | Implemented (presets + per-character) |
-| Chat management / threads | Implemented: multi-chat drawer + import/export |
+| Chat management / threads | Implemented: multi-chat drawer + import/export; branch management still uses reply swipes |
 | Chat modes (Quiet/Balanced/Reactive) | Implemented; P0 guards verified |
 | Thinking capture + expand/collapse toggle | Implemented |
 | Inference thinking toggle (`no_think`) | Implemented |
@@ -103,17 +103,19 @@ Section for the user to manually add project notes and change requests.
 | H3 reference image edit | Implemented as `edit_image` tool; real render verified |
 | llama-swap Backend app | Crash fixed; user reports it working |
 | Model discovery / keyless ComfyUI | Implemented |
-| Per-request model params | Implemented: JSON editor in Settings → `/api/model-params`, merged per request |
+| Per-request model params | Implemented: JSON editor in **Global Settings** → `/api/model-params`, merged per request |
+| Per-character samplers | Implemented: **[character]'s Chat Settings → Samplers**; temperature, min_p, top_p, nsigma, adaptive_p, top_k, DRY (multiplier/base/allowed length/last n), `reasoning_budget`, `reasoning_budget_message`; merged into chat and Continue requests |
+| Global vs character settings | Implemented: LLM provider/model/API key, image gen, model params, post-history, and global instructions are global; chat/branches, samplers, and appearance are per character |
 | Prompt stats / post-history instructions | Implemented (header token estimate; Settings textarea appended after history) |
 | Cloud defaults blank | Partial |
-| Vibe apps from chat | HTML sandbox implemented; compiled React still dev-time |
+| Vibe apps from chat | HTML sandbox implemented; compiled React still dev-time; app icons open on a single click |
 | Runtime app registration/icons | Implemented for HTML sandbox (dynamic icons/windows) |
 | Character card import | Implemented: character + card wallpaper + generated palette |
 | Bundled default characters | Aoi + Audrey (Audrey active by default; original card wallpaper; no generated clips) |
 | Card greetings / starting-message swipes | Implemented: imported/edited greetings, new-chat swipe before first user turn |
 | Avatar presentation | Implemented: card-only or emotion-animated (Audrey is card-only) |
-| Mobile presentation | Implemented: portrait wallpaper, transparent bottom-third chat, floating bottom bar, Immersion |
-| Character canvas | Implemented: `show_canvas` centered sandboxed overlay + per-character desktop/canvas instructions |
+| Mobile presentation | Implemented: portrait wallpaper, transparent bottom-third chat, floating bottom bar, Immersion; full-screen maximize, header drag, transparency + blur; wallpaper x/y/zoom |
+| Character canvas | Implemented: `show_canvas` centered sandboxed overlay + per-character desktop/canvas instructions; closing minimizes, and each assistant message carries a **Show canvas** button |
 | Global system instructions | Implemented: Settings textarea applied to every character (writing style, desktop/canvas conventions) |
 | Built-in codegen loop | Not implemented (HTML tool bypasses it) |
 | One standalone server (no sidecar) | Implemented: one dev process and one production preview process (dist + APIs) |
@@ -1551,3 +1553,46 @@ reply — no mocks, no page errors.
   the icon grid, no page errors. 161 tests, lint 0 errors, build succeeds.
 - **Still pending:** Auto theme rederive on startup, manual card-import flow (automatic mod still
   runs), and Studio idle-clip attachment/presentation modes.
+
+## 44. Work log — settings split, samplers, appearance, per-message canvas
+
+- **Global vs per character.** The old single Settings modal is now **Global Settings** (provider,
+  base URL, API key, model, image generation, model params JSON, post-history instructions, global
+  system instructions). A new **[character]'s Chat Settings** modal owns three tabs: **Chat &
+  branches**, **Samplers**, and **Appearance**. Both the desktop Settings button and the mobile
+  Settings nav button open the character modal; a **Global LLM settings** button inside it opens the
+  global modal. This stops the model choice from silently changing per character.
+- **Per-character samplers.** The Samplers tab writes `CharacterConfig.sampler_overrides` and the
+  request layer merges it after global model params (reserved keys `model`, `messages`, `prompt`,
+  `stream` are protected). Exposed keys: `temperature`, `min_p`, `top_p`, `nsigma`, `adaptive_p`,
+  `top_k`, `dry_multiplier`, `dry_base`, `dry_allowed_length`, `dry_penalty_last_n`,
+  `reasoning_budget`, `reasoning_budget_message`. Blank fields are omitted. The same overrides are
+  used for normal chat and raw **Continue** completion. Exact llama.cpp body-key naming can be
+  adjusted if the server expects different names.
+- **Appearance.** Per character: chat transparency `0–100` (fully transparent allowed), chat blur
+  `0–30px`, wallpaper horizontal `0–100%`, vertical `0–100%`, and zoom `1.0–3.0×`, plus reset.
+  The Shell applies x/y as `background-position`, and zoom via `background-size`.
+- **User bubble.** User messages now use the fixed theme accent (`--cc-accent`) with dark theme text
+  (`--cc-bg-2`), not a translucent white scrim, so a fully transparent chat does not erase them.
+- **Full-screen chat.** The mobile maximize button now expands the chat to `100dvh - 56px` (full
+  screen above the unchanged mobile nav) and restores to `34dvh`. Dragging the **chat header** itself
+  resizes the chat instead of the old handle (buttons inside the header are excluded); the handle was
+  removed. Transparency/blur remain active in full screen.
+- **Per-message canvas.** `show_canvas` still opens the centered sandbox immediately, but its payload
+  is attached to the assistant reply (`DisplayMessage.canvas`). Closing the canvas minimizes it, and
+  that message gets a **Show canvas** button, so earlier canvases can be reopened after later turns.
+  The header reopen shortcut was removed in favor of the message button.
+- **Audrey width.** The duplicate carried the card in both the avatar panel and wallpaper. The fix
+  hides the avatar side for `avatar_mode: 'card'`, so the chat side legitimately expands to fill the
+  panel; it is not an overlay. Wallpaper centering/zoom is now user-controlled per character.
+- **Single-click apps.** Desktop vibe-app icons now open on one click; the double-click handler and
+  “Double-click to open” tooltip were removed. Mobile already used one click.
+- Verified at 1280×800 and 390×844 with a mocked model: the character modal has no provider control,
+  Global Settings does, sampler overrides arrive in the request body (`temperature: 0.42`,
+  `top_k: 40`, `reasoning_budget: 512`, message), full transparency yields scrim `0`, wallpaper
+  position `20% 80%` and size `150%`, the user bubble is theme accent `rgb(91,141,239)`, full-screen
+  chat measures 789px of 844px (nav remains), the mobile settings modal is 390×844, header drag
+  changed chat height 288→428px, the canvas reopened from its message button, and one-click app icons
+  opened on the first click. 161 tests, lint 0 errors, production build succeeds.
+- **Still pending:** a real branch tree (swipes only cover the current reply), auto theme rederive on
+  startup/image change, and the fully manual card-import flow.

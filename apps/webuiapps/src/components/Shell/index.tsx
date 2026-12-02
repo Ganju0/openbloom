@@ -149,6 +149,21 @@ async function saveCardImage(file: File): Promise<string> {
   return `/api/session-data?path=${encodeURIComponent(stablePath)}`;
 }
 
+function parseWallpaperPosition(pos?: string): { x: number; y: number } {
+  switch (pos) {
+    case 'top':
+      return { x: 50, y: 0 };
+    case 'bottom':
+      return { x: 50, y: 100 };
+    case 'left':
+      return { x: 0, y: 50 };
+    case 'right':
+      return { x: 100, y: 50 };
+    default:
+      return { x: 50, y: 50 };
+  }
+}
+
 function isVideoUrl(url: string): boolean {
   try {
     const pathname = new URL(url).pathname.toLowerCase();
@@ -342,7 +357,9 @@ const Shell: React.FC = () => {
   const [wallpaper, setWallpaper] = useState(DEFAULT_WALLPAPER);
   const [characterWallpaper, setCharacterWallpaper] = useState(DEFAULT_WALLPAPER);
   const [wallpaperFit, setWallpaperFit] = useState<'cover' | 'contain'>('cover');
-  const [wallpaperPosition, setWallpaperPosition] = useState('center');
+  const [wallpaperX, setWallpaperX] = useState(50);
+  const [wallpaperY, setWallpaperY] = useState(50);
+  const [wallpaperZoom, setWallpaperZoom] = useState(1);
   const [activeTheme, setActiveTheme] = useState(() => getTheme());
   const activeCharIdRef = useRef<string | null>(null);
   const lastCharWallpaperRef = useRef<string | null>(null);
@@ -515,7 +532,10 @@ const Shell: React.FC = () => {
       lastCharWallpaperRef.current = wp;
       setCharacterWallpaper(wp);
       setWallpaperFit(char.wallpaperFit === 'contain' ? 'contain' : 'cover');
-      setWallpaperPosition(char.wallpaperPosition || 'center');
+      const pos = parseWallpaperPosition(char.wallpaperPosition);
+      setWallpaperX(char.wallpaper_x ?? pos.x);
+      setWallpaperY(char.wallpaper_y ?? pos.y);
+      setWallpaperZoom(char.wallpaper_zoom ?? 1);
       if (activeCharIdRef.current !== char.id || wallpaperChanged) {
         activeCharIdRef.current = char.id;
         setWallpaper(wp);
@@ -552,8 +572,8 @@ const Shell: React.FC = () => {
       style={{
         ...themeVars,
         backgroundImage: `url(${bgWallpaper})`,
-        backgroundSize: wallpaperFit,
-        backgroundPosition: wallpaperPosition,
+        backgroundSize: wallpaperZoom > 1 ? `${wallpaperZoom * 100}% auto` : wallpaperFit,
+        backgroundPosition: `${wallpaperX}% ${wallpaperY}%`,
       }}
     >
       {showVideo && pipPos && (
@@ -582,18 +602,10 @@ const Shell: React.FC = () => {
               className={styles.appIcon}
               data-testid={`app-icon-${app.appId}`}
               onClick={() => {
-                if (!isMobile) return;
                 openWindow(app.appId);
                 reportUserOsAction('OPEN_APP', { app_id: String(app.appId) });
               }}
-              onDoubleClick={() => {
-                if (isMobile) return;
-                openWindow(app.appId);
-                reportUserOsAction('OPEN_APP', { app_id: String(app.appId) });
-              }}
-              title={
-                isMobile ? `Open ${app.displayName}` : `Double-click to open ${app.displayName}`
-              }
+              title={`Open ${app.displayName}`}
             >
               <div
                 className={styles.iconCircle}

@@ -215,6 +215,8 @@ function parseCustomHeaders(raw?: string): Record<string, string> {
 export interface ChatOptions {
   /** Ask the model not to emit reasoning (e.g. llama.cpp `reasoning_effort: no_think`). */
   disableThinking?: boolean;
+  /** Character-specific sampling overrides, applied after model params. */
+  requestOverrides?: Record<string, unknown>;
 }
 
 export async function chat(
@@ -345,6 +347,12 @@ async function chatOpenAI(
       body.reasoning_effort = 'no_think';
     }
   }
+  if (options.requestOverrides) {
+    for (const [key, value] of Object.entries(options.requestOverrides)) {
+      if (key === 'model' || key === 'messages' || key === 'stream') continue;
+      body[key] = value;
+    }
+  }
   if (tools.length > 0) {
     body.tools = tools;
   }
@@ -419,6 +427,7 @@ export async function completeText(
   config: LLMConfig,
   signal?: AbortSignal,
   maxTokens = 256,
+  requestOverrides?: Record<string, unknown>,
 ): Promise<string> {
   if (config.provider === 'anthropic' || config.provider === 'minimax') {
     throw new Error('Continue requires an OpenAI-compatible /completions endpoint.');
@@ -446,6 +455,12 @@ export async function completeText(
     },
     params,
   );
+  if (requestOverrides) {
+    for (const [key, value] of Object.entries(requestOverrides)) {
+      if (key === 'model' || key === 'prompt' || key === 'stream') continue;
+      body[key] = value;
+    }
+  }
   const targetUrl = joinUrl(
     config.baseUrl,
     hasVersionSuffix(config.baseUrl) ? 'completions' : 'v1/completions',

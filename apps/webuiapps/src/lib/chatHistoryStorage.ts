@@ -14,6 +14,8 @@ export interface DisplayMessage {
   imageUrl?: string;
   /** Model reasoning captured for this reply (shown behind a toggle). */
   reasoning?: string;
+  /** Canvas attached to this assistant turn, reopenable from its bubble. */
+  canvas?: { title: string; html: string };
 }
 
 export interface ChatSwipe {

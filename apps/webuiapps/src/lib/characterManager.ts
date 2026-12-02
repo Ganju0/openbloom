@@ -51,6 +51,14 @@ export interface CharacterConfig {
   avatar_mode?: 'card' | 'animated';
   /** Mobile chat transparency, 0 (opaque scrim) to 100 (fully transparent). */
   chat_transparency?: number;
+  /** Mobile chat backdrop blur in pixels. */
+  chat_blur?: number;
+  /** Wallpaper crop center and zoom (percent / scale). */
+  wallpaper_x?: number;
+  wallpaper_y?: number;
+  wallpaper_zoom?: number;
+  /** Per-character llama.cpp sampling overrides, merged into chat requests. */
+  sampler_overrides?: Record<string, number | string>;
   character_emotion_list: readonly string[];
   character_meta_info?: CharacterMetaInfo;
   /** Theme preset id (see lib/themes.ts) or a generated palette id. */
