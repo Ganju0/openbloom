@@ -30,11 +30,21 @@ import {
   FileArchive,
   RotateCcw,
   Globe,
+  Home,
+  ArrowLeft,
   type LucideIcon,
 } from 'lucide-react';
 import ChatPanel from '../ChatPanel';
 import AppWindow from '../AppWindow';
-import { getWindows, subscribe, openWindow, claimZIndex } from '@/lib/windowManager';
+import {
+  getWindows,
+  subscribe,
+  openWindow,
+  minimizeWindow,
+  minimizeAllWindows,
+  claimZIndex,
+} from '@/lib/windowManager';
+import { useIsMobile } from '@/lib/useIsMobile';
 import { getDesktopApps } from '@/lib/appRegistry';
 import { reportUserOsAction, onOSEvent } from '@/lib/vibeContainerMock';
 import { setReportUserActions, extractCard } from '@/lib';
@@ -147,6 +157,8 @@ function isVideoUrl(url: string): boolean {
 
 const Shell: React.FC = () => {
   const [chatOpen, setChatOpen] = useState(true);
+  const [showRecents, setShowRecents] = useState(false);
+  const isMobile = useIsMobile();
   const [reportEnabled, setReportEnabled] = useState(true);
   const [lang, setLang] = useState<'en' | 'zh'>('en');
   const [liveWallpaper, setLiveWallpaper] = useState(false);
@@ -334,6 +346,25 @@ const Shell: React.FC = () => {
   const pipRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
   const windows = useWindows();
+  const handleMobileHome = useCallback(() => {
+    minimizeAllWindows();
+    setChatOpen(false);
+    setShowRecents(false);
+  }, []);
+
+  const handleMobileBack = useCallback(() => {
+    if (showRecents) {
+      setShowRecents(false);
+      return;
+    }
+    const visible = windows.filter((w) => !w.minimized).sort((a, b) => b.zIndex - a.zIndex);
+    if (visible[0]) {
+      minimizeWindow(visible[0].appId);
+      return;
+    }
+    if (chatOpen) setChatOpen(false);
+  }, [showRecents, windows, chatOpen]);
+
   const sandboxApps = useSyncExternalStore(subscribeSandboxApps, getSandboxApps);
   const desktopApps = useMemo(
     () => [
@@ -539,11 +570,19 @@ const Shell: React.FC = () => {
               key={app.appId}
               className={styles.appIcon}
               data-testid={`app-icon-${app.appId}`}
-              onDoubleClick={() => {
+              onClick={() => {
+                if (!isMobile) return;
                 openWindow(app.appId);
                 reportUserOsAction('OPEN_APP', { app_id: String(app.appId) });
               }}
-              title={`Double-click to open ${app.displayName}`}
+              onDoubleClick={() => {
+                if (isMobile) return;
+                openWindow(app.appId);
+                reportUserOsAction('OPEN_APP', { app_id: String(app.appId) });
+              }}
+              title={
+                isMobile ? `Open ${app.displayName}` : `Double-click to open ${app.displayName}`
+              }
             >
               <div
                 className={styles.iconCircle}
@@ -659,7 +698,11 @@ const Shell: React.FC = () => {
         <Plus size={20} />
       </button>
 
-      <div className={`${styles.bottomBar} ${chatOpen ? styles.chatOpen : ''}`}>
+      <div
+        className={`${styles.bottomBar} ${chatOpen ? styles.chatOpen : ''} ${
+          isMobile && windows.some((w) => !w.minimized) ? styles.mobileAppHidden : ''
+        }`}
+      >
         {aiGenerating && (
           <button
             className={styles.barBtn}
@@ -709,6 +752,15 @@ const Shell: React.FC = () => {
         </button>
 
         <button
+          className={`${styles.barBtn} ${styles.recentsBarBtn}`}
+          onClick={() => setShowRecents((v) => !v)}
+          title="Open windows"
+          data-testid="recents-toggle"
+        >
+          <LayoutGrid size={16} />
+        </button>
+
+        <button
           className={`${styles.barBtn} ${styles.chatBtn}`}
           onClick={() => setChatOpen(!chatOpen)}
           title="Toggle Chat"
@@ -717,6 +769,75 @@ const Shell: React.FC = () => {
           <MessageCircle size={18} />
         </button>
       </div>
+
+      {showRecents && (
+        <div className={styles.recentsOverlay} onClick={() => setShowRecents(false)}>
+          <div className={styles.recentsPanel} onClick={(e) => e.stopPropagation()}>
+            <div className={styles.recentsHeader}>
+              <span>Open windows</span>
+              <button className={styles.recentsClose} onClick={() => setShowRecents(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className={styles.recentsList}>
+              {windows.length === 0 && <div className={styles.recentsEmpty}>No open apps</div>}
+              {[...windows]
+                .sort((a, b) => b.zIndex - a.zIndex)
+                .map((win) => (
+                  <button
+                    key={win.appId}
+                    className={styles.recentsItem}
+                    onClick={() => {
+                      openWindow(win.appId);
+                      setShowRecents(false);
+                    }}
+                  >
+                    <span className={styles.recentsTitle}>{win.title}</span>
+                    <span className={styles.recentsState}>
+                      {win.minimized ? 'Minimized' : 'Open'}
+                    </span>
+                  </button>
+                ))}
+            </div>
+            {isMobile && (
+              <div className={styles.recentsFooter}>
+                <button className={styles.recentsHome} onClick={handleMobileHome}>
+                  <Home size={14} /> Home
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {isMobile && (
+        <nav className={styles.mobileNav} data-testid="mobile-nav">
+          <button
+            className={styles.mobileNavBtn}
+            onClick={handleMobileBack}
+            title="Back"
+            data-testid="mobile-back"
+          >
+            <ArrowLeft size={20} />
+          </button>
+          <button
+            className={`${styles.mobileNavBtn} ${styles.mobileHomeBtn}`}
+            onClick={handleMobileHome}
+            title="Home"
+            data-testid="mobile-home"
+          >
+            <Home size={22} />
+          </button>
+          <button
+            className={styles.mobileNavBtn}
+            onClick={() => setShowRecents((v) => !v)}
+            title="Recent apps"
+            data-testid="mobile-recents"
+          >
+            <LayoutGrid size={20} />
+          </button>
+        </nav>
+      )}
     </div>
   );
 };

@@ -84,3 +84,15 @@ Isolated HOME, real llama-swap `Hy4-flash-EXL3` and real ComfyUI `:8189`, no moc
   matching entries under `apps/album/data/images/img-*.json` and
   `apps/imagestudio/data/images/img-*.json`, no page errors.
 - This validates the full chat → tool call → ComfyUI → gallery → reply turn in the actual app.
+
+## Phone shell pass
+
+390×844 mobile viewport:
+
+- Chat panel 788px high; bottom nav 57px; chat input stays above the nav.
+- Home closes chat and shows the desktop; single-tap app icon opens a 390×788 full-screen window.
+- Minimize hides the app; Recents lists it and restores it; Back minimizes the top app.
+- No page errors. Desktop 1280×800 remains unchanged (no nav, 640px chat, 640×440 Album window with
+  resize handle).
+
+- Bottom-bar controls are hidden while a phone app is full-screen and return on Home; verified.

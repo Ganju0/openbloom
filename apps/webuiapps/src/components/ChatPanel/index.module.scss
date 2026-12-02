@@ -691,7 +691,7 @@
 @media (max-width: 820px) {
   .panel {
     width: 100vw;
-    height: 100dvh;
+    height: calc(100dvh - 56px);
     border-left: none;
   }
 

@@ -108,7 +108,7 @@ Section for the user to manually add project notes and change requests.
 | Character card import | Implemented: character + card wallpaper + generated palette |
 | Built-in codegen loop | Not implemented (HTML tool bypasses it) |
 | One standalone server (no sidecar) | Implemented: one dev process and one production preview process (dist + APIs) |
-| Mobile phone layout | Implemented (chat-first full-screen; desktop unchanged) |
+| Mobile phone shell | Implemented: full-screen apps, Back/Home/Recents nav, minimize/restore; desktop unchanged |
 | Transparent character overlay (H3/keying) | Feasibility only |
 | Character card → H3 reaction animations | Animation Studio + save-to-emotion mapping (automatic pipeline removed) |
 | Dev/prod data model + media limits | Undefined |
@@ -1378,3 +1378,25 @@ emotion mapping; real H3 reference edit; 8-model llama-swap matrix.
 **Real app turn:** with the actual Hy4-flash-EXL3 model and real ComfyUI, the character called
 `generate_image`, Krea rendered, both galleries received the image, and the model delivered one short
 reply — no mocks, no page errors.
+
+## 38. Work log — phone navigation and minimize/restore
+
+- `useIsMobile()` (`max-width: 820px`) is used by Shell/AppWindow.
+- **Full-screen apps on phones:** every app window (including sandbox iframes) renders at
+  `100vw × calc(100dvh - 56px)`, at 0,0, with drag/resize disabled and the resize handle removed.
+  Desktop windows keep their old geometry and drag/resize.
+- **Phone navigation bar:** fixed bottom 56px bar with:
+  - **Back** — closes Recents, else minimizes the top visible app, else closes chat.
+  - **Home** — minimizes all apps, closes chat, closes Recents.
+  - **Recents** — list of open/minimized windows; tap to restore/focus.
+  Single-tap opens desktop icons on phones; double-click still opens them on desktop.
+- Chat panel height is `calc(100dvh - 56px)` on phones so the nav never covers the input; the
+  floating bottom bar moved to `bottom: 64px` and is hidden while a full-screen app is open
+  (Home/back brings it back).
+- **Minimize is now recoverable on desktop too:** a bottom-bar "Open windows" button (LayoutGrid)
+  opens the same list at bottom-right; minimized windows restore from it.
+- Verified at 390×844: chat 788px high, nav 57px, Home shows desktop, app 390×788 full-screen,
+  minimize → Recents → restore, Back minimizes; no page errors. At 1280×800 the mobile nav is
+  absent, chat stays 640px, and Album still opens 640×440 with its resize handle.
+- Build/tests: 161 passed, ESLint 0 errors, production build succeeds.
+- **Login/auth remains deferred**; the mobile shell is still unauthenticated.

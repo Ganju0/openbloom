@@ -10,6 +10,7 @@ import {
 } from '@/lib/windowManager';
 import { getSourceDirToAppId } from '@/lib/appRegistry';
 import { getSandboxApp } from '@/lib/sandboxApps';
+import { useIsMobile } from '@/lib/useIsMobile';
 import { reportUserOsAction } from '@/lib/vibeContainerMock';
 import styles from './index.module.scss';
 
@@ -56,6 +57,7 @@ window.openroom = {
 const AppWindow: React.FC<Props> = ({ win }) => {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const sandboxApp = getSandboxApp(win.appId);
+  const isMobile = useIsMobile();
 
   useEffect(() => {
     if (!sandboxApp) return undefined;
@@ -82,6 +84,7 @@ const AppWindow: React.FC<Props> = ({ win }) => {
 
   const handleResizeMouseDown = useCallback(
     (e: React.MouseEvent) => {
+      if (isMobile) return;
       e.stopPropagation();
       e.preventDefault();
       focusWindow(win.appId);
@@ -108,11 +111,15 @@ const AppWindow: React.FC<Props> = ({ win }) => {
       document.addEventListener('mousemove', handleMouseMove);
       document.addEventListener('mouseup', handleMouseUp);
     },
-    [win.appId, win.width, win.height],
+    [isMobile, win.appId, win.width, win.height],
   );
 
   const handleMouseDown = useCallback(
     (e: React.MouseEvent) => {
+      if (isMobile) {
+        focusWindow(win.appId);
+        return;
+      }
       focusWindow(win.appId);
       dragRef.current = {
         startX: e.clientX,
@@ -137,7 +144,7 @@ const AppWindow: React.FC<Props> = ({ win }) => {
       document.addEventListener('mousemove', handleMouseMove);
       document.addEventListener('mouseup', handleMouseUp);
     },
-    [win.appId, win.x, win.y],
+    [isMobile, win.appId, win.x, win.y],
   );
 
   const AppComp = APP_COMPONENTS[win.appId];
@@ -147,15 +154,25 @@ const AppWindow: React.FC<Props> = ({ win }) => {
 
   return (
     <div
-      className={styles.window}
+      className={`${styles.window} ${isMobile ? styles.mobileWindow : ''}`}
       data-testid={`app-window-${win.appId}`}
-      style={{
-        left: win.x,
-        top: win.y,
-        width: win.width,
-        height: win.height,
-        zIndex: win.zIndex,
-      }}
+      style={
+        isMobile
+          ? {
+              left: 0,
+              top: 0,
+              width: '100vw',
+              height: 'calc(100dvh - 56px)',
+              zIndex: win.zIndex,
+            }
+          : {
+              left: win.x,
+              top: win.y,
+              width: win.width,
+              height: win.height,
+              zIndex: win.zIndex,
+            }
+      }
       onMouseDown={() => focusWindow(win.appId)}
     >
       <div className={styles.titleBar} onMouseDown={handleMouseDown}>
@@ -199,7 +216,7 @@ const AppWindow: React.FC<Props> = ({ win }) => {
           )}
         </div>
       </div>
-      <div className={styles.resizeHandle} onMouseDown={handleResizeMouseDown} />
+      {!isMobile && <div className={styles.resizeHandle} onMouseDown={handleResizeMouseDown} />}
     </div>
   );
 };

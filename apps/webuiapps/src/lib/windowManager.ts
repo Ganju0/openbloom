@@ -105,6 +105,12 @@ export function minimizeWindow(appId: number): void {
   }
 }
 
+/** Hide every open window (phone Home button). */
+export function minimizeAllWindows(): void {
+  windows = windows.map((w) => ({ ...w, minimized: true }));
+  notify();
+}
+
 export function moveWindow(appId: number, x: number, y: number): void {
   const win = windows.find((w) => w.appId === appId);
   if (win) {
