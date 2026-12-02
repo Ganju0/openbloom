@@ -1,0 +1,51 @@
+.terminalApp {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: #0b0c10;
+}
+
+.statusBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.55);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: #11131a;
+}
+
+.statusDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f87171;
+}
+
+.statusDot[data-live='true'] {
+  background: #22c55e;
+}
+
+.statusText {
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.termHost {
+  flex: 1;
+  min-height: 0;
+  padding: 4px 2px 2px 6px;
+  overflow: hidden;
+}
+
+.termHost :global(.xterm) {
+  height: 100%;
+}
+
+.termHost :global(.xterm-viewport) {
+  background: transparent !important;
+}

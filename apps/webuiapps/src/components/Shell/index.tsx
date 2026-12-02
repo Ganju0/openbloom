@@ -22,6 +22,7 @@ import {
   Sparkles,
   Video,
   PanelTop,
+  Terminal,
   VideoOff,
   Plus,
   X,
@@ -111,6 +112,7 @@ const ICON_MAP: Record<string, LucideIcon> = {
   Sparkles,
   MessageCircle,
   Video,
+  Terminal,
 };
 
 const SETTINGS_APP_ID = 18;

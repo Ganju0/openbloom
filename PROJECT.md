@@ -119,6 +119,7 @@ Section for the user to manually add project notes and change requests.
 | Character canvas | Implemented: `show_canvas` centered sandboxed overlay + per-character desktop/canvas instructions; each assistant message and each swipe alternative carries its own canvas, with a **Show canvas** button |
 | App visibility / scoping | Implemented: generated HTML apps carry `characterId`; Chat Settings → Apps hides any desktop app per character; CyberNews removed |
 | llama-swap Backend app | Responsive mobile layout with model-list toggle, scrollable tabs/tables; windows clamp to the viewport |
+| Terminal app | Implemented: app 20, xterm.js frontend, local PTY WebSocket (`/api/terminal`); loopback-only by default |
 | Settings window | Implemented as standard **app 18** (`/settings`) opened by both gear buttons; no modal overlay or sticky footer bar |
 | Reasoning extraction | Implemented for `thinking`/`reasoning`/`thought`, Gemma `<\|channel>thought ... <channel\|>`, and common pipe/start-of-turn thought tags |
 | Global system instructions | Implemented: Settings textarea applied to every character (writing style, desktop/canvas conventions) |
@@ -1738,3 +1739,11 @@ reply — no mocks, no page errors.
 
 - Removed the instruction that told Audrey to redraw/update the canvas after every menu choice. She now creates the interactive menu when asked, reacts to `menu_choice` in chat, and leaves the canvas alone unless the user asks for a changed menu/order view. Added a suggestion to use an HTML app for things that need repeated iteration.
 - Dropped the code-level duplicate-canvas guard; this is a prompt behavior change only. Migration v7 applies the new instruction to existing Audrey installs.
+
+## 64. Work log — local terminal app
+
+- Added **Terminal**, app 20 (`/terminal`, source `Terminal`), with vendored xterm.js + FitAddon in `public/vendor/xterm` so no runtime CDN is needed.
+- `terminalServer.mjs` attaches a WebSocket server for `/api/terminal` in both Vite dev and preview. On Linux it runs the shell through `script` for a real PTY; otherwise falls back to a plain shell pipe. Input/output are base64 JSON frames; closing the socket kills the child.
+- **Security:** the endpoint is loopback-only unless `OPENROOM_TERMINAL_ALLOW_REMOTE=1` is explicitly set. This matters because authentication is still deferred; exposing the app publicly with the terminal enabled would be a remote shell.
+- Shell starts in `OPENROOM_TERMINAL_CWD` or `$HOME`, with initial rows/cols from the client. Resizing the window fits the display but does not yet send a PTY resize (known limitation).
+- Verified in Chromium: Terminal app opens, shows `Connected`, `echo terminal_ok` executes, and output appears. Tests/lint/build pass.

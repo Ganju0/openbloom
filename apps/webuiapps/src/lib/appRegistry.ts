@@ -159,6 +159,16 @@ const APP_STATIC_REGISTRY: AppStaticDef[] = [
     defaultSize: { width: 960, height: 720 },
   },
   {
+    appId: 20,
+    appName: 'terminal',
+    route: '/terminal',
+    displayName: 'Terminal',
+    sourceDir: 'Terminal',
+    icon: 'Terminal',
+    color: '#22c55e',
+    defaultSize: { width: 900, height: 560 },
+  },
+  {
     appId: 18,
     appName: 'settings',
     route: '/settings',

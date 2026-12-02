@@ -12,6 +12,7 @@ import { join } from 'path';
 import { generateLogFileName, createLogMiddleware } from './src/lib/logPlugin';
 import { appGeneratorPlugin } from './src/lib/appGeneratorPlugin';
 import { handleServerRequest } from '../server/src/server.mjs';
+import { attachTerminalServer } from './terminalServer.mjs';
 
 const LLM_CONFIG_FILE = resolve(os.homedir(), '.openroom', 'config.json');
 const SESSIONS_DIR = resolve(os.homedir(), '.openroom', 'sessions');
@@ -307,7 +308,19 @@ function previewApiPlugin(apiPlugins: Plugin[]): Plugin {
   };
 }
 
-/** LLM API proxy plugin — resolves browser CORS restrictions */
+/** Local PTY terminal over WebSocket (loopback-only by default). */
+function terminalPlugin(): Plugin {
+  const attach = (server: { httpServer?: { on: unknown } | null }) => {
+    if (server.httpServer) attachTerminalServer(server.httpServer as never);
+  };
+  return {
+    name: 'openroom-terminal',
+    configureServer: attach,
+    configurePreviewServer: attach,
+  } as Plugin;
+}
+
+/** LLM API proxy plugin — resolves browser CORS restrictions */ /** LLM API proxy plugin — resolves browser CORS restrictions */
 function llmProxyPlugin(): Plugin {
   return {
     name: 'llm-proxy',
@@ -522,6 +535,7 @@ const config = ({ mode }: ConfigEnv): UserConfigExport => {
   const plugins: PluginOption[] = [
     ...apiPlugins,
     previewApiPlugin(apiPlugins),
+    terminalPlugin(),
     appGeneratorPlugin({
       llmConfigFile: LLM_CONFIG_FILE,
       projectRoot: resolve(__dirname, '../..'),
