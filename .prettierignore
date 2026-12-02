@@ -33,3 +33,5 @@ tsconfig.json
 tsconfig.node.json
 
 *.json
+
+apps/*/public/vendor
