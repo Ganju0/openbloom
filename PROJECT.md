@@ -1,12 +1,15 @@
-# Open Goon — Project File
+# OpenBloom — Project File
 
-A fork of [MiniMax-AI/OpenRoom](https://github.com/MiniMax-AI/OpenRoom) (MIT), renamed
-**Open Goon** as a joke. Fork clone lives at `/mnt/4TBNVME/AI/opengoon/OpenRoom`.
+**OpenBloom** is a local-model, self-hosted fork of
+[MiniMax-AI/OpenRoom](https://github.com/MiniMax-AI/OpenRoom) (MIT).
 
-- HEAD: `0246815` (merge of PR #29, local llama.cpp support), branch `main`.
-- Working tree: dirty. The whole llama-swap backend + pi codegen layer is uncommitted
-  (see `git status`). `PROJECT.md` itself is untracked.
-- Docs refreshed 2026-12-01 after ComfyUI (Krea 2) and model-discovery work.
+- Repository: <https://github.com/Ganju0/openbloom>
+- Local clone: `/mnt/4TBNVME/AI/opengoon/OpenRoom`
+- HEAD: `ae80ce7` (phone navigation + window minimize), branch `main`, pushed to
+  `origin/main`.
+- Working tree clean at the time of this refresh.
+- Remotes: `origin` = the OpenBloom fork; `upstream` = `MiniMax-AI/OpenRoom`.
+- Docs refreshed 2026-12-02 after the mobile shell and full test pass.
 
 This file records what exists, what is verified working, what is broken, and what is left.
 It supersedes the earlier assessment pass from 2026-11-27.
@@ -775,7 +778,7 @@ Default mode: **Reactive** (desktop reactions on), matching the original app.
   refresh live. Upstream only saved to `generated-images`, which is why they never appeared.
 - **Reset safety.** "Reset session" now confirms; it is upstream-destructive (deletes the whole
   session dir, including images). "Clear chat" is the non-destructive option.
-- **Isolated gallery test.** With `HOME=/tmp/opengoon-test` on `:3100`, a chat `generate_image`
+- **Isolated gallery test.** With `HOME=/tmp/openbloom-test` on `:3100`, a chat `generate_image`
   (mocked LLM, real ComfyUI) produced Album 0→1 and Image Studio 0→1 live, in 2 model calls with
   no page errors; the real `~/.openroom` was untouched and the test data was removed afterwards.
 - Headless results: Image Studio generated a real image, set it as wallpaper, sent it to Album
@@ -843,7 +846,7 @@ Every change is tested at three levels, in this order, before it is called done:
    - `pnpm --filter @openroom/webuiapps build`
 2. **Headless smoke (isolated data)**
    - Start a second dev server with a throwaway HOME so the real session is untouched:
-     `HOME=/tmp/opengoon-test pnpm --filter @openroom/webuiapps dev -- --port 3100 --strictPort`
+     `HOME=/tmp/openbloom-test pnpm --filter @openroom/webuiapps dev -- --port 3100 --strictPort`
    - Playwright: load `/`, assert no `pageerror`, open each app (Backend 15, Album 8,
      Image Studio 16) and assert its window renders.
 3. **Feature checks**

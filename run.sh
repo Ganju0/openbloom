@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start Open Goon. One process: Vite serves the app and all /api routes
+# Start OpenBloom. One process: Vite serves the app and all /api routes
 # (llama-swap control, ComfyUI proxy, data, LLM proxy).
 #
 # Environment overrides:

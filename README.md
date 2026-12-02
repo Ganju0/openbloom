@@ -1,3 +1,10 @@
+# OpenBloom
+
+**OpenBloom** is a local-model, self-hosted fork of [MiniMax-AI/OpenRoom](https://github.com/MiniMax-AI/OpenRoom).
+See [PROJECT.md](./PROJECT.md) for the fork's architecture, features, and test notes.
+
+---
+
 # VibeApps
 
 [中文](./README_zh.md) | English

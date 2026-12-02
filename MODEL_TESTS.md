@@ -1,4 +1,4 @@
-# Model + media test results
+# OpenBloom — Model + media test results
 
 Environment: llama-swap `http://127.0.0.1:8888`, ComfyUI `http://127.0.0.1:8189`
 (ComfyUI dir `/mnt/4TBINLAND/COMFY/krea2-fresh`). Direct API tests, 2026-12-02.

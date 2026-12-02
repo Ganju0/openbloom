@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build and serve Open Goon from dist. One process: static assets + /api routes.
+# Build and serve OpenBloom from dist. One process: static assets + /api routes.
 #
 # Environment overrides:
 #   LLAMA_SWAP_URL     default http://127.0.0.1:8888

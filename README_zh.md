@@ -1,3 +1,9 @@
+# OpenBloom
+
+**OpenBloom** 是 [MiniMax-AI/OpenRoom](https://github.com/MiniMax-AI/OpenRoom) 的本地模型自托管分支。项目结构、功能与测试记录见 [PROJECT.md](./PROJECT.md)。
+
+---
+
 # VibeApps
 
 中文 | [English](./README.md)
