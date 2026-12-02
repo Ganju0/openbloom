@@ -126,3 +126,8 @@
 .mobileWindow .titleBar {
   cursor: default;
 }
+
+.stopBtn {
+  color: var(--cc-danger, #ff3f4d);
+  background: rgba(255, 63, 77, 0.18);
+}

@@ -703,7 +703,11 @@ const Shell: React.FC = () => {
         <Plus size={20} />
       </button>
 
-      <div className={`${styles.bottomBar} ${chatOpen ? styles.chatOpen : ''}`}>
+      <div
+        className={`${styles.bottomBar} ${chatOpen ? styles.chatOpen : ''} ${
+          isMobile && windows.some((w) => !w.minimized) ? styles.mobileAppHidden : ''
+        }`}
+      >
         <button
           className={`${styles.barBtn} ${styles.stopBarBtn}`}
           onClick={() => window.dispatchEvent(new Event('openroom-hard-stop'))}

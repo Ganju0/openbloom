@@ -1,3 +1,17 @@
+.panel::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: inherit;
+}
+
+.panel > * {
+  position: relative;
+  z-index: 1;
+}
+
 .panel {
   position: fixed;
   right: 0;
@@ -53,6 +67,7 @@
   touch-action: none;
   position: relative;
   background: color-mix(in srgb, var(--cc-bg, #1c1d20) 84%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(1.15);
   backdrop-filter: blur(14px) saturate(1.15);
   display: flex;
   align-items: center;
@@ -180,6 +195,7 @@
     transparent
   );
   color: var(--cc-bg-2, #121214);
+  -webkit-backdrop-filter: blur(var(--bubble-blur, 0px));
   backdrop-filter: blur(var(--bubble-blur, 0px));
   border-bottom-right-radius: 4px;
 }
@@ -192,6 +208,7 @@
     transparent
   );
   color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.9);
+  -webkit-backdrop-filter: blur(var(--bubble-blur, 0px));
   backdrop-filter: blur(var(--bubble-blur, 0px));
   border-bottom-left-radius: 4px;
 }
@@ -261,6 +278,7 @@
     var(--cc-surface, #282a2a) var(--bubble-opacity, 100%),
     transparent
   );
+  -webkit-backdrop-filter: blur(var(--bubble-blur, 0px));
   backdrop-filter: blur(var(--bubble-blur, 0px));
   border: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.1);
   border-radius: 16px;
@@ -567,6 +585,7 @@
     var(--cc-surface, #282a2a) var(--bubble-opacity, 100%),
     transparent
   );
+  -webkit-backdrop-filter: blur(var(--bubble-blur, 0px));
   backdrop-filter: blur(var(--bubble-blur, 0px));
   border: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.1);
   border-radius: 5px;
@@ -741,7 +760,6 @@
       rgba(8, 8, 10, var(--chat-scrim-mid, 0.76)) 68%,
       rgba(8, 8, 10, var(--chat-scrim-top, 0.38)) 100%
     );
-    backdrop-filter: blur(var(--chat-blur, 10px));
   }
 
   .avatarSide {
@@ -1133,4 +1151,11 @@
   border-radius: 0;
   padding: 16px;
   overflow-y: auto;
+}
+
+@media (max-width: 820px) {
+  .panel::before {
+    -webkit-backdrop-filter: blur(var(--chat-blur, 10px));
+    backdrop-filter: blur(var(--chat-blur, 10px));
+  }
 }

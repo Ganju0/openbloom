@@ -1698,3 +1698,19 @@ reply — no mocks, no page errors.
 - Reverted the mobile-nav Stop. The floating dock now has a permanent circular red-square **Stop** control, matching desktop and visible over open apps on mobile.
 - It dispatches the existing hard stop: aborts the active request, clears queued reactive actions, and latches `hardStopRef` until `handleSend` resets it. High/Reactive auto-actions are ignored while latched; sending a new user message restores normal behavior. Send→Stop in the input still works while chat is open.
 - Removed the dock’s `mobileAppHidden` behavior so the emergency Stop is reachable from the desktop/app view. Verified: dock Stop visible at home and over the Backend app; after stopping a delayed generation, request count held at 3; sending again incremented to 4 and generated normally. Tests/lint/build pass.
+
+## 56. Work log — visible bubble blur
+
+- Bubble blur is a backdrop effect, so at 100% opaque bubbles it was invisible. The rendered `--bubble-opacity` is now capped as blur rises (`100 - blur*1.5`, floor 15%), keeping the user slider intact while making the frosting visible. Added `-webkit-backdrop-filter` alongside `backdrop-filter` for Safari/iOS bubbles, suggestions, action buttons, header, and mobile panel.
+
+## 57. Work log — actual bubble blur fix
+
+- Root cause: `.panel` had `backdrop-filter`, creating a backdrop root that isolated descendant bubbles; bubble `backdrop-filter` only saw the panel surface and appeared to do nothing. Moved the chat background blur to `.panel::before`, a sibling layer, while panel children sit above it. Bubble/action/suggestion backdrop filters now sample the app/wallpaper and visibly blur.
+- Kept the effective-opacity cap so the frosting is visible even at 100% bubble opacity, and retained `-webkit-backdrop-filter`.
+- Verified with pixel comparison: bubble blur 0 vs 20 differs by 48,136 pixels; chat background blur 0 vs 20 still differs by 235,604 pixels. Tests/lint/build pass.
+
+## 58. Work log — dock vs full-screen apps
+
+- Restored hiding the floating dock whenever a mobile app window is open; it no longer overlays app content.
+- Added an emergency Stop button to the mobile app title bar (`window-stop-<id>`) whenever generation is active. Stop can be pressed while an app is open; it dispatches the same latched hard stop.
+- Verified: dock hidden over Backend while idle and generating; app title Stop visible while generating; pressing it held the request count. Bubble blur and chat blur fixes remain in place.

@@ -2143,6 +2143,12 @@ const ChatPanel: React.FC<{
   const lastHistoryAssistant = chatHistory.map((m) => m.role).lastIndexOf('assistant');
   const chatTransparency = Math.max(0, Math.min(100, character.chat_transparency ?? 0));
   const chatScrim = (1 - chatTransparency / 100) * 0.94;
+  const bubbleOpacity = Math.max(0, Math.min(100, character.bubble_opacity ?? 100));
+  const bubbleBlur = Math.max(0, Math.min(30, character.bubble_blur ?? 0));
+  // Backdrop blur is only visible through a translucent surface. As blur rises,
+  // cap the effective bubble opacity so the frosted effect is actually visible.
+  const effectiveBubbleOpacity =
+    bubbleBlur > 0 ? Math.min(bubbleOpacity, Math.max(15, 100 - bubbleBlur * 1.5)) : bubbleOpacity;
 
   if (!visible) return null;
 
@@ -2163,8 +2169,8 @@ const ChatPanel: React.FC<{
             '--chat-scrim-mid': String(chatScrim * 0.8),
             '--chat-scrim-top': String(chatScrim * 0.4),
             '--chat-blur': `${Math.max(0, Math.min(20, character.chat_blur ?? 10))}px`,
-            '--bubble-opacity': `${Math.max(0, Math.min(100, character.bubble_opacity ?? 100))}%`,
-            '--bubble-blur': `${Math.max(0, Math.min(30, character.bubble_blur ?? 0))}px`,
+            '--bubble-opacity': `${effectiveBubbleOpacity}%`,
+            '--bubble-blur': `${bubbleBlur}px`,
           } as React.CSSProperties
         }
         onMouseDown={onFocus}

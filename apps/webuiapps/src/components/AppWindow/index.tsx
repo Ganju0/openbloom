@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useCallback, lazy, Suspense } from 'react';
-import { X, Minus } from 'lucide-react';
+import React, { useEffect, useRef, useCallback, useState, lazy, Suspense } from 'react';
+import { X, Minus, Square } from 'lucide-react';
 import {
   type WindowState,
   closeWindow,
@@ -37,6 +37,15 @@ const AppWindow: React.FC<Props> = ({ win }) => {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const sandboxApp = getSandboxApp(win.appId);
   const isMobile = useIsMobile();
+  const [generating, setGenerating] = useState(false);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      setGenerating(!!(e as CustomEvent<{ generating?: boolean }>).detail?.generating);
+    };
+    window.addEventListener('openroom-generation-state', handler);
+    return () => window.removeEventListener('openroom-generation-state', handler);
+  }, []);
 
   useEffect(() => {
     if (!sandboxApp) return undefined;
@@ -155,6 +164,16 @@ const AppWindow: React.FC<Props> = ({ win }) => {
       <div className={styles.titleBar} onMouseDown={handleMouseDown}>
         <span className={styles.title}>{win.title}</span>
         <div className={styles.actions}>
+          {isMobile && generating && (
+            <button
+              className={`${styles.actionBtn} ${styles.stopBtn}`}
+              onClick={() => window.dispatchEvent(new Event('openroom-hard-stop'))}
+              title="Stop AI"
+              data-testid={`window-stop-${win.appId}`}
+            >
+              <Square size={12} />
+            </button>
+          )}
           <button
             className={styles.actionBtn}
             onClick={() => minimizeWindow(win.appId)}
