@@ -72,6 +72,8 @@ export interface CharacterConfig {
   theme?: string;
   /** Palette generated from the character card, overriding the preset. */
   themePalette?: ThemePalette;
+  /** Story mod explicitly attached to this character; null means no story mod. */
+  mod_id?: string | null;
   /** Per-character scene wallpaper. */
   wallpaper?: string;
   wallpaperFit?: 'cover' | 'contain';
@@ -152,6 +154,7 @@ current_state:
   - Your tone carries a hint of melancholy and loss, perhaps haunted by a stray memory.
   - Key Point: Maintain the state of intensity and emotional directness. No fluff—respond directly with your emotions.`,
   character_emotion_list: CHARACTER_EMOTION_LIST,
+  mod_id: 'space_adventure',
   theme: 'catppuccin-mocha',
   wallpaper: DEFAULT_WALLPAPER,
   wallpaperFit: 'cover',
@@ -205,10 +208,10 @@ export const DEFAULT_COLLECTION: CharacterCollection = {
     [DEFAULT_CHARACTER_ID]: DEFAULT_CHARACTER,
     [DEFAULT_AUDREY.id]: DEFAULT_AUDREY,
   },
-  defaultsVersion: 3,
+  defaultsVersion: 4,
 };
 
-const DEFAULTS_VERSION = 3;
+const DEFAULTS_VERSION = 4;
 
 /**
  * Add bundled defaults that were introduced after a collection was created and
@@ -256,6 +259,19 @@ export function migrateDefaultCharacters(collection: CharacterCollection): Chara
           : DEFAULT_AUDREY.greetings,
       avatar_mode: existing.avatar_mode ?? DEFAULT_AUDREY.avatar_mode,
     };
+  }
+
+  // v4: story mods are opt-in per character. Aoi keeps the demo mod; Audrey has none.
+  if (version < 4) {
+    if (items[DEFAULT_CHARACTER_ID]) {
+      items[DEFAULT_CHARACTER_ID] = {
+        ...items[DEFAULT_CHARACTER_ID],
+        mod_id: items[DEFAULT_CHARACTER_ID].mod_id ?? 'space_adventure',
+      };
+    }
+    if (items.audrey) {
+      items.audrey = { ...items.audrey, mod_id: null };
+    }
   }
 
   // Audrey becomes the default when the current selection is still a bundled default.

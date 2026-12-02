@@ -33,6 +33,7 @@ export const DEFAULT_AUDREY: CharacterConfig = {
   ],
   avatar_mode: 'card',
   character_emotion_list: ['default', 'happy', 'shy', 'peaceful', 'depressing', 'angry'],
+  mod_id: null,
   theme: 'custom-audrey',
   themePalette: AUTUMN,
   wallpaper: asset('audrey-card.png'),

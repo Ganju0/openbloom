@@ -466,6 +466,19 @@ describe('chat()', () => {
       expect(result.content).toBe('Hello there');
     });
 
+    it('extracts Gemma thought-channel reasoning', async () => {
+      globalThis.fetch = vi
+        .fn()
+        .mockResolvedValueOnce(
+          makeOpenAIResponse('<|channel>thought\nGemma reasoning\n<channel|>Visible answer'),
+        );
+
+      const result = await chat(MOCK_MESSAGES, [], MOCK_LLAMACPP_CONFIG);
+
+      expect(result.content).toBe('Visible answer');
+      expect(result.reasoning).toContain('Gemma reasoning');
+    });
+
     it('converts inline XML-style tool call content into structured tool calls', async () => {
       const inlineToolContent = `<tool_call>
 respond_to_user

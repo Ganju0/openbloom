@@ -1,0 +1,88 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { ChatSettingsModal } from '@/components/ChatPanel';
+import {
+  DEFAULT_COLLECTION,
+  getActiveCharacter,
+  loadCharacterCollection,
+  loadCharacterCollectionSync,
+  saveCharacterCollection,
+  type CharacterCollection,
+} from '@/lib/characterManager';
+import { loadConfig, loadConfigSync, saveConfig, type LLMConfig } from '@/lib/llmClient';
+import {
+  loadImageGenConfig,
+  loadImageGenConfigSync,
+  saveImageGenConfig,
+  type ImageGenConfig,
+} from '@/lib/imageGenClient';
+import { closeWindow } from '@/lib/windowManager';
+
+const SETTINGS_APP_ID = 18;
+
+const Settings: React.FC = () => {
+  const [collection, setCollection] = useState<CharacterCollection>(
+    () => loadCharacterCollectionSync() ?? DEFAULT_COLLECTION,
+  );
+  const [config, setConfig] = useState<LLMConfig | null>(loadConfigSync);
+  const [imageGenConfig, setImageGenConfig] = useState<ImageGenConfig | null>(
+    loadImageGenConfigSync,
+  );
+  const character = getActiveCharacter(collection);
+
+  useEffect(() => {
+    const handler = (event: Event) => {
+      setCollection((event as CustomEvent<CharacterCollection>).detail);
+    };
+    window.addEventListener('openroom-character-changed', handler);
+    return () => window.removeEventListener('openroom-character-changed', handler);
+  }, []);
+
+  useEffect(() => {
+    loadConfig().then((next) => next && setConfig(next));
+    loadImageGenConfig().then((next) => next && setImageGenConfig(next));
+    loadCharacterCollection()
+      .then((next) => next && setCollection(next))
+      .catch(() => {});
+  }, []);
+
+  const updateCharacter = useCallback((patch: Partial<typeof character>) => {
+    setCollection((prev) => {
+      const active = prev.items[prev.activeId];
+      if (!active) return prev;
+      const updated: CharacterCollection = {
+        ...prev,
+        items: { ...prev.items, [active.id]: { ...active, ...patch } },
+      };
+      void saveCharacterCollection(updated);
+      window.dispatchEvent(new CustomEvent('openroom-character-changed', { detail: updated }));
+      return updated;
+    });
+  }, []);
+
+  const saveGlobal = useCallback((next: LLMConfig, nextImage: ImageGenConfig | null) => {
+    setConfig(next);
+    setImageGenConfig(nextImage);
+    void saveConfig(next, nextImage);
+    if (nextImage) saveImageGenConfig(nextImage);
+  }, []);
+
+  const openChats = useCallback(() => {
+    window.dispatchEvent(new Event('openroom-open-chat-list'));
+    closeWindow(SETTINGS_APP_ID);
+  }, []);
+
+  return (
+    <ChatSettingsModal
+      embedded
+      character={character}
+      config={config}
+      imageGenConfig={imageGenConfig}
+      onUpdate={updateCharacter}
+      onOpenChats={openChats}
+      onSaveGlobal={saveGlobal}
+      onClose={() => closeWindow(SETTINGS_APP_ID)}
+    />
+  );
+};
+
+export default Settings;

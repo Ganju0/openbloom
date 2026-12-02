@@ -13,6 +13,7 @@ const Email = lazy(() => import('@/pages/Email'));
 const Gomoku = lazy(() => import('@/pages/Gomoku'));
 const Chess = lazy(() => import('@/pages/Chess'));
 const EvidenceVault = lazy(() => import('@/pages/EvidenceVault'));
+const Settings = lazy(() => import('@/pages/Settings'));
 
 // All sub-pages should use lazy loading
 const routerList: RouteObject[] = [
@@ -85,6 +86,14 @@ const routerList: RouteObject[] = [
     element: (
       <React.Suspense>
         <Chess />
+      </React.Suspense>
+    ),
+  },
+  {
+    path: '/settings',
+    element: (
+      <React.Suspense>
+        <Settings />
       </React.Suspense>
     ),
   },

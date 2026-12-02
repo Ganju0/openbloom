@@ -112,6 +112,8 @@ const ICON_MAP: Record<string, LucideIcon> = {
   Video,
 };
 
+const SETTINGS_APP_ID = 18;
+
 const DESKTOP_APPS = getDesktopApps().map((app) => ({
   ...app,
   IconComp: ICON_MAP[app.icon] || Circle,
@@ -374,6 +376,12 @@ const Shell: React.FC = () => {
     minimizeAllWindows();
     setChatOpen(false);
     setShowRecents(false);
+  }, []);
+
+  const bringChatToFront = useCallback(() => {
+    setShowRecents(false);
+    setChatOpen(true);
+    setChatZIndex(claimZIndex());
   }, []);
 
   const sandboxApps = useSyncExternalStore(subscribeSandboxApps, getSandboxApps);
@@ -746,10 +754,7 @@ const Shell: React.FC = () => {
 
         <button
           className={`${styles.barBtn} ${styles.settingsBarBtn}`}
-          onClick={() => {
-            setChatOpen(true);
-            window.dispatchEvent(new Event('openroom-open-settings'));
-          }}
+          onClick={() => openWindow(SETTINGS_APP_ID)}
           title="Settings"
           data-testid="settings-bottom"
         >
@@ -821,8 +826,7 @@ const Shell: React.FC = () => {
             className={styles.mobileNavBtn}
             onClick={() => {
               setShowRecents(false);
-              setChatOpen(true);
-              window.dispatchEvent(new Event('openroom-open-settings'));
+              openWindow(SETTINGS_APP_ID);
             }}
             title="Settings"
             data-testid="mobile-settings"
@@ -849,11 +853,8 @@ const Shell: React.FC = () => {
           </button>
           <button
             className={styles.mobileNavBtn}
-            onClick={() => {
-              setShowRecents(false);
-              setChatOpen((v) => !v);
-            }}
-            title={chatOpen ? 'Close chat' : 'Open chat'}
+            onClick={bringChatToFront}
+            title="Open chat"
             data-testid="mobile-chat"
           >
             <MessageCircle size={20} />

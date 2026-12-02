@@ -1014,9 +1014,6 @@
   }
 
   .settingsActions {
-    position: sticky;
-    bottom: 0;
-    background: var(--cc-bg, #1c1d20);
     padding-top: 10px;
     padding-bottom: 8px;
     margin-top: 12px;
@@ -1102,10 +1099,6 @@
 }
 
 .settingsEmbedded .settingsActions {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-  background: var(--cc-bg, #1c1d20);
   padding-top: 10px;
   padding-bottom: 8px;
 }
@@ -1117,4 +1110,27 @@
   max-height: 42vh;
   overflow-y: auto;
   padding-right: 4px;
+}
+
+.settingsTitleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.settingsTitleRow .settingsTitle {
+  margin-bottom: 0;
+}
+
+.settingsApp {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  border: none;
+  border-radius: 0;
+  padding: 16px;
+  overflow-y: auto;
 }

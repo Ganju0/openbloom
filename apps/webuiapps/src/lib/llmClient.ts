@@ -95,19 +95,35 @@ interface InlineToolParseResult {
   toolCalls: ToolCall[];
 }
 
+const REASONING_BLOCK_PATTERNS: RegExp[] = [
+  /<think\b[^>]*>([\s\S]*?)<\/think>/gi,
+  /<thinking\b[^>]*>([\s\S]*?)<\/thinking>/gi,
+  /<reasoning\b[^>]*>([\s\S]*?)<\/reasoning>/gi,
+  /<\|channel\|?>\s*thought\s*([\s\S]*?)<\|?\/?channel\|?>/gi,
+  /<\|(?:thought|thinking|reasoning)\|>([\s\S]*?)<\|end_of_(?:thought|thinking|reasoning)\|>/gi,
+  /<start_of_turn>thought\s*([\s\S]*?)<end_of_turn>/gi,
+];
+
 function stripThinkTags(content: string): string {
-  const withoutBlocks = content
-    .replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, '')
-    .replace(/<\/?think\b[^>]*>/gi, '');
-  return withoutBlocks === content ? content : withoutBlocks.trim();
+  let out = content;
+  for (const re of REASONING_BLOCK_PATTERNS) {
+    out = out.replace(re, '');
+  }
+  out = out
+    .replace(/<\/?think\b[^>]*>/gi, '')
+    .replace(/<\|channel\|?>\s*thought\s*/gi, '')
+    .replace(/<\|?\/?channel\|?>/gi, '');
+  return out === content ? content : out.trim();
 }
 
 function extractThinkText(content: string): string {
   const parts: string[] = [];
-  const re = /<think\b[^>]*>([\s\S]*?)<\/think>/gi;
-  for (const m of content.matchAll(re)) {
-    const text = (m[1] || '').trim();
-    if (text) parts.push(text);
+  for (const re of REASONING_BLOCK_PATTERNS) {
+    re.lastIndex = 0;
+    for (const m of content.matchAll(re)) {
+      const text = (m[1] || '').trim();
+      if (text) parts.push(text);
+    }
   }
   return parts.join('\n\n');
 }

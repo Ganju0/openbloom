@@ -107,6 +107,7 @@ import {
   type CharacterConfig,
   type CharacterCollection,
   DEFAULT_COLLECTION as DEFAULT_CHAR_COLLECTION,
+  DEFAULT_CHARACTER_ID,
   loadCharacterCollection,
   loadCharacterCollectionSync,
   saveCharacterCollection,
@@ -119,10 +120,10 @@ import {
   ModManager,
   type ModCollection,
   DEFAULT_MOD_COLLECTION,
+  DEFAULT_MOD_ID,
   loadModCollection,
   loadModCollectionSync,
   saveModCollection,
-  getActiveModEntry,
 } from '@/lib/modManager';
 import CharacterPanel from './CharacterPanel';
 import ModPanel from './ModPanel';
@@ -476,11 +477,20 @@ const ChatPanel: React.FC<{
   const [modCollection, setModCollection] = useState<ModCollection>(
     () => loadModCollectionSync() ?? DEFAULT_MOD_COLLECTION,
   );
-  const [modManager, setModManager] = useState<ModManager | null>(() => {
-    const col = loadModCollectionSync() ?? DEFAULT_MOD_COLLECTION;
-    const entry = getActiveModEntry(col);
-    return new ModManager(entry.config, entry.state);
-  });
+  const characterModId =
+    character.mod_id === undefined
+      ? character.id === DEFAULT_CHARACTER_ID
+        ? DEFAULT_MOD_ID
+        : null
+      : character.mod_id;
+  const characterModEntry = characterModId ? (modCollection.items[characterModId] ?? null) : null;
+  const [modManager, setModManager] = useState<ModManager | null>(null);
+
+  useEffect(() => {
+    setModManager(
+      characterModEntry ? new ModManager(characterModEntry.config, characterModEntry.state) : null,
+    );
+  }, [characterModEntry]);
 
   // Session key for chat history isolation (character × mod)
   const sessionPath = buildSessionPath(charCollection.activeId, modCollection.activeId);
@@ -674,8 +684,7 @@ const ChatPanel: React.FC<{
   /** Seed greeting(s) from the character card, falling back to the mod prologue. */
   const seedPrologue = useCallback(() => {
     const token = ++seedTokenRef.current;
-    const entry = getActiveModEntry(modCollection);
-    const lines = getSeedGreetings(character, entry.config.prologue);
+    const lines = getSeedGreetings(character, characterModEntry?.config.prologue);
     if (lines.length > 0) {
       setMessages([{ id: 'prologue', role: 'assistant', content: lines[0] }]);
       setChatHistory([{ role: 'assistant', content: lines[0] }]);
@@ -685,7 +694,7 @@ const ChatPanel: React.FC<{
     }
     const hasCardGreeting = (character.greetings?.length ?? 0) > 0;
     const enabled = character.suggested_replies_enabled !== false;
-    const openingReplies = entry.config.opening_rec_replies;
+    const openingReplies = characterModEntry?.config.opening_rec_replies;
     setSuggestedReplies(
       enabled && !hasCardGreeting && openingReplies?.length
         ? openingReplies.map((r) => r.reply_text)
@@ -739,7 +748,7 @@ const ChatPanel: React.FC<{
       }
 
       // Replace an untouched old mod prologue with the character's card greeting.
-      const prologue = getActiveModEntry(modCollection).config.prologue;
+      const prologue = characterModEntry?.config.prologue;
       const greetingLines = getSeedGreetings(character, prologue);
       const untouched =
         data.messages.length === 1 &&
@@ -763,7 +772,7 @@ const ChatPanel: React.FC<{
 
       const hasCardGreeting = (character.greetings?.length ?? 0) > 0;
       const enabled = character.suggested_replies_enabled !== false;
-      const openingReplies = getActiveModEntry(modCollection).config.opening_rec_replies ?? [];
+      const openingReplies = characterModEntry?.config.opening_rec_replies ?? [];
       const modReplies = openingReplies.map((r) => r.reply_text);
       const onlyModReplies =
         !data.suggestedReplies?.length ||
@@ -797,11 +806,7 @@ const ChatPanel: React.FC<{
       if (col) setCharCollection(col);
     });
     loadModCollection().then((col) => {
-      if (col) {
-        setModCollection(col);
-        const entry = getActiveModEntry(col);
-        setModManager(new ModManager(entry.config, entry.state));
-      }
+      if (col) setModCollection(col);
     });
   }, []);
 
@@ -809,11 +814,7 @@ const ChatPanel: React.FC<{
   useEffect(() => {
     const handler = (e: Event) => {
       const col = (e as CustomEvent<ModCollection>).detail;
-      if (col) {
-        setModCollection(col);
-        const entry = getActiveModEntry(col);
-        setModManager(new ModManager(entry.config, entry.state));
-      }
+      if (col) setModCollection(col);
     };
     window.addEventListener('mod-collection-changed', handler);
     return () => window.removeEventListener('mod-collection-changed', handler);
@@ -875,14 +876,16 @@ const ChatPanel: React.FC<{
     if (modManagerRef.current) {
       modManagerRef.current.reset();
       const mm = modManagerRef.current;
-      setModManager(new ModManager(mm.getConfig(), mm.getState()));
       setModCollection((prev) => {
-        const entry = getActiveModEntry(prev);
+        if (!characterModEntry) return prev;
         const updated = {
           ...prev,
           items: {
             ...prev.items,
-            [entry.config.id]: { config: entry.config, state: mm.getState() },
+            [characterModEntry.config.id]: {
+              config: characterModEntry.config,
+              state: mm.getState(),
+            },
           },
         };
         saveModCollection(updated);
@@ -963,14 +966,13 @@ const ChatPanel: React.FC<{
   }, []);
 
   const buildSeedChat = useCallback((): ChatHistoryData => {
-    const entry = getActiveModEntry(modCollection);
-    const lines = getSeedGreetings(character, entry.config.prologue);
+    const lines = getSeedGreetings(character, characterModEntry?.config.prologue);
     const seedMessages =
       lines.length > 0 ? [{ id: 'prologue', role: 'assistant' as const, content: lines[0] }] : [];
     const replies =
       (character.greetings?.length ?? 0) > 0
         ? []
-        : (entry.config.opening_rec_replies?.map((r) => r.reply_text) ?? []);
+        : (characterModEntry?.config.opening_rec_replies?.map((r) => r.reply_text) ?? []);
     return {
       version: 1,
       savedAt: Date.now(),
@@ -1016,10 +1018,7 @@ const ChatPanel: React.FC<{
     setShowChatList(false);
     const token = ++seedTokenRef.current;
     if (character.suggested_replies_enabled !== false && (character.greetings?.length ?? 0) > 0) {
-      const greeting = getSeedGreetings(
-        character,
-        getActiveModEntry(modCollection).config.prologue,
-      )[0];
+      const greeting = getSeedGreetings(character, characterModEntry?.config.prologue)[0];
       if (greeting) void generateOpeningReplies(greeting, token);
     }
   }, [
@@ -1491,6 +1490,15 @@ const ChatPanel: React.FC<{
     const handler = () => setShowChatSettings(true);
     window.addEventListener('openroom-open-settings', handler);
     return () => window.removeEventListener('openroom-open-settings', handler);
+  }, []);
+
+  useEffect(() => {
+    const handler = () => {
+      setShowChatSettings(false);
+      setShowChatList(true);
+    };
+    window.addEventListener('openroom-open-chat-list', handler);
+    return () => window.removeEventListener('openroom-open-chat-list', handler);
   }, []);
 
   useEffect(() => {
@@ -2170,11 +2178,13 @@ const ChatPanel: React.FC<{
               </span>
               <ChevronRight size={14} style={{ color: 'rgba(255,255,255,0.4)' }} />
             </div>
-            <div className={styles.stageCenter}>
-              <div onClick={() => setShowModPanel(true)} style={{ cursor: 'pointer' }}>
-                <StageIndicator modManager={modManager} />
+            {modManager && (
+              <div className={styles.stageCenter}>
+                <div onClick={() => setShowModPanel(true)} style={{ cursor: 'pointer' }}>
+                  <StageIndicator modManager={modManager} />
+                </div>
               </div>
-            </div>
+            )}
             <div className={styles.headerActions}>
               {loading && (
                 <button
@@ -2611,8 +2621,6 @@ const ChatPanel: React.FC<{
             if (loading) return;
             setModCollection(col);
             saveModCollection(col);
-            const entry = getActiveModEntry(col);
-            setModManager(new ModManager(entry.config, entry.state));
             setShowModPanel(false);
             setInitialEditModId(undefined);
           }}
@@ -2658,7 +2666,17 @@ const ChatSettingsModal: React.FC<{
   onOpenChats: () => void;
   onSaveGlobal: (_config: LLMConfig, _igConfig: ImageGenConfig | null) => void;
   onClose: () => void;
-}> = ({ character, config, imageGenConfig, onUpdate, onOpenChats, onSaveGlobal, onClose }) => {
+  embedded?: boolean;
+}> = ({
+  character,
+  config,
+  imageGenConfig,
+  onUpdate,
+  onOpenChats,
+  onSaveGlobal,
+  onClose,
+  embedded = false,
+}) => {
   const [tab, setTab] = useState<'chat' | 'samplers' | 'appearance' | 'apps' | 'global'>('chat');
   const [draft, setDraft] = useState<Record<string, string>>(() =>
     Object.fromEntries(
@@ -2696,246 +2714,259 @@ const ChatSettingsModal: React.FC<{
     });
   };
 
+  const content = (
+    <>
+      <div className={styles.settingsTitleRow}>
+        <div className={styles.settingsTitle}>{character.character_name}&apos;s Chat Settings</div>
+        {!embedded && (
+          <button type="button" className={styles.iconBtn} onClick={onClose} title="Close">
+            <X size={16} />
+          </button>
+        )}
+      </div>
+
+      <div className={styles.settingsTabs}>
+        <button
+          type="button"
+          className={`${styles.settingsTab} ${tab === 'chat' ? styles.settingsTabActive : ''}`}
+          onClick={() => setTab('chat')}
+        >
+          Chat &amp; branches
+        </button>
+        <button
+          type="button"
+          className={`${styles.settingsTab} ${tab === 'samplers' ? styles.settingsTabActive : ''}`}
+          onClick={() => setTab('samplers')}
+        >
+          Samplers
+        </button>
+        <button
+          type="button"
+          className={`${styles.settingsTab} ${tab === 'appearance' ? styles.settingsTabActive : ''}`}
+          onClick={() => setTab('appearance')}
+        >
+          Appearance
+        </button>
+        <button
+          type="button"
+          className={`${styles.settingsTab} ${tab === 'apps' ? styles.settingsTabActive : ''}`}
+          onClick={() => setTab('apps')}
+        >
+          Apps
+        </button>
+        <button
+          type="button"
+          className={`${styles.settingsTab} ${tab === 'global' ? styles.settingsTabActive : ''}`}
+          onClick={() => setTab('global')}
+        >
+          Global settings
+        </button>
+      </div>
+
+      {tab === 'chat' && (
+        <div className={styles.field}>
+          <p className={styles.settingsNote}>
+            Manage chats, branches, and starting-message swipes. Branch management currently uses
+            the main chat swipe controls.
+          </p>
+          <label className={styles.settingsCheck}>
+            <input
+              type="checkbox"
+              checked={character.suggested_replies_enabled !== false}
+              onChange={(e) => onUpdate({ suggested_replies_enabled: e.target.checked })}
+              data-testid="suggested-replies-enabled"
+            />
+            Starting follow-up suggestions
+          </label>
+          <button type="button" className={styles.settingsChatBtn} onClick={onOpenChats}>
+            Manage chats
+          </button>
+        </div>
+      )}
+
+      {tab === 'samplers' && (
+        <div className={styles.samplerGrid}>
+          {SAMPLER_FIELDS.map((f) => (
+            <label key={f.key} className={styles.samplerField}>
+              <span>{f.label}</span>
+              <input
+                className={styles.fieldInput}
+                type={f.text ? 'text' : 'number'}
+                step={f.text ? undefined : f.step}
+                value={draft[f.key] ?? ''}
+                onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
+                onBlur={(e) => commitSampler(f.key, e.target.value, !!f.text)}
+                placeholder="default"
+                data-testid={`sampler-${f.key}`}
+              />
+            </label>
+          ))}
+        </div>
+      )}
+
+      {tab === 'appearance' && (
+        <>
+          <div className={styles.field}>
+            <label className={styles.label}>
+              Chat background transparency: {character.chat_transparency ?? 0}%
+            </label>
+            <input
+              className={styles.rangeInput}
+              type="range"
+              min={0}
+              max={100}
+              value={character.chat_transparency ?? 0}
+              onChange={(e) => onUpdate({ chat_transparency: Number(e.target.value) })}
+              data-testid="chat-transparency"
+            />
+          </div>
+          <div className={styles.field}>
+            <label className={styles.label}>
+              Chat background blur: {character.chat_blur ?? 10}px
+            </label>
+            <input
+              className={styles.rangeInput}
+              type="range"
+              min={0}
+              max={30}
+              value={character.chat_blur ?? 10}
+              onChange={(e) => onUpdate({ chat_blur: Number(e.target.value) })}
+              data-testid="chat-blur"
+            />
+          </div>
+          <div className={styles.field}>
+            <label className={styles.label}>
+              Message bubble opacity: {character.bubble_opacity ?? 100}%
+            </label>
+            <input
+              className={styles.rangeInput}
+              type="range"
+              min={0}
+              max={100}
+              value={character.bubble_opacity ?? 100}
+              onChange={(e) => onUpdate({ bubble_opacity: Number(e.target.value) })}
+              data-testid="bubble-opacity"
+            />
+          </div>
+          <div className={styles.field}>
+            <label className={styles.label}>
+              Message bubble blur: {character.bubble_blur ?? 0}px
+            </label>
+            <input
+              className={styles.rangeInput}
+              type="range"
+              min={0}
+              max={30}
+              value={character.bubble_blur ?? 0}
+              onChange={(e) => onUpdate({ bubble_blur: Number(e.target.value) })}
+              data-testid="bubble-blur"
+            />
+          </div>
+          <div className={styles.field}>
+            <label className={styles.label}>
+              Wallpaper horizontal: {character.wallpaper_x ?? 50}%
+            </label>
+            <input
+              className={styles.rangeInput}
+              type="range"
+              min={0}
+              max={100}
+              value={character.wallpaper_x ?? 50}
+              onChange={(e) => onUpdate({ wallpaper_x: Number(e.target.value) })}
+              data-testid="wallpaper-x"
+            />
+          </div>
+          <div className={styles.field}>
+            <label className={styles.label}>
+              Wallpaper vertical: {character.wallpaper_y ?? 50}%
+            </label>
+            <input
+              className={styles.rangeInput}
+              type="range"
+              min={0}
+              max={100}
+              value={character.wallpaper_y ?? 50}
+              onChange={(e) => onUpdate({ wallpaper_y: Number(e.target.value) })}
+              data-testid="wallpaper-y"
+            />
+          </div>
+          <div className={styles.field}>
+            <label className={styles.label}>
+              Wallpaper zoom: {(character.wallpaper_zoom ?? 1).toFixed(1)}×
+            </label>
+            <input
+              className={styles.rangeInput}
+              type="range"
+              min={1}
+              max={3}
+              step={0.1}
+              value={character.wallpaper_zoom ?? 1}
+              onChange={(e) => onUpdate({ wallpaper_zoom: Number(e.target.value) })}
+              data-testid="wallpaper-zoom"
+            />
+          </div>
+          <button
+            type="button"
+            className={styles.settingsChatBtn}
+            onClick={() => onUpdate({ wallpaper_x: 50, wallpaper_y: 50, wallpaper_zoom: 1 })}
+          >
+            Reset wallpaper position &amp; zoom
+          </button>
+        </>
+      )}
+
+      {tab === 'apps' && (
+        <div className={styles.field}>
+          <p className={styles.settingsNote}>
+            Choose which apps appear on this character&apos;s desktop. Generated HTML apps are
+            scoped to the character that created them.
+          </p>
+          <div className={styles.appToggles}>
+            {appOptions.map((app) => (
+              <label key={app.id} className={styles.settingsCheck}>
+                <input
+                  type="checkbox"
+                  checked={!disabledApps.includes(app.id)}
+                  onChange={(e) => toggleApp(app.id, e.target.checked)}
+                  data-testid={`app-toggle-${app.id}`}
+                />
+                {app.label}
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tab === 'global' && (
+        <GlobalSettingsModal
+          embedded
+          config={config}
+          imageGenConfig={imageGenConfig}
+          onSave={onSaveGlobal}
+          onClose={onClose}
+        />
+      )}
+    </>
+  );
+
+  if (embedded) {
+    return (
+      <div
+        className={`${styles.settingsModal} ${styles.settingsApp}`}
+        data-testid="chat-settings-modal"
+      >
+        {content}
+      </div>
+    );
+  }
+
   return (
     <div
       className={`${styles.overlay} ${styles.settingsOverlay}`}
       data-testid="chat-settings-overlay"
     >
       <div className={styles.settingsModal} data-testid="chat-settings-modal">
-        <div className={styles.settingsTitle}>{character.character_name}&apos;s Chat Settings</div>
-
-        <div className={styles.settingsTabs}>
-          <button
-            type="button"
-            className={`${styles.settingsTab} ${tab === 'chat' ? styles.settingsTabActive : ''}`}
-            onClick={() => setTab('chat')}
-          >
-            Chat &amp; branches
-          </button>
-          <button
-            type="button"
-            className={`${styles.settingsTab} ${tab === 'samplers' ? styles.settingsTabActive : ''}`}
-            onClick={() => setTab('samplers')}
-          >
-            Samplers
-          </button>
-          <button
-            type="button"
-            className={`${styles.settingsTab} ${tab === 'appearance' ? styles.settingsTabActive : ''}`}
-            onClick={() => setTab('appearance')}
-          >
-            Appearance
-          </button>
-          <button
-            type="button"
-            className={`${styles.settingsTab} ${tab === 'apps' ? styles.settingsTabActive : ''}`}
-            onClick={() => setTab('apps')}
-          >
-            Apps
-          </button>
-          <button
-            type="button"
-            className={`${styles.settingsTab} ${tab === 'global' ? styles.settingsTabActive : ''}`}
-            onClick={() => setTab('global')}
-          >
-            Global settings
-          </button>
-        </div>
-
-        {tab === 'chat' && (
-          <div className={styles.field}>
-            <p className={styles.settingsNote}>
-              Manage chats, branches, and starting-message swipes. Branch management currently uses
-              the main chat swipe controls.
-            </p>
-            <label className={styles.settingsCheck}>
-              <input
-                type="checkbox"
-                checked={character.suggested_replies_enabled !== false}
-                onChange={(e) => onUpdate({ suggested_replies_enabled: e.target.checked })}
-                data-testid="suggested-replies-enabled"
-              />
-              Starting follow-up suggestions
-            </label>
-            <button type="button" className={styles.settingsChatBtn} onClick={onOpenChats}>
-              Manage chats
-            </button>
-          </div>
-        )}
-
-        {tab === 'samplers' && (
-          <div className={styles.samplerGrid}>
-            {SAMPLER_FIELDS.map((f) => (
-              <label key={f.key} className={styles.samplerField}>
-                <span>{f.label}</span>
-                <input
-                  className={styles.fieldInput}
-                  type={f.text ? 'text' : 'number'}
-                  step={f.text ? undefined : f.step}
-                  value={draft[f.key] ?? ''}
-                  onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
-                  onBlur={(e) => commitSampler(f.key, e.target.value, !!f.text)}
-                  placeholder="default"
-                  data-testid={`sampler-${f.key}`}
-                />
-              </label>
-            ))}
-          </div>
-        )}
-
-        {tab === 'appearance' && (
-          <>
-            <div className={styles.field}>
-              <label className={styles.label}>
-                Chat background transparency: {character.chat_transparency ?? 0}%
-              </label>
-              <input
-                className={styles.rangeInput}
-                type="range"
-                min={0}
-                max={100}
-                value={character.chat_transparency ?? 0}
-                onChange={(e) => onUpdate({ chat_transparency: Number(e.target.value) })}
-                data-testid="chat-transparency"
-              />
-            </div>
-            <div className={styles.field}>
-              <label className={styles.label}>
-                Chat background blur: {character.chat_blur ?? 10}px
-              </label>
-              <input
-                className={styles.rangeInput}
-                type="range"
-                min={0}
-                max={30}
-                value={character.chat_blur ?? 10}
-                onChange={(e) => onUpdate({ chat_blur: Number(e.target.value) })}
-                data-testid="chat-blur"
-              />
-            </div>
-            <div className={styles.field}>
-              <label className={styles.label}>
-                Message bubble opacity: {character.bubble_opacity ?? 100}%
-              </label>
-              <input
-                className={styles.rangeInput}
-                type="range"
-                min={0}
-                max={100}
-                value={character.bubble_opacity ?? 100}
-                onChange={(e) => onUpdate({ bubble_opacity: Number(e.target.value) })}
-                data-testid="bubble-opacity"
-              />
-            </div>
-            <div className={styles.field}>
-              <label className={styles.label}>
-                Message bubble blur: {character.bubble_blur ?? 0}px
-              </label>
-              <input
-                className={styles.rangeInput}
-                type="range"
-                min={0}
-                max={30}
-                value={character.bubble_blur ?? 0}
-                onChange={(e) => onUpdate({ bubble_blur: Number(e.target.value) })}
-                data-testid="bubble-blur"
-              />
-            </div>
-            <div className={styles.field}>
-              <label className={styles.label}>
-                Wallpaper horizontal: {character.wallpaper_x ?? 50}%
-              </label>
-              <input
-                className={styles.rangeInput}
-                type="range"
-                min={0}
-                max={100}
-                value={character.wallpaper_x ?? 50}
-                onChange={(e) => onUpdate({ wallpaper_x: Number(e.target.value) })}
-                data-testid="wallpaper-x"
-              />
-            </div>
-            <div className={styles.field}>
-              <label className={styles.label}>
-                Wallpaper vertical: {character.wallpaper_y ?? 50}%
-              </label>
-              <input
-                className={styles.rangeInput}
-                type="range"
-                min={0}
-                max={100}
-                value={character.wallpaper_y ?? 50}
-                onChange={(e) => onUpdate({ wallpaper_y: Number(e.target.value) })}
-                data-testid="wallpaper-y"
-              />
-            </div>
-            <div className={styles.field}>
-              <label className={styles.label}>
-                Wallpaper zoom: {(character.wallpaper_zoom ?? 1).toFixed(1)}×
-              </label>
-              <input
-                className={styles.rangeInput}
-                type="range"
-                min={1}
-                max={3}
-                step={0.1}
-                value={character.wallpaper_zoom ?? 1}
-                onChange={(e) => onUpdate({ wallpaper_zoom: Number(e.target.value) })}
-                data-testid="wallpaper-zoom"
-              />
-            </div>
-            <button
-              type="button"
-              className={styles.settingsChatBtn}
-              onClick={() => onUpdate({ wallpaper_x: 50, wallpaper_y: 50, wallpaper_zoom: 1 })}
-            >
-              Reset wallpaper position &amp; zoom
-            </button>
-          </>
-        )}
-
-        {tab === 'apps' && (
-          <div className={styles.field}>
-            <p className={styles.settingsNote}>
-              Choose which apps appear on this character&apos;s desktop. Generated HTML apps are
-              scoped to the character that created them.
-            </p>
-            <div className={styles.appToggles}>
-              {appOptions.map((app) => (
-                <label key={app.id} className={styles.settingsCheck}>
-                  <input
-                    type="checkbox"
-                    checked={!disabledApps.includes(app.id)}
-                    onChange={(e) => toggleApp(app.id, e.target.checked)}
-                    data-testid={`app-toggle-${app.id}`}
-                  />
-                  {app.label}
-                </label>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {tab === 'global' && (
-          <GlobalSettingsModal
-            embedded
-            config={config}
-            imageGenConfig={imageGenConfig}
-            onSave={onSaveGlobal}
-            onClose={onClose}
-          />
-        )}
-
-        {tab !== 'global' && (
-          <>
-            <div className={styles.settingsDivider} />
-            <div className={styles.settingsActions}>
-              <button type="button" className={styles.saveBtn} onClick={onClose}>
-                Close
-              </button>
-            </div>
-          </>
-        )}
+        {content}
       </div>
     </div>
   );
@@ -3401,4 +3432,5 @@ const GlobalSettingsModal: React.FC<{
   );
 };
 
+export { ChatSettingsModal };
 export default ChatPanel;

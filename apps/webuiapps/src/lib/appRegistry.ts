@@ -159,6 +159,16 @@ const APP_STATIC_REGISTRY: AppStaticDef[] = [
     defaultSize: { width: 960, height: 720 },
   },
   {
+    appId: 18,
+    appName: 'settings',
+    route: '/settings',
+    displayName: 'Settings',
+    sourceDir: 'Settings',
+    icon: 'Settings',
+    color: '#94a3b8',
+    defaultSize: { width: 520, height: 720 },
+  },
+  {
     appId: 17,
     appName: 'animationstudio',
     route: '/animationstudio',
@@ -226,7 +236,9 @@ export function getDesktopApps(): Array<{
   icon: string;
   color: string;
 }> {
-  return APP_STATIC_REGISTRY.filter((a) => a.appName !== 'os' && a.icon && a.color).map((a) => ({
+  return APP_STATIC_REGISTRY.filter(
+    (a) => a.appName !== 'os' && a.appName !== 'settings' && a.icon && a.color,
+  ).map((a) => ({
     appId: a.appId,
     displayName: a.displayName,
     icon: a.icon!,

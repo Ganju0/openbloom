@@ -88,6 +88,7 @@ Section for the user to manually add project notes and change requests.
 | Character chat, mods/stages, memory, suggestions | Existing upstream |
 | Themes / per-character wallpaper | Implemented (presets + per-character) |
 | Chat management / threads | Implemented: multi-chat drawer + import/export; branch management still uses reply swipes |
+| Story mods | Per character: `mod_id` attaches a story mod; Aoi keeps the demo mod, Audrey has `mod_id: null` and shows no stage indicator or Story Mods access |
 | Chat modes (Quiet/Balanced/Reactive) | Implemented; P0 guards verified |
 | Thinking capture + expand/collapse toggle | Implemented |
 | Inference thinking toggle (`no_think`) | Implemented |
@@ -114,10 +115,12 @@ Section for the user to manually add project notes and change requests.
 | Bundled default characters | Aoi + Audrey (Audrey active by default; original card wallpaper; no generated clips) |
 | Card greetings / starting-message swipes | Implemented: imported/edited greetings, new-chat swipe before first user turn; LLM-generated starting follow-ups with a toggle |
 | Avatar presentation | Implemented: card-only or emotion-animated (Audrey is card-only) |
-| Mobile presentation | Implemented: portrait wallpaper, transparent chat, floating bottom bar, Immersion; starts maximized, pull-to-max header drag, fixed-visibility header, transparency + blur, bubble opacity/blur; wallpaper x/y/zoom |
+| Mobile presentation | Implemented: portrait wallpaper, transparent chat, floating bottom bar, Immersion; starts maximized, chat raises above app windows, pull-to-max header drag, fixed-visibility header, transparency + blur, bubble opacity/blur; wallpaper x/y/zoom |
 | Character canvas | Implemented: `show_canvas` centered sandboxed overlay + per-character desktop/canvas instructions; each assistant message and each swipe alternative carries its own canvas, with a **Show canvas** button |
 | App visibility / scoping | Implemented: generated HTML apps carry `characterId`; Chat Settings → Apps hides any desktop app per character; CyberNews removed |
 | llama-swap Backend app | Responsive mobile layout with model-list toggle, scrollable tabs/tables; windows clamp to the viewport |
+| Settings window | Implemented as standard **app 18** (`/settings`) opened by both gear buttons; no modal overlay or sticky footer bar |
+| Reasoning extraction | Implemented for `thinking`/`reasoning`/`thought`, Gemma `<\|channel>thought ... <channel\|>`, and common pipe/start-of-turn thought tags |
 | Global system instructions | Implemented: Settings textarea applied to every character (writing style, desktop/canvas conventions) |
 | Built-in codegen loop | Not implemented (HTML tool bypasses it) |
 | One standalone server (no sidecar) | Implemented: one dev process and one production preview process (dist + APIs) |
@@ -1643,3 +1646,18 @@ reply — no mocks, no page errors.
 - **CyberNews removed.** Removed from the static registry, route, and source directory entirely.
 - **llama-swap Backend app.** Added a model-list toggle in the header; list is hidden by default on narrow screens, opens as an overlay drawer, and the stats tabs/table scroll horizontally. Mobile header wraps and the app uses the full window without horizontal document overflow (390px viewport, scrollWidth 390). Windows opened on desktop are clamped to the viewport (900×700 → 876×628).
 - Verified at 390×844 and 900×700: mobile chat starts at 789px, header background is 84% + 14px blur, chat-list button sits 10px from the left edge, CyberNews icon absent, Audrey-owned app visible, Aoi-owned app hidden, legacy app retained, Apps tab lists 14 apps, disabling/enabling Backend removes/restores its icon, model list toggles, no page errors. Tests/lint/build pass.
+
+## 47. Work log — chat over apps, Gemma thinking, Settings app
+
+- **Chat over apps.** The mobile Chat button no longer toggles a hidden panel blindly; it sets `chatOpen`, closes Recents, and claims a new z-index. Chat now renders over the full-screen Backend app (verified z 103 vs 102) while keeping the app running behind the transparent chat.
+- **Gemma reasoning.** `llmClient` now recognizes `thinking`, `reasoning`, `<|channel>thought … <channel|>`, `|thought|…|end_of_thought|`, and `<start_of_turn>thought … <end_of_turn>` in addition to Qwen `think` tags. Added a unit test proving the channel text is stripped from content and returned as `reasoning`; the UI reasoning toggle shows it.
+- **Settings app.** Added app 18 (`/settings`, source `Settings`) and a page that mounts the embedded `ChatSettingsModal` with the active character/config. Both the desktop floating gear and mobile nav gear open this app window instead of the in-chat modal. The app is hidden from desktop icons. Manage-chats dispatches `openroom-open-chat-list` and closes the Settings window.
+- **Footer bars removed.** Chat Settings has a title-row close button instead of a bottom Close bar; the global form’s Save/Cancel is now static at the end of the form (verified `position: static`) rather than a sticky full-width bar. The settings app uses the standard app title bar for closing.
+- Verified at 390×844: opening Backend then pressing Chat shows the chat above it (`elementFromPoint` chat), Settings opens `app-window-18` with no `chat-settings-overlay`, Chat tab has zero footer actions, Gemma reasoning is hidden by default and visible after the thinking toggle, no page errors. 162 tests, lint 0 errors, build succeeds.
+
+## 48. Work log — per-character story mods
+
+- Added `CharacterConfig.mod_id?: string | null`. Aoi defaults to `space_adventure`; Audrey is explicitly `null`. Existing collections migrate at `defaultsVersion: 4`: Aoi receives the demo mod, Audrey is set to no mod, and other characters without an explicit `mod_id` default to no story mod.
+- ChatPanel resolves the active mod from the character (`characterModEntry`) instead of the global active mod. `modManager` is recreated on character/mod change and is `null` when the character has no mod.
+- When `modManager` is null: no stage reminder in the system prompt, no centered stage indicator, and no Story Mods entry point. Prologue/greeting fallback and opening replies use the character's mod only.
+- Verified at 390×844: Audrey header is just “Audrey” with zero stage elements; Aoi shows “Stage 1/4”; a custom character with no `mod_id` shows no stage. No page errors. 162 tests, lint 0 errors, build succeeds.
