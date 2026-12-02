@@ -1683,3 +1683,8 @@ reply — no mocks, no page errors.
 - **Dock Stop restored.** The floating dock has a hard Stop button (`dock-stop`) only while generating. On mobile it remains visible above the nav even with an app open, so High/Reactive users can fully stop the turn until sending again.
 - **Nav height correction.** Removed safe-area padding/height from the fixed nav and all chat/AppWindow offsets; the nav is exactly 56px and the chat bottom meets it with gap 0. Kept `100dvh` shell sizing and a translateZ compositing hint.
 - Verified at 390×844: chat size 299px survives reload (279px restored in an earlier run), plus button hidden, dock Stop visible while generating and gone after stopping, chat-to-nav gap 0. Tests/lint/build pass.
+
+## 52. Work log — Home minimizes without remounting apps
+
+- AppWindow previously returned `null` for minimized windows, which unmounted the app and reset Settings tab/state. It now stays mounted and uses `display: none` when minimized; the same component instance is restored by the gear/recents.
+- Verified at 390×844: Settings opened on Appearance (`before: true`), Home left the window mounted but hidden (`display: none`), and reopening the gear restored the same Appearance tab (`after: true`) without a restart. Tests/lint/build pass.

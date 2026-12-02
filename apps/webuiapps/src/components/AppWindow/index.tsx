@@ -129,29 +129,27 @@ const AppWindow: React.FC<Props> = ({ win }) => {
   const AppComp = APP_COMPONENTS[win.appId];
   if (!AppComp && !sandboxApp) return null;
 
-  if (win.minimized) return null;
-
   return (
     <div
       className={`${styles.window} ${isMobile ? styles.mobileWindow : ''}`}
       data-testid={`app-window-${win.appId}`}
-      style={
-        isMobile
+      style={{
+        ...(isMobile
           ? {
               left: 0,
               top: 0,
               width: '100vw',
               height: 'calc(100dvh - 56px)',
-              zIndex: win.zIndex,
             }
           : {
               left: win.x,
               top: win.y,
               width: win.width,
               height: win.height,
-              zIndex: win.zIndex,
-            }
-      }
+            }),
+        zIndex: win.zIndex,
+        display: win.minimized ? 'none' : undefined,
+      }}
       onMouseDown={() => focusWindow(win.appId)}
     >
       <div className={styles.titleBar} onMouseDown={handleMouseDown}>
