@@ -63,6 +63,16 @@ const TerminalApp: React.FC = () => {
       await loadScript('/vendor/xterm/xterm.js');
       await loadScript('/vendor/xterm/addon-fit.js');
       if (disposed || !hostRef.current) return;
+      try {
+        const response = await fetch('/api/terminal-status', { cache: 'no-store' });
+        const status = (await response.json()) as { allowed?: boolean; reason?: string };
+        if (!status.allowed) {
+          setStatus(status.reason || 'Terminal disabled or unavailable on this host');
+          return;
+        }
+      } catch {
+        // let the WebSocket report the failure
+      }
       const TerminalCtor = window.Terminal;
       const fitModule = window.FitAddon as unknown as { FitAddon?: new () => any };
       const FitAddonCtor = fitModule?.FitAddon ?? (fitModule as unknown as new () => any);

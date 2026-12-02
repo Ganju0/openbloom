@@ -12,12 +12,13 @@ import { join } from 'path';
 import { generateLogFileName, createLogMiddleware } from './src/lib/logPlugin';
 import { appGeneratorPlugin } from './src/lib/appGeneratorPlugin';
 import { handleServerRequest } from '../server/src/server.mjs';
-import { attachTerminalServer } from './terminalServer.mjs';
+import { attachTerminalServer, getTerminalStatus } from './terminalServer.mjs';
 
 const LLM_CONFIG_FILE = resolve(os.homedir(), '.openroom', 'config.json');
 const SESSIONS_DIR = resolve(os.homedir(), '.openroom', 'sessions');
 const CHARACTERS_FILE = resolve(os.homedir(), '.openroom', 'characters.json');
 const MODS_FILE = resolve(os.homedir(), '.openroom', 'mods.json');
+const TERMINAL_CONFIG_FILE = resolve(os.homedir(), '.openroom', 'terminal.json');
 
 /** LLM config persistence plugin — reads/writes config to ~/.openroom/config.json */
 function llmConfigPlugin(): Plugin {
@@ -310,8 +311,67 @@ function previewApiPlugin(apiPlugins: Plugin[]): Plugin {
 
 /** Local PTY terminal over WebSocket (loopback-only by default). */
 function terminalPlugin(): Plugin {
-  const attach = (server: { httpServer?: { on: unknown } | null }) => {
+  const attach = (server: {
+    httpServer?: { on: unknown } | null;
+    middlewares?: { use: (path: string, handler: (req: any, res: any) => void) => void };
+  }) => {
     if (server.httpServer) attachTerminalServer(server.httpServer as never);
+    server.middlewares?.use('/api/terminal-status', (req, res) => {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(getTerminalStatus(req)));
+    });
+    server.middlewares?.use('/api/terminal-settings', (req, res) => {
+      res.setHeader('Content-Type', 'application/json');
+      const status = getTerminalStatus(req);
+      if (req.method === 'GET') {
+        res.end(
+          JSON.stringify({
+            enabled: status.enabled,
+            allowRemote: status.allowRemote,
+            allowedIps: status.allowedIps,
+            address: status.address,
+            loopback: status.loopback,
+            allowed: status.allowed,
+            reason: status.reason,
+          }),
+        );
+        return;
+      }
+      if (req.method !== 'POST') {
+        res.writeHead(405);
+        res.end(JSON.stringify({ error: 'Method not allowed' }));
+        return;
+      }
+      if (!status.loopback) {
+        res.writeHead(403);
+        res.end(JSON.stringify({ error: 'Terminal security settings are host-local only' }));
+        return;
+      }
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk: Buffer) => chunks.push(chunk));
+      req.on('end', () => {
+        try {
+          const body = JSON.parse(Buffer.concat(chunks).toString());
+          const allowedIps = Array.isArray(body.allowedIps)
+            ? body.allowedIps.map((value: unknown) => String(value).trim()).filter(Boolean)
+            : String(body.allowedIps || '')
+                .split(/[\n,]+/)
+                .map((value) => value.trim())
+                .filter(Boolean);
+          const payload = {
+            enabled: !!body.enabled,
+            allowRemote: !!body.allowRemote,
+            allowedIps,
+          };
+          fs.mkdirSync(resolve(os.homedir(), '.openroom'), { recursive: true });
+          fs.writeFileSync(TERMINAL_CONFIG_FILE, JSON.stringify(payload, null, 2), 'utf-8');
+          res.end(JSON.stringify({ ok: true, ...payload }));
+        } catch (err) {
+          res.writeHead(500);
+          res.end(JSON.stringify({ error: String(err) }));
+        }
+      });
+    });
   };
   return {
     name: 'openroom-terminal',

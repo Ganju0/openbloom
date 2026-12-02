@@ -1231,3 +1231,9 @@
     backdrop-filter: blur(var(--chat-blur, 10px));
   }
 }
+
+.terminalStatus {
+  font-size: 11px;
+  color: var(--cc-success, #22c55e);
+  align-self: center;
+}

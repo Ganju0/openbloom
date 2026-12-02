@@ -3269,6 +3269,53 @@ const GlobalSettingsModal: React.FC<{
       return '';
     }
   });
+  const [terminalAccess, setTerminalAccess] = useState<{
+    enabled: boolean;
+    allowRemote: boolean;
+    allowedIps: string;
+    address: string;
+    loopback: boolean;
+  } | null>(null);
+  const [terminalMsg, setTerminalMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch('/api/terminal-settings', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data) return;
+        setTerminalAccess({
+          enabled: !!data.enabled,
+          allowRemote: !!data.allowRemote,
+          allowedIps: Array.isArray(data.allowedIps) ? data.allowedIps.join('\n') : '',
+          address: String(data.address || ''),
+          loopback: !!data.loopback,
+        });
+      })
+      .catch(() => {});
+  }, []);
+
+  const saveTerminalAccess = async () => {
+    if (!terminalAccess) return;
+    setTerminalMsg(null);
+    try {
+      const res = await fetch('/api/terminal-settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          enabled: terminalAccess.enabled,
+          allowRemote: terminalAccess.allowRemote,
+          allowedIps: terminalAccess.allowedIps
+            .split(/[\n,]+/)
+            .map((value) => value.trim())
+            .filter(Boolean),
+        }),
+      });
+      const data = await res.json();
+      setTerminalMsg(res.ok ? 'Saved' : String(data.error || 'Save failed'));
+    } catch (err) {
+      setTerminalMsg(String(err));
+    }
+  };
 
   // The config is loaded asynchronously; keep the modal in sync when it arrives.
   useEffect(() => {
@@ -3642,6 +3689,71 @@ const GlobalSettingsModal: React.FC<{
           style={{ resize: 'vertical', fontFamily: 'monospace', fontSize: '12px' }}
         />
       </div>
+
+      <div className={styles.settingsDivider} />
+      <div className={styles.settingsTitle}>Terminal Access</div>
+      {terminalAccess ? (
+        <>
+          <label className={styles.settingsCheck}>
+            <input
+              type="checkbox"
+              checked={terminalAccess.enabled}
+              disabled={!terminalAccess.loopback}
+              onChange={(e) => setTerminalAccess({ ...terminalAccess, enabled: e.target.checked })}
+            />
+            Enable terminal
+          </label>
+          <label className={styles.settingsCheck}>
+            <input
+              type="checkbox"
+              checked={terminalAccess.allowRemote}
+              disabled={!terminalAccess.loopback}
+              onChange={(e) =>
+                setTerminalAccess({ ...terminalAccess, allowRemote: e.target.checked })
+              }
+            />
+            Allow remote devices
+          </label>
+          <div className={styles.field}>
+            <label className={styles.label}>
+              Allowed IPs (one per line; exact address or IPv4 CIDR, e.g. 192.168.1.0/24)
+            </label>
+            <textarea
+              className={styles.fieldInput}
+              value={terminalAccess.allowedIps}
+              disabled={!terminalAccess.loopback}
+              onChange={(e) => setTerminalAccess({ ...terminalAccess, allowedIps: e.target.value })}
+              rows={3}
+              placeholder="192.168.1.50&#10;192.168.1.51"
+              style={{ resize: 'vertical', fontFamily: 'monospace', fontSize: '12px' }}
+              data-testid="terminal-allowed-ips"
+            />
+          </div>
+          <p className={styles.settingsNote}>
+            This device: {terminalAccess.address || 'unknown'}
+            {terminalAccess.loopback
+              ? ' (host-local; settings can be changed here)'
+              : ' (remote; settings are read-only here)'}
+            .{' '}
+            {terminalAccess.allowRemote && !terminalAccess.allowedIps.trim()
+              ? 'Warning: an empty allowlist allows every remote IP.'
+              : ''}
+          </p>
+          <div className={styles.settingsActions}>
+            <button
+              type="button"
+              className={styles.saveBtn}
+              onClick={() => void saveTerminalAccess()}
+              disabled={!terminalAccess.loopback}
+            >
+              Save terminal access
+            </button>
+            {terminalMsg && <span className={styles.terminalStatus}>{terminalMsg}</span>}
+          </div>
+        </>
+      ) : (
+        <p className={styles.settingsNote}>Terminal settings unavailable.</p>
+      )}
 
       <div className={styles.settingsActions}>
         <button className={styles.cancelBtn} onClick={onClose}>

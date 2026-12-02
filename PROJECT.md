@@ -1758,3 +1758,11 @@ reply — no mocks, no page errors.
 
 - `run.sh` and `run-prod.sh` now source an optional gitignored `.env.local` before applying defaults. Created `.env.local` with `OPENROOM_TERMINAL_ENABLED=1` and `OPENROOM_TERMINAL_ALLOW_REMOTE=1` for this machine's build.
 - The committed defaults remain terminal-off. Restart the dev/prod launcher for the override to take effect. Auth is the next task.
+
+## 67. Work log — terminal IP allowlist / remote diagnostics
+
+- `terminalServer.mjs` now auto-loads the repo `.env.local`, so remote flags apply even when launching Vite without `run.sh`.
+- Added `OPENROOM_TERMINAL_ALLOWED_IPS` (comma-separated exact IPv4 or IPv4 CIDR). Remote access requires `ALLOW_REMOTE=1` and, when the list is non-empty, a matching IP. Added `/api/terminal-status` and `/api/terminal-settings`.
+- Settings → Global → **Terminal Access** can enable/disable, allow remote, and edit allowed IPs. POSTs are host-loopback-only; remote clients get read-only fields.
+- Terminal UI checks status first and reports the exact reason (disabled, remote disabled, IP not allowlisted) instead of hanging on Connecting. Fixed terminal spawn fallback if `$HOME` is missing.
+- Verified `/api/terminal-status` from loopback and LAN; LAN allowlist match, fake non-listed IP denied with reason, remote settings POST 403; remote WebSocket ran `echo remote_ok`. If a reverse proxy is in front, it must forward WebSocket Upgrade for `/api/terminal`.

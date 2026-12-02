@@ -1,16 +1,136 @@
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { homedir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 
 const attached = new WeakSet();
+
+function loadLocalEnv() {
+  const candidates = [
+    join(dirname(fileURLToPath(import.meta.url)), '../../.env.local'),
+    join(process.cwd(), '.env.local'),
+  ];
+  for (const file of candidates) {
+    if (!existsSync(file)) continue;
+    try {
+      for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        const eq = trimmed.indexOf('=');
+        if (eq <= 0) continue;
+        const key = trimmed.slice(0, eq).trim();
+        const value = trimmed
+          .slice(eq + 1)
+          .trim()
+          .replace(/^['"]|['"]$/g, '');
+        if (key && process.env[key] === undefined) process.env[key] = value;
+      }
+    } catch {
+      // ignore malformed local env
+    }
+  }
+}
+
+loadLocalEnv();
+
+const TERMINAL_CONFIG_FILE = join(homedir(), '.openroom', 'terminal.json');
+
+function readFileConfig() {
+  if (!existsSync(TERMINAL_CONFIG_FILE)) return {};
+  try {
+    const parsed = JSON.parse(readFileSync(TERMINAL_CONFIG_FILE, 'utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
 
 function clamp(n, min, max, fallback) {
   return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.floor(n))) : fallback;
 }
 
+function normalizeIp(value) {
+  return String(value || '')
+    .split(',')[0]
+    .trim()
+    .replace(/^::ffff:/, '');
+}
+
+function isLoopbackAddress(address) {
+  return address === '127.0.0.1' || address === '::1';
+}
+
+function clientIp(req) {
+  return normalizeIp(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '');
+}
+
+function ipv4ToInt(ip) {
+  const parts = ip.split('.').map((part) => Number(part));
+  if (
+    parts.length !== 4 ||
+    parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)
+  ) {
+    return null;
+  }
+  return (((parts[0] << 24) >>> 0) + (parts[1] << 16) + (parts[2] << 8) + parts[3]) >>> 0;
+}
+
+function ipMatches(ip, rule) {
+  const clean = rule.trim();
+  if (!clean) return false;
+  if (!clean.includes('/')) return ip === clean;
+  const [base, bitsRaw] = clean.split('/');
+  const bits = Number(bitsRaw);
+  const ipInt = ipv4ToInt(ip);
+  const baseInt = ipv4ToInt(base);
+  if (ipInt === null || baseInt === null || !Number.isInteger(bits) || bits < 0 || bits > 32) {
+    return false;
+  }
+  const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
+  return (ipInt & mask) === (baseInt & mask);
+}
+
+export function getTerminalStatus(req) {
+  const address = clientIp(req);
+  const loopback = isLoopbackAddress(address);
+  const fileConfig = readFileConfig();
+  const enabled =
+    typeof fileConfig.enabled === 'boolean'
+      ? fileConfig.enabled
+      : process.env.OPENROOM_TERMINAL_ENABLED === '1';
+  const allowRemote =
+    typeof fileConfig.allowRemote === 'boolean'
+      ? fileConfig.allowRemote
+      : process.env.OPENROOM_TERMINAL_ALLOW_REMOTE === '1';
+  const allowedIps = (
+    Array.isArray(fileConfig.allowedIps)
+      ? fileConfig.allowedIps
+      : (process.env.OPENROOM_TERMINAL_ALLOWED_IPS || '').split(',')
+  )
+    .map((part) => String(part).trim())
+    .filter(Boolean);
+  let allowed = false;
+  let reason = '';
+  if (!enabled) {
+    reason = 'Terminal disabled on host (set OPENROOM_TERMINAL_ENABLED=1)';
+  } else if (!loopback && !allowRemote) {
+    reason = 'Remote terminal disabled on host (set OPENROOM_TERMINAL_ALLOW_REMOTE=1)';
+  } else if (
+    !loopback &&
+    allowedIps.length > 0 &&
+    !allowedIps.some((rule) => ipMatches(address, rule))
+  ) {
+    reason = `IP ${address || 'unknown'} is not in the terminal allowlist`;
+  } else {
+    allowed = true;
+  }
+  return { enabled, allowRemote, allowedIps, address, loopback, allowed, reason };
+}
+
 function isLoopback(req) {
-  const address = req.socket?.remoteAddress || '';
-  return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
+  return isLoopbackAddress(clientIp(req));
 }
 
 export function attachTerminalServer(httpServer) {
@@ -26,12 +146,9 @@ export function attachTerminalServer(httpServer) {
       return;
     }
     if (pathname !== '/api/terminal') return;
-    if (process.env.OPENROOM_TERMINAL_ENABLED !== '1') {
-      socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
-      socket.destroy();
-      return;
-    }
-    if (!isLoopback(req) && process.env.OPENROOM_TERMINAL_ALLOW_REMOTE !== '1') {
+    const status = getTerminalStatus(req);
+    if (!status.allowed) {
+      console.warn('[terminal] rejected:', status.reason, 'client:', status.address);
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
@@ -44,7 +161,8 @@ export function attachTerminalServer(httpServer) {
     const cols = clamp(Number(url.searchParams.get('cols')), 20, 300, 80);
     const rows = clamp(Number(url.searchParams.get('rows')), 8, 120, 24);
     const shell = process.env.SHELL || '/bin/bash';
-    const cwd = process.env.OPENROOM_TERMINAL_CWD || process.env.HOME || process.cwd();
+    const requestedCwd = process.env.OPENROOM_TERMINAL_CWD || process.env.HOME || process.cwd();
+    const cwd = existsSync(requestedCwd) ? requestedCwd : process.cwd();
     const scriptBin = ['/usr/bin/script', '/bin/script'].find((p) => existsSync(p));
     const env = {
       ...process.env,
