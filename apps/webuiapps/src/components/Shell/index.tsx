@@ -31,7 +31,6 @@ import {
   Globe,
   Home,
   Settings,
-  Square,
   Eye,
   EyeOff,
   type LucideIcon,
@@ -727,7 +726,7 @@ const Shell: React.FC = () => {
             title="Stop AI"
             data-testid="dock-stop"
           >
-            <Square size={16} />
+            Stop
           </button>
         )}
         <button

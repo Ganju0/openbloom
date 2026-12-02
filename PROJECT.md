@@ -1688,3 +1688,7 @@ reply — no mocks, no page errors.
 
 - AppWindow previously returned `null` for minimized windows, which unmounted the app and reset Settings tab/state. It now stays mounted and uses `display: none` when minimized; the same component instance is restored by the gear/recents.
 - Verified at 390×844: Settings opened on Appearance (`before: true`), Home left the window mounted but hidden (`display: none`), and reopening the gear restored the same Appearance tab (`after: true`) without a restart. Tests/lint/build pass.
+
+## 53. Work log — dock Stop pill
+
+- The permanent dock Stop is now a labeled **Stop** pill (red, 58px minimum) rather than a circular icon. It still appears only while `aiGenerating` and remains hidden otherwise. Removed the unused Square icon import.
