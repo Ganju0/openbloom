@@ -32,6 +32,7 @@ import {
   Globe,
   Home,
   ArrowLeft,
+  Settings,
   type LucideIcon,
 } from 'lucide-react';
 import ChatPanel from '../ChatPanel';
@@ -812,14 +813,25 @@ const Shell: React.FC = () => {
 
       {isMobile && (
         <nav className={styles.mobileNav} data-testid="mobile-nav">
-          <button
-            className={styles.mobileNavBtn}
-            onClick={handleMobileBack}
-            title="Back"
-            data-testid="mobile-back"
-          >
-            <ArrowLeft size={20} />
-          </button>
+          {aiGenerating ? (
+            <button
+              className={`${styles.mobileNavBtn} ${styles.mobileStopBtn}`}
+              onClick={() => window.dispatchEvent(new Event('openroom-hard-stop'))}
+              title="Stop AI"
+              data-testid="mobile-stop"
+            >
+              <Square size={18} />
+            </button>
+          ) : (
+            <button
+              className={styles.mobileNavBtn}
+              onClick={handleMobileBack}
+              title="Back"
+              data-testid="mobile-back"
+            >
+              <ArrowLeft size={20} />
+            </button>
+          )}
           <button
             className={`${styles.mobileNavBtn} ${styles.mobileHomeBtn}`}
             onClick={handleMobileHome}
@@ -827,6 +839,29 @@ const Shell: React.FC = () => {
             data-testid="mobile-home"
           >
             <Home size={22} />
+          </button>
+          <button
+            className={styles.mobileNavBtn}
+            onClick={() => {
+              setShowRecents(false);
+              setChatOpen((v) => !v);
+            }}
+            title={chatOpen ? 'Close chat' : 'Open chat'}
+            data-testid="mobile-chat"
+          >
+            <MessageCircle size={20} />
+          </button>
+          <button
+            className={styles.mobileNavBtn}
+            onClick={() => {
+              setShowRecents(false);
+              setChatOpen(true);
+              window.dispatchEvent(new Event('openroom-open-settings'));
+            }}
+            title="Settings"
+            data-testid="mobile-settings"
+          >
+            <Settings size={20} />
           </button>
           <button
             className={styles.mobileNavBtn}

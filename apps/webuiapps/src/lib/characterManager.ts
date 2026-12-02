@@ -6,6 +6,7 @@
  */
 
 import { DEFAULT_WALLPAPER } from './appearance';
+import { DEFAULT_AUDREY } from './audreyCharacter';
 import type { ThemePalette } from './themes';
 
 // ---------------------------------------------------------------------------
@@ -59,6 +60,8 @@ export interface CharacterConfig {
 export interface CharacterCollection {
   activeId: string;
   items: Record<string, CharacterConfig>;
+  /** One-time bundled-default migration marker (do not re-add deleted defaults). */
+  defaultsVersion?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -174,9 +177,61 @@ current_state:
 };
 
 export const DEFAULT_COLLECTION: CharacterCollection = {
-  activeId: DEFAULT_CHARACTER_ID,
-  items: { [DEFAULT_CHARACTER_ID]: DEFAULT_CHARACTER },
+  activeId: DEFAULT_AUDREY.id,
+  items: {
+    [DEFAULT_CHARACTER_ID]: DEFAULT_CHARACTER,
+    [DEFAULT_AUDREY.id]: DEFAULT_AUDREY,
+  },
+  defaultsVersion: 2,
 };
+
+const DEFAULTS_VERSION = 2;
+
+/**
+ * Add bundled defaults that were introduced after a collection was created and
+ * apply one-time screen updates. The version marker prevents a deliberately
+ * deleted default from coming back.
+ */
+export function migrateDefaultCharacters(collection: CharacterCollection): CharacterCollection {
+  const version = collection.defaultsVersion ?? 0;
+  if (version >= DEFAULTS_VERSION) return collection;
+
+  const items = { ...collection.items };
+  for (const [id, character] of Object.entries(DEFAULT_COLLECTION.items)) {
+    if (!items[id]) items[id] = character;
+  }
+
+  // v2: Audrey's original card is the screen; remove the generated reaction clips.
+  if (version < 2 && items.audrey) {
+    const existing = items.audrey;
+    const meta = { ...(existing.character_meta_info ?? {}) };
+    delete meta.emotion_videos;
+    if (DEFAULT_AUDREY.character_meta_info) {
+      meta.base_image_url = DEFAULT_AUDREY.character_meta_info.base_image_url;
+      meta.avatar_img_url = DEFAULT_AUDREY.character_meta_info.avatar_img_url;
+      meta.chat_pic_url = DEFAULT_AUDREY.character_meta_info.chat_pic_url;
+    }
+    items.audrey = {
+      ...existing,
+      theme: DEFAULT_AUDREY.theme,
+      themePalette: DEFAULT_AUDREY.themePalette,
+      wallpaper: DEFAULT_AUDREY.wallpaper,
+      wallpaperFit: DEFAULT_AUDREY.wallpaperFit,
+      wallpaperPosition: DEFAULT_AUDREY.wallpaperPosition,
+      character_meta_info: meta,
+    };
+  }
+
+  // Audrey becomes the default when the current selection is still a bundled default.
+  const activeId =
+    collection.activeId === DEFAULT_CHARACTER_ID ||
+    collection.activeId === DEFAULT_AUDREY.id ||
+    !items[collection.activeId]
+      ? DEFAULT_AUDREY.id
+      : collection.activeId;
+
+  return { ...collection, activeId, items, defaultsVersion: DEFAULTS_VERSION };
+}
 
 // ---------------------------------------------------------------------------
 // Persistence API
@@ -194,10 +249,10 @@ function migrateOldFormat(): CharacterCollection | null {
       const old = JSON.parse(raw) as CharacterConfig;
       if (old.character_name && !old.id) {
         const migrated: CharacterConfig = { ...old, id: DEFAULT_CHARACTER_ID };
-        const collection: CharacterCollection = {
+        const collection = migrateDefaultCharacters({
           activeId: DEFAULT_CHARACTER_ID,
           items: { [DEFAULT_CHARACTER_ID]: migrated },
-        };
+        });
         localStorage.setItem(STORAGE_KEY, JSON.stringify(collection));
         localStorage.removeItem(oldKey);
         return collection;
@@ -215,8 +270,10 @@ export async function loadCharacterCollection(): Promise<CharacterCollection | n
     if (res.ok) {
       const data = await res.json();
       if (data && data.activeId && data.items) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-        return data as CharacterCollection;
+        const migrated = migrateDefaultCharacters(data as CharacterCollection);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
+        if (migrated !== data) await saveCharacterCollection(migrated);
+        return migrated;
       }
     }
   } catch (e) {
@@ -229,8 +286,12 @@ export function loadCharacterCollectionSync(): CharacterCollection | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed.activeId && parsed.items) return parsed as CharacterCollection;
+      const parsed = JSON.parse(raw) as CharacterCollection;
+      if (parsed.activeId && parsed.items) {
+        const migrated = migrateDefaultCharacters(parsed);
+        if (migrated !== parsed) localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
+        return migrated;
+      }
     }
   } catch (e) {
     console.warn('[CharacterManager] loadCharacterCollectionSync failed:', e);

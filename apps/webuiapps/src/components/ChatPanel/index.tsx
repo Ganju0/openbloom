@@ -1266,6 +1266,12 @@ const ChatPanel: React.FC<{
   }, [handleStop]);
 
   useEffect(() => {
+    const handler = () => setShowSettings(true);
+    window.addEventListener('openroom-open-settings', handler);
+    return () => window.removeEventListener('openroom-open-settings', handler);
+  }, []);
+
+  useEffect(() => {
     window.dispatchEvent(
       new CustomEvent('openroom-generation-state', { detail: { generating: loading } }),
     );

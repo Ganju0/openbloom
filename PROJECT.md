@@ -5,8 +5,8 @@
 
 - Repository: <https://github.com/Ganju0/openbloom>
 - Local clone: `/mnt/4TBNVME/AI/opengoon/OpenRoom`
-- HEAD: `ae80ce7` (phone navigation + window minimize), branch `main`, pushed to
-  `origin/main`.
+- Last feature commit: `ae80ce7` (phone navigation + window minimize), branch `main`, pushed to
+  `origin/main`; the docs rebrand follows on top.
 - Working tree clean at the time of this refresh.
 - Remotes: `origin` = the OpenBloom fork; `upstream` = `MiniMax-AI/OpenRoom`.
 - Docs refreshed 2026-12-02 after the mobile shell and full test pass.
@@ -109,9 +109,10 @@ Section for the user to manually add project notes and change requests.
 | Vibe apps from chat | HTML sandbox implemented; compiled React still dev-time |
 | Runtime app registration/icons | Implemented for HTML sandbox (dynamic icons/windows) |
 | Character card import | Implemented: character + card wallpaper + generated palette |
+| Bundled default characters | Aoi + Audrey (card, generated scene, H3 idle clip) |
 | Built-in codegen loop | Not implemented (HTML tool bypasses it) |
 | One standalone server (no sidecar) | Implemented: one dev process and one production preview process (dist + APIs) |
-| Mobile phone shell | Implemented: full-screen apps, Back/Home/Recents nav, minimize/restore; desktop unchanged |
+| Mobile phone shell | Implemented: full-screen apps; Back/Stop + Home + Chat + Settings + Recents; minimize/restore |
 | Transparent character overlay (H3/keying) | Feasibility only |
 | Character card → H3 reaction animations | Animation Studio + save-to-emotion mapping (automatic pipeline removed) |
 | Dev/prod data model + media limits | Undefined |
@@ -1403,3 +1404,24 @@ reply — no mocks, no page errors.
   absent, chat stays 640px, and Album still opens 640×440 with its resize handle.
 - Build/tests: 161 passed, ESLint 0 errors, production build succeeds.
 - **Login/auth remains deferred**; the mobile shell is still unauthenticated.
+
+## 39. Work log — bundled Audrey + mobile Stop/Settings/Chat
+
+- Bundled Audrey assets under `apps/webuiapps/public/audrey/`:
+  - `audrey-card.png` — the real `Audrey_1 (1).png` ST card (492 KB)
+  - `audrey-scene.png` — the generated Krea 2 autumn coffee-shop scene (1280×720)
+  - `audrey-happy.mp4` — the real H3 idle clip (4.46 s, first = last frame)
+- `lib/audreyCharacter.ts` defines `DEFAULT_AUDREY` from the extracted card persona + generated
+  palette (`bg #411d0a`, accent `#e96723`), card avatar, scene wallpaper, and the happy/default
+  emotion video. `DEFAULT_COLLECTION` now contains Aoi + Audrey (Aoi remains active).
+- One-time migration via `defaultsVersion: 1` adds Audrey to existing collections and persists
+  through `/api/characters`; the marker prevents a deliberately deleted Audrey from reappearing.
+- Mobile bottom nav now contains **Back (or Stop while generating), Home, Chat, Settings, Recents**.
+  Stop replaces Back only during generation, so it sits in the same reachable bar as the chat and
+  settings shortcuts. Chat toggles the panel; Settings opens the chat settings modal via
+  `openroom-open-settings`.
+- Verified: fresh default collection has Aoi + Audrey; old Aoi-only collections migrate once and
+  persist; assets return 200; selecting Audrey applies `#411d0a` and the scene wallpaper; the H3
+  clip is mapped to happy/default; mobile nav shows Stop during generation, stopping works, and
+  Back returns afterward; Chat/Settings buttons work. 161 tests, lint 0 errors, build includes the
+  public Audrey assets.

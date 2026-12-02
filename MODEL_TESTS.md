@@ -96,3 +96,14 @@ Isolated HOME, real llama-swap `Hy4-flash-EXL3` and real ComfyUI `:8189`, no moc
   resize handle).
 
 - Bottom-bar controls are hidden while a phone app is full-screen and return on Home; verified.
+
+## Bundled Audrey
+
+- Real card `Audrey_1 (1).png` copied to `public/audrey/audrey-card.png`; the generated scene and H3
+  clip were removed because they did not match the card.
+- Fresh collections open with **Audrey active**, theme `#411d0a`, and the original card as the
+  wallpaper (`contain`, centered). No `emotion_videos` are configured.
+- A v1 collection migrates once (`defaultsVersion: 2`): Audrey becomes active, her wallpaper becomes
+  the card, generated clips are removed, and the merged collection is POSTed.
+- Mobile nav: Stop replaces Back while generating; Stop, Home, Chat, Settings, Recents all in the
+  bottom bar; Settings opens the modal; Chat toggles the panel.
