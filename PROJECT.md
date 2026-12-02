@@ -1692,3 +1692,9 @@ reply — no mocks, no page errors.
 ## 53. Work log — dock Stop pill
 
 - The permanent dock Stop is now a labeled **Stop** pill (red, 58px minimum) rather than a circular icon. It still appears only while `aiGenerating` and remains hidden otherwise. Removed the unused Square icon import.
+
+## 55. Work log — floating dock emergency stop
+
+- Reverted the mobile-nav Stop. The floating dock now has a permanent circular red-square **Stop** control, matching desktop and visible over open apps on mobile.
+- It dispatches the existing hard stop: aborts the active request, clears queued reactive actions, and latches `hardStopRef` until `handleSend` resets it. High/Reactive auto-actions are ignored while latched; sending a new user message restores normal behavior. Send→Stop in the input still works while chat is open.
+- Removed the dock’s `mobileAppHidden` behavior so the emergency Stop is reachable from the desktop/app view. Verified: dock Stop visible at home and over the Backend app; after stopping a delayed generation, request count held at 3; sending again incremented to 4 and generated normally. Tests/lint/build pass.
