@@ -2,7 +2,6 @@ import React, { useState, useRef, useEffect, useCallback, memo } from 'react';
 import {
   Trash2,
   Minus,
-  Maximize2,
   ChevronDown,
   ChevronRight,
   Pencil,
@@ -526,6 +525,7 @@ const ChatPanel: React.FC<{
   const [canvas, setCanvas] = useState<CanvasPayload | null>(null);
   const [canvasOpen, setCanvasOpen] = useState(false);
   const pendingCanvasRef = useRef<CanvasPayload | null>(null);
+  const lastAttachedCanvasRef = useRef<CanvasPayload | null>(null);
   const [chatImportError, setChatImportError] = useState<string | null>(null);
   const [chatSearch, setChatSearch] = useState('');
   const [swipeState, setSwipeState] = useState<ChatSwipe | null>(null);
@@ -600,6 +600,9 @@ const ChatPanel: React.FC<{
   chatHistoryRef.current = chatHistory;
   const suggestedRepliesRef = useRef(suggestedReplies);
   suggestedRepliesRef.current = suggestedReplies;
+  const configRef = useRef(config);
+  configRef.current = config;
+  const seedTokenRef = useRef(0);
 
   // Debounced save
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -630,8 +633,45 @@ const ChatPanel: React.FC<{
     };
   }, [messages, chatHistory, suggestedReplies, activeChatId, swipeState]);
 
+  const generateOpeningReplies = useCallback(async (greeting: string, token: number) => {
+    const cfg = configRef.current;
+    if (!hasUsableLLMConfig(cfg)) return;
+    try {
+      const res = await chat(
+        [
+          {
+            role: 'system',
+            content:
+              'Write exactly three short suggested replies a user could send next. Output one per line, no numbering, no quotes, 1-6 words each.',
+          },
+          { role: 'user', content: `Opening message:\n${greeting}` },
+        ],
+        [],
+        cfg,
+        undefined,
+        { disableThinking: true },
+      );
+      const replies = (res.content ?? '')
+        .split('\n')
+        .map((line) =>
+          line
+            .replace(/^[\s\-*\d.)]+/, '')
+            .replace(/^["']|["']$/g, '')
+            .trim(),
+        )
+        .filter((line) => line.length > 0 && line.length <= 80)
+        .slice(0, 3);
+      if (seedTokenRef.current === token && messagesRef.current.length <= 1 && replies.length > 0) {
+        setSuggestedReplies(replies);
+      }
+    } catch {
+      // Suggestions are optional.
+    }
+  }, []);
+
   /** Seed greeting(s) from the character card, falling back to the mod prologue. */
   const seedPrologue = useCallback(() => {
+    const token = ++seedTokenRef.current;
     const entry = getActiveModEntry(modCollection);
     const lines = getSeedGreetings(character, entry.config.prologue);
     if (lines.length > 0) {
@@ -641,13 +681,22 @@ const ChatPanel: React.FC<{
       setMessages([]);
       setChatHistory([]);
     }
+    const hasCardGreeting = (character.greetings?.length ?? 0) > 0;
+    const enabled = character.suggested_replies_enabled !== false;
     const openingReplies = entry.config.opening_rec_replies;
-    setSuggestedReplies(openingReplies?.length ? openingReplies.map((r) => r.reply_text) : []);
+    setSuggestedReplies(
+      enabled && !hasCardGreeting && openingReplies?.length
+        ? openingReplies.map((r) => r.reply_text)
+        : [],
+    );
+    if (enabled && hasCardGreeting && lines[0]) {
+      void generateOpeningReplies(lines[0], token);
+    }
     setSwipeState(lines.length > 1 ? { historyIndex: 0, index: 0, contents: lines } : null);
     setCanvas(null);
     setCanvasOpen(false);
     setCurrentEmotion(undefined);
-  }, [modCollection, character]);
+  }, [modCollection, character, generateOpeningReplies]);
 
   // Load the chat index + active chat when the session (character × mod) changes.
   useEffect(() => {
@@ -658,6 +707,7 @@ const ChatPanel: React.FC<{
     setCanvas(null);
     setCanvasOpen(false);
     pendingCanvasRef.current = null;
+    seedTokenRef.current++;
     (async () => {
       const index = await ensureChatIndex(sessionPath);
       if (cancelled) return;
@@ -708,13 +758,27 @@ const ChatPanel: React.FC<{
       setSuggestedReplies(data.suggestedReplies ?? []);
       setSwipeState(data.swipe ?? null);
       setCurrentEmotion(undefined);
+
+      const hasCardGreeting = (character.greetings?.length ?? 0) > 0;
+      const enabled = character.suggested_replies_enabled !== false;
+      const openingReplies = getActiveModEntry(modCollection).config.opening_rec_replies ?? [];
+      const modReplies = openingReplies.map((r) => r.reply_text);
+      const onlyModReplies =
+        !data.suggestedReplies?.length ||
+        data.suggestedReplies.every((r) => modReplies.includes(r));
+      if (untouched && hasCardGreeting && onlyModReplies) {
+        setSuggestedReplies([]);
+        if (enabled && greetingLines[0]) {
+          void generateOpeningReplies(greetingLines[0], seedTokenRef.current);
+        }
+      }
     })();
     // Load memories for SP injection
     loadMemories(sessionPath).then(setMemories);
     return () => {
       cancelled = true;
     };
-  }, [sessionPath, modCollection, seedPrologue]);
+  }, [sessionPath, modCollection, seedPrologue, character, generateOpeningReplies]);
 
   // Load configs from file (async override).
   // Empty deps [] is intentional: configs (character collection, mod collection,
@@ -901,7 +965,10 @@ const ChatPanel: React.FC<{
     const lines = getSeedGreetings(character, entry.config.prologue);
     const seedMessages =
       lines.length > 0 ? [{ id: 'prologue', role: 'assistant' as const, content: lines[0] }] : [];
-    const replies = entry.config.opening_rec_replies?.map((r) => r.reply_text) ?? [];
+    const replies =
+      (character.greetings?.length ?? 0) > 0
+        ? []
+        : (entry.config.opening_rec_replies?.map((r) => r.reply_text) ?? []);
     return {
       version: 1,
       savedAt: Date.now(),
@@ -945,7 +1012,24 @@ const ChatPanel: React.FC<{
     }
     setChatIndex(await loadChatIndex(sessionPath));
     setShowChatList(false);
-  }, [loading, persistCurrentChat, buildSeedChat, sessionPath, applySnapshot]);
+    const token = ++seedTokenRef.current;
+    if (character.suggested_replies_enabled !== false && (character.greetings?.length ?? 0) > 0) {
+      const greeting = getSeedGreetings(
+        character,
+        getActiveModEntry(modCollection).config.prologue,
+      )[0];
+      if (greeting) void generateOpeningReplies(greeting, token);
+    }
+  }, [
+    loading,
+    persistCurrentChat,
+    buildSeedChat,
+    sessionPath,
+    applySnapshot,
+    character,
+    modCollection,
+    generateOpeningReplies,
+  ]);
 
   const handleSwitchChat = useCallback(
     async (id: string) => {
@@ -1095,14 +1179,21 @@ const ChatPanel: React.FC<{
     (e: React.PointerEvent) => {
       if (!isMobile) return;
       e.preventDefault();
+      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
       const startY = e.clientY;
       const startH = mobileChatFull
         ? ((window.innerHeight - 56) / window.innerHeight) * 100
         : mobileChatHeight;
       const onMove = (ev: PointerEvent) => {
         const delta = ((startY - ev.clientY) / window.innerHeight) * 100;
-        setMobileChatFull(false);
-        setMobileChatHeight(Math.max(20, Math.min(78, startH + delta)));
+        const next = Math.max(20, startH + delta);
+        if (ev.clientY <= 32 || next >= 88) {
+          setMobileChatFull(true);
+          setMobileChatHeight(93);
+        } else {
+          setMobileChatFull(false);
+          setMobileChatHeight(Math.min(78, next));
+        }
       };
       const onUp = () => {
         window.removeEventListener('pointermove', onMove);
@@ -1113,13 +1204,6 @@ const ChatPanel: React.FC<{
     },
     [isMobile, mobileChatHeight, mobileChatFull],
   );
-
-  const toggleChatMax = useCallback(() => {
-    setMobileChatFull((full) => {
-      if (full) setMobileChatHeight(34);
-      return !full;
-    });
-  }, []);
 
   const handleHeaderPointerDown = useCallback(
     (e: React.PointerEvent) => {
@@ -1133,11 +1217,12 @@ const ChatPanel: React.FC<{
   const addMessage = useCallback((msg: CharacterDisplayMessage) => {
     const canvasPayload = msg.role === 'assistant' ? pendingCanvasRef.current : null;
     setMessages((prev) => [...prev, canvasPayload ? { ...msg, canvas: canvasPayload } : msg]);
-    if (msg.role === 'assistant') pendingCanvasRef.current = null;
+    if (msg.role === 'assistant') {
+      lastAttachedCanvasRef.current = canvasPayload;
+      pendingCanvasRef.current = null;
+    }
   }, []);
 
-  const configRef = useRef(config);
-  configRef.current = config;
   const imageGenConfigRef = useRef(imageGenConfig);
   imageGenConfigRef.current = imageGenConfig;
   const modManagerRef = useRef(modManager);
@@ -1373,8 +1458,10 @@ const ChatPanel: React.FC<{
     if (!editingMessageId) return;
     const nextContent = editDraft.trim();
     if (!nextContent) return;
-    const userIndex = messages
-      .filter((m) => m.role === 'user')
+    const target = messages.find((m) => m.id === editingMessageId);
+    const role = target?.role === 'assistant' ? 'assistant' : 'user';
+    const roleIndex = messages
+      .filter((m) => m.role === role)
       .findIndex((m) => m.id === editingMessageId);
     setMessages((prev) =>
       prev.map((m) => (m.id === editingMessageId ? { ...m, content: nextContent } : m)),
@@ -1382,9 +1469,9 @@ const ChatPanel: React.FC<{
     setChatHistory((prev) => {
       let seen = -1;
       return prev.map((m) => {
-        if (m.role !== 'user') return m;
+        if (m.role !== role) return m;
         seen++;
-        return seen === userIndex ? { ...m, content: nextContent } : m;
+        return seen === roleIndex ? { ...m, content: nextContent } : m;
       });
     });
     setEditingMessageId(null);
@@ -1930,12 +2017,20 @@ const ChatPanel: React.FC<{
     const lastAssistant = chatHistory.map((m) => m.role).lastIndexOf('assistant');
     if (lastAssistant < 0) return;
     const oldContent = chatHistory[lastAssistant]?.content ?? '';
-    const baseContents =
-      swipeState && swipeState.historyIndex === lastAssistant
-        ? [...swipeState.contents]
-        : oldContent
-          ? [oldContent]
-          : [];
+    const oldCanvas = [...messages].reverse().find((m) => m.role === 'assistant')?.canvas ?? null;
+    const continuingSwipe = swipeState && swipeState.historyIndex === lastAssistant;
+    const baseContents = continuingSwipe
+      ? [...swipeState.contents]
+      : oldContent
+        ? [oldContent]
+        : [];
+    const baseCanvases = baseContents.map((_, i) =>
+      continuingSwipe
+        ? (swipeState.canvases?.[i] ?? (i === 0 ? oldCanvas : null))
+        : i === 0
+          ? oldCanvas
+          : null,
+    );
     let newHistory = chatHistory.slice(0, lastAssistant);
     while (newHistory.length > 0 && newHistory[newHistory.length - 1].role === 'tool') {
       newHistory = newHistory.slice(0, -1);
@@ -1947,16 +2042,21 @@ const ChatPanel: React.FC<{
       return next;
     });
     setSuggestedReplies([]);
+    lastAttachedCanvasRef.current = null;
     const controller = new AbortController();
     abortRef.current = controller;
     setLoading(true);
     try {
       const newContent = await runConversation(newHistory, config, controller.signal);
       if (newContent) {
+        // runConversation appends through its state closure; commit the trimmed
+        // history explicitly so swipe indices and the arrow row stay aligned.
+        setChatHistory([...newHistory, { role: 'assistant', content: newContent }]);
         setSwipeState({
-          historyIndex: lastAssistant,
+          historyIndex: newHistory.length,
           index: baseContents.length,
           contents: [...baseContents, newContent],
+          canvases: [...baseCanvases, lastAttachedCanvasRef.current],
         });
       }
     } catch (err) {
@@ -1971,7 +2071,7 @@ const ChatPanel: React.FC<{
       abortRef.current = null;
       setLoading(false);
     }
-  }, [loading, config, chatHistory, addMessage, swipeState]);
+  }, [loading, config, chatHistory, addMessage, swipeState, messages]);
 
   const handleSwipe = useCallback(
     (delta: number) => {
@@ -1987,7 +2087,12 @@ const ChatPanel: React.FC<{
         const idx = prev.map((m) => m.role).lastIndexOf('assistant');
         if (idx < 0) return prev;
         const arr = [...prev];
-        arr[idx] = { ...arr[idx], content, reasoning: undefined };
+        arr[idx] = {
+          ...arr[idx],
+          content,
+          reasoning: undefined,
+          canvas: swipeState.canvases?.[next] ?? undefined,
+        };
         return arr;
       });
     },
@@ -2018,6 +2123,8 @@ const ChatPanel: React.FC<{
             '--chat-scrim-mid': String(chatScrim * 0.8),
             '--chat-scrim-top': String(chatScrim * 0.4),
             '--chat-blur': `${Math.max(0, Math.min(30, character.chat_blur ?? 10))}px`,
+            '--bubble-opacity': `${Math.max(0, Math.min(100, character.bubble_opacity ?? 100))}%`,
+            '--bubble-blur': `${Math.max(0, Math.min(30, character.bubble_blur ?? 0))}px`,
           } as React.CSSProperties
         }
         onMouseDown={onFocus}
@@ -2033,7 +2140,11 @@ const ChatPanel: React.FC<{
 
         {/* Right: Chat */}
         <div className={styles.chatSide}>
-          <div className={styles.header} onPointerDown={handleHeaderPointerDown}>
+          <div
+            className={styles.header}
+            onPointerDown={handleHeaderPointerDown}
+            data-testid="chat-header"
+          >
             <div
               className={styles.headerLeft}
               onClick={() => setShowCharacterPanel(true)}
@@ -2108,14 +2219,6 @@ const ChatPanel: React.FC<{
               <button className={styles.iconBtn} onClick={onClose} title="Minimize">
                 <Minus size={16} />
               </button>
-              <button
-                className={styles.iconBtn}
-                onClick={isMobile ? toggleChatMax : undefined}
-                title="Maximize chat"
-                data-testid="chat-maximize"
-              >
-                <Maximize2 size={16} />
-              </button>
             </div>
           </div>
 
@@ -2171,7 +2274,7 @@ const ChatPanel: React.FC<{
                         : styles.assistant
                   }`}
                 >
-                  {msg.role === 'user' && editingMessageId === msg.id ? (
+                  {editingMessageId === msg.id ? (
                     <div className={styles.editBox}>
                       <textarea
                         className={styles.editInput}
@@ -2219,18 +2322,20 @@ const ChatPanel: React.FC<{
                     </button>
                   </div>
                 )}
-                {!loading && msg.role === 'user' && editingMessageId !== msg.id && (
-                  <div className={styles.messageActions}>
-                    <button
-                      className={styles.actionBtn}
-                      onClick={() => startEditMessage(msg)}
-                      title="Edit message"
-                      data-testid="message-edit"
-                    >
-                      <Pencil size={11} /> Edit
-                    </button>
-                  </div>
-                )}
+                {!loading &&
+                  (msg.role === 'user' || msg.role === 'assistant') &&
+                  editingMessageId !== msg.id && (
+                    <div className={styles.messageActions}>
+                      <button
+                        className={styles.actionBtn}
+                        onClick={() => startEditMessage(msg)}
+                        title="Edit message"
+                        data-testid="message-edit"
+                      >
+                        <Pencil size={11} /> Edit
+                      </button>
+                    </div>
+                  )}
                 {!loading && msg.role === 'assistant' && msg.id === lastAssistantId && (
                   <div className={styles.messageActions}>
                     {swipeState &&
@@ -2283,15 +2388,21 @@ const ChatPanel: React.FC<{
           </div>
 
           {/* Suggested Replies */}
-          {suggestedReplies.length > 0 && !loading && (
-            <div className={styles.suggestedReplies}>
-              {suggestedReplies.map((reply, i) => (
-                <button key={i} className={styles.suggestedReply} onClick={() => handleSend(reply)}>
-                  {reply}
-                </button>
-              ))}
-            </div>
-          )}
+          {suggestedReplies.length > 0 &&
+            !loading &&
+            character.suggested_replies_enabled !== false && (
+              <div className={styles.suggestedReplies}>
+                {suggestedReplies.map((reply, i) => (
+                  <button
+                    key={i}
+                    className={styles.suggestedReply}
+                    onClick={() => handleSend(reply)}
+                  >
+                    {reply}
+                  </button>
+                ))}
+              </div>
+            )}
 
           <div className={styles.inputArea}>
             <textarea
@@ -2444,14 +2555,17 @@ const ChatPanel: React.FC<{
       {showChatSettings && (
         <ChatSettingsModal
           character={character}
+          config={config}
+          imageGenConfig={imageGenConfig}
           onUpdate={updateActiveCharacter}
           onOpenChats={() => {
             setShowChatSettings(false);
             setShowChatList(true);
           }}
-          onOpenGlobal={() => {
-            setShowChatSettings(false);
-            setShowSettings(true);
+          onSaveGlobal={(c, igc) => {
+            setConfig(c);
+            setImageGenConfig(igc);
+            saveConfig(c, igc);
           }}
           onClose={() => setShowChatSettings(false)}
         />
@@ -2534,12 +2648,14 @@ const SAMPLER_FIELDS: Array<{
 
 const ChatSettingsModal: React.FC<{
   character: CharacterConfig;
+  config: LLMConfig | null;
+  imageGenConfig: ImageGenConfig | null;
   onUpdate: (patch: Partial<CharacterConfig>) => void;
   onOpenChats: () => void;
-  onOpenGlobal: () => void;
+  onSaveGlobal: (_config: LLMConfig, _igConfig: ImageGenConfig | null) => void;
   onClose: () => void;
-}> = ({ character, onUpdate, onOpenChats, onOpenGlobal, onClose }) => {
-  const [tab, setTab] = useState<'chat' | 'samplers' | 'appearance'>('chat');
+}> = ({ character, config, imageGenConfig, onUpdate, onOpenChats, onSaveGlobal, onClose }) => {
+  const [tab, setTab] = useState<'chat' | 'samplers' | 'appearance' | 'global'>('chat');
   const [draft, setDraft] = useState<Record<string, string>>(() =>
     Object.fromEntries(
       SAMPLER_FIELDS.map((f) => [f.key, String(character.sampler_overrides?.[f.key] ?? '')]),
@@ -2591,6 +2707,13 @@ const ChatSettingsModal: React.FC<{
           >
             Appearance
           </button>
+          <button
+            type="button"
+            className={`${styles.settingsTab} ${tab === 'global' ? styles.settingsTabActive : ''}`}
+            onClick={() => setTab('global')}
+          >
+            Global settings
+          </button>
         </div>
 
         {tab === 'chat' && (
@@ -2599,6 +2722,15 @@ const ChatSettingsModal: React.FC<{
               Manage chats, branches, and starting-message swipes. Branch management currently uses
               the main chat swipe controls.
             </p>
+            <label className={styles.settingsCheck}>
+              <input
+                type="checkbox"
+                checked={character.suggested_replies_enabled !== false}
+                onChange={(e) => onUpdate({ suggested_replies_enabled: e.target.checked })}
+                data-testid="suggested-replies-enabled"
+              />
+              Starting follow-up suggestions
+            </label>
             <button type="button" className={styles.settingsChatBtn} onClick={onOpenChats}>
               Manage chats
             </button>
@@ -2655,6 +2787,34 @@ const ChatSettingsModal: React.FC<{
             </div>
             <div className={styles.field}>
               <label className={styles.label}>
+                Message bubble opacity: {character.bubble_opacity ?? 100}%
+              </label>
+              <input
+                className={styles.rangeInput}
+                type="range"
+                min={0}
+                max={100}
+                value={character.bubble_opacity ?? 100}
+                onChange={(e) => onUpdate({ bubble_opacity: Number(e.target.value) })}
+                data-testid="bubble-opacity"
+              />
+            </div>
+            <div className={styles.field}>
+              <label className={styles.label}>
+                Message bubble blur: {character.bubble_blur ?? 0}px
+              </label>
+              <input
+                className={styles.rangeInput}
+                type="range"
+                min={0}
+                max={30}
+                value={character.bubble_blur ?? 0}
+                onChange={(e) => onUpdate({ bubble_blur: Number(e.target.value) })}
+                data-testid="bubble-blur"
+              />
+            </div>
+            <div className={styles.field}>
+              <label className={styles.label}>
                 Wallpaper horizontal: {character.wallpaper_x ?? 50}%
               </label>
               <input
@@ -2706,15 +2866,26 @@ const ChatSettingsModal: React.FC<{
           </>
         )}
 
-        <div className={styles.settingsDivider} />
-        <div className={styles.settingsActions}>
-          <button type="button" className={styles.cancelBtn} onClick={onOpenGlobal}>
-            Global LLM settings
-          </button>
-          <button type="button" className={styles.saveBtn} onClick={onClose}>
-            Close
-          </button>
-        </div>
+        {tab === 'global' && (
+          <GlobalSettingsModal
+            embedded
+            config={config}
+            imageGenConfig={imageGenConfig}
+            onSave={onSaveGlobal}
+            onClose={onClose}
+          />
+        )}
+
+        {tab !== 'global' && (
+          <>
+            <div className={styles.settingsDivider} />
+            <div className={styles.settingsActions}>
+              <button type="button" className={styles.saveBtn} onClick={onClose}>
+                Close
+              </button>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
@@ -2725,7 +2896,8 @@ const GlobalSettingsModal: React.FC<{
   imageGenConfig: ImageGenConfig | null;
   onSave: (_config: LLMConfig, _igConfig: ImageGenConfig | null) => void;
   onClose: () => void;
-}> = ({ config, imageGenConfig, onSave, onClose }) => {
+  embedded?: boolean;
+}> = ({ config, imageGenConfig, onSave, onClose, embedded = false }) => {
   // LLM settings
   const [provider, setProvider] = useState<LLMProvider>(config?.provider || 'llama.cpp');
   const [apiKey, setApiKey] = useState(config?.apiKey || '');
@@ -2863,302 +3035,317 @@ const GlobalSettingsModal: React.FC<{
     setIgModel(defaults.model);
   };
 
-  return (
-    <div className={`${styles.overlay} ${styles.settingsOverlay}`} data-testid="settings-overlay">
-      <div className={styles.settingsModal} data-testid="settings-modal">
-        <div className={styles.settingsTitle}>Global Settings</div>
+  const body = (
+    <>
+      <div className={styles.settingsTitle}>Global Settings</div>
 
-        <div className={styles.field}>
-          <label className={styles.label}>Provider</label>
-          <select
-            className={styles.select}
-            value={provider}
-            onChange={(e) => handleProviderChange(e.target.value as LLMProvider)}
-          >
-            <option value="openai">OpenAI</option>
-            <option value="anthropic">Anthropic</option>
-            <option value="deepseek">DeepSeek</option>
-            <option value="llama.cpp">llama.cpp</option>
-            <option value="minimax">MiniMax</option>
-            <option value="z.ai">Z.ai</option>
-            <option value="kimi">Kimi</option>
-            <option value="openrouter">OpenRouter</option>
-          </select>
-        </div>
+      <div className={styles.field}>
+        <label className={styles.label}>Provider</label>
+        <select
+          className={styles.select}
+          value={provider}
+          onChange={(e) => handleProviderChange(e.target.value as LLMProvider)}
+        >
+          <option value="openai">OpenAI</option>
+          <option value="anthropic">Anthropic</option>
+          <option value="deepseek">DeepSeek</option>
+          <option value="llama.cpp">llama.cpp</option>
+          <option value="minimax">MiniMax</option>
+          <option value="z.ai">Z.ai</option>
+          <option value="kimi">Kimi</option>
+          <option value="openrouter">OpenRouter</option>
+        </select>
+      </div>
 
-        <div className={styles.field}>
-          <label className={styles.label}>API Key</label>
-          <input
-            className={styles.fieldInput}
-            type="password"
-            value={apiKey}
-            onChange={(e) => setApiKey(e.target.value)}
-            placeholder="Optional for local servers"
-          />
-        </div>
+      <div className={styles.field}>
+        <label className={styles.label}>API Key</label>
+        <input
+          className={styles.fieldInput}
+          type="password"
+          value={apiKey}
+          onChange={(e) => setApiKey(e.target.value)}
+          placeholder="Optional for local servers"
+        />
+      </div>
 
-        <div className={styles.field}>
-          <label className={styles.label}>Base URL</label>
-          <input
-            className={styles.fieldInput}
-            value={baseUrl}
-            onChange={(e) => {
-              setBaseUrl(e.target.value);
-              setDiscoveredModels([]);
-              setModelFetch({ loading: false });
-            }}
-          />
-        </div>
+      <div className={styles.field}>
+        <label className={styles.label}>Base URL</label>
+        <input
+          className={styles.fieldInput}
+          value={baseUrl}
+          onChange={(e) => {
+            setBaseUrl(e.target.value);
+            setDiscoveredModels([]);
+            setModelFetch({ loading: false });
+          }}
+        />
+      </div>
 
-        <div className={styles.field}>
-          <label className={styles.label}>Model</label>
-          <div className={styles.modelSelectorWrapper}>
-            {discoveredModels.length > 0 ? (
+      <div className={styles.field}>
+        <label className={styles.label}>Model</label>
+        <div className={styles.modelSelectorWrapper}>
+          {discoveredModels.length > 0 ? (
+            <select
+              className={styles.select}
+              value={model}
+              onChange={(e) => handleModelChange(e.target.value)}
+            >
+              {model && !discoveredModels.includes(model) && <option value={model}>{model}</option>}
+              {discoveredModels.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          ) : showDropdown ? (
+            <>
               <select
                 className={styles.select}
                 value={model}
                 onChange={(e) => handleModelChange(e.target.value)}
               >
-                {model && !discoveredModels.includes(model) && (
-                  <option value={model}>{model}</option>
-                )}
-                {discoveredModels.map((m) => (
+                {PROVIDER_MODELS[provider]?.map((m) => (
                   <option key={m} value={m}>
                     {m}
                   </option>
                 ))}
               </select>
-            ) : showDropdown ? (
-              <>
-                <select
-                  className={styles.select}
-                  value={model}
-                  onChange={(e) => handleModelChange(e.target.value)}
-                >
-                  {PROVIDER_MODELS[provider]?.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
+              <button
+                type="button"
+                onClick={() => setManualModelMode(true)}
+                className={styles.manualToggleBtn}
+                title="Enter custom model name"
+              >
+                <Pencil size={14} />
+              </button>
+            </>
+          ) : (
+            <>
+              <input
+                className={styles.fieldInput}
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+                placeholder="e.g. gpt-4-turbo"
+              />
+              {isPresetModel && (
                 <button
                   type="button"
-                  onClick={() => setManualModelMode(true)}
+                  onClick={() => setManualModelMode(false)}
                   className={styles.manualToggleBtn}
-                  title="Enter custom model name"
+                  title="Back to model list"
                 >
-                  <Pencil size={14} />
+                  <List size={14} />
                 </button>
-              </>
-            ) : (
-              <>
-                <input
-                  className={styles.fieldInput}
-                  value={model}
-                  onChange={(e) => setModel(e.target.value)}
-                  placeholder="e.g. gpt-4-turbo"
-                />
-                {isPresetModel && (
-                  <button
-                    type="button"
-                    onClick={() => setManualModelMode(false)}
-                    className={styles.manualToggleBtn}
-                    title="Back to model list"
-                  >
-                    <List size={14} />
-                  </button>
-                )}
-              </>
-            )}
-            <button
-              type="button"
-              onClick={handleFetchModels}
-              className={styles.manualToggleBtn}
-              disabled={modelFetch.loading || !baseUrl.trim()}
-              title="Fetch model list from the server"
+              )}
+            </>
+          )}
+          <button
+            type="button"
+            onClick={handleFetchModels}
+            className={styles.manualToggleBtn}
+            disabled={modelFetch.loading || !baseUrl.trim()}
+            title="Fetch model list from the server"
+          >
+            {modelFetch.loading ? '…' : '↻'}
+          </button>
+        </div>
+        {modelFetch.error && (
+          <p style={{ color: '#f87171', fontSize: 12, margin: '4px 0 0' }}>{modelFetch.error}</p>
+        )}
+      </div>
+
+      <div className={styles.field}>
+        <label className={styles.label}>Custom Headers (one per line, Key: Value)</label>
+        <textarea
+          className={styles.fieldInput}
+          value={customHeaders}
+          onChange={(e) => setCustomHeaders(e.target.value)}
+          placeholder={'X-Custom-Header: value\nAnother-Header: value'}
+          rows={3}
+          style={{ resize: 'vertical', fontFamily: 'monospace', fontSize: '12px' }}
+        />
+      </div>
+
+      <div className={styles.field}>
+        <label className={styles.label}>
+          Request Params (JSON, merged into every request for this model)
+        </label>
+        <textarea
+          className={styles.fieldInput}
+          value={modelParamsText}
+          onChange={(e) => {
+            setModelParamsText(e.target.value);
+            setParamsStatus(null);
+          }}
+          rows={6}
+          spellCheck={false}
+          placeholder={
+            '{\n  "temperature": 0.8,\n  "top_p": 0.95,\n  "reasoning_effort": "no_think"\n}'
+          }
+          style={{ resize: 'vertical', fontFamily: 'monospace', fontSize: '12px' }}
+          data-testid="model-params-json"
+        />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
+          <button type="button" className={styles.saveBtn} onClick={handleSaveModelParams}>
+            Save params
+          </button>
+          {paramsStatus && (
+            <span
+              style={{
+                fontSize: 11,
+                color: paramsStatus === 'Saved' ? 'var(--cc-success, #a6e3a1)' : '#f87171',
+              }}
             >
-              {modelFetch.loading ? '…' : '↻'}
-            </button>
-          </div>
-          {modelFetch.error && (
-            <p style={{ color: '#f87171', fontSize: 12, margin: '4px 0 0' }}>{modelFetch.error}</p>
+              {paramsStatus}
+            </span>
           )}
         </div>
+      </div>
 
-        <div className={styles.field}>
-          <label className={styles.label}>Custom Headers (one per line, Key: Value)</label>
-          <textarea
-            className={styles.fieldInput}
-            value={customHeaders}
-            onChange={(e) => setCustomHeaders(e.target.value)}
-            placeholder={'X-Custom-Header: value\nAnother-Header: value'}
-            rows={3}
-            style={{ resize: 'vertical', fontFamily: 'monospace', fontSize: '12px' }}
-          />
-        </div>
-
-        <div className={styles.field}>
-          <label className={styles.label}>
-            Request Params (JSON, merged into every request for this model)
-          </label>
-          <textarea
-            className={styles.fieldInput}
-            value={modelParamsText}
-            onChange={(e) => {
-              setModelParamsText(e.target.value);
-              setParamsStatus(null);
-            }}
-            rows={6}
-            spellCheck={false}
-            placeholder={
-              '{\n  "temperature": 0.8,\n  "top_p": 0.95,\n  "reasoning_effort": "no_think"\n}'
+      <div className={styles.field}>
+        <label className={styles.label}>Global System Instructions (all characters)</label>
+        <textarea
+          className={styles.fieldInput}
+          value={globalInstructions}
+          onChange={(e) => {
+            setGlobalInstructions(e.target.value);
+            try {
+              localStorage.setItem('openroom-global-instructions', e.target.value);
+            } catch {
+              // storage unavailable
             }
-            style={{ resize: 'vertical', fontFamily: 'monospace', fontSize: '12px' }}
-            data-testid="model-params-json"
-          />
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
-            <button type="button" className={styles.saveBtn} onClick={handleSaveModelParams}>
-              Save params
-            </button>
-            {paramsStatus && (
-              <span
-                style={{
-                  fontSize: 11,
-                  color: paramsStatus === 'Saved' ? 'var(--cc-success, #a6e3a1)' : '#f87171',
-                }}
-              >
-                {paramsStatus}
-              </span>
-            )}
-          </div>
-        </div>
+          }}
+          rows={4}
+          placeholder="Shared writing style, tone, and desktop/canvas conventions. The built-in tool guide is always included; per-character instructions are applied after this."
+          style={{ resize: 'vertical' }}
+          data-testid="global-instructions"
+        />
+      </div>
 
-        <div className={styles.field}>
-          <label className={styles.label}>Global System Instructions (all characters)</label>
-          <textarea
-            className={styles.fieldInput}
-            value={globalInstructions}
-            onChange={(e) => {
-              setGlobalInstructions(e.target.value);
-              try {
-                localStorage.setItem('openroom-global-instructions', e.target.value);
-              } catch {
-                // storage unavailable
-              }
-            }}
-            rows={4}
-            placeholder="Shared writing style, tone, and desktop/canvas conventions. The built-in tool guide is always included; per-character instructions are applied after this."
-            style={{ resize: 'vertical' }}
-            data-testid="global-instructions"
-          />
-        </div>
+      <div className={styles.field}>
+        <label className={styles.label}>Post-History Instructions</label>
+        <textarea
+          className={styles.fieldInput}
+          value={postHistory}
+          onChange={(e) => {
+            setPostHistory(e.target.value);
+            try {
+              localStorage.setItem('openroom-post-history', e.target.value);
+            } catch {
+              // storage unavailable
+            }
+          }}
+          rows={3}
+          placeholder="Appended after chat history on every turn (style, rules, reminders)…"
+          style={{ resize: 'vertical' }}
+          data-testid="post-history"
+        />
+      </div>
 
-        <div className={styles.field}>
-          <label className={styles.label}>Post-History Instructions</label>
-          <textarea
-            className={styles.fieldInput}
-            value={postHistory}
-            onChange={(e) => {
-              setPostHistory(e.target.value);
-              try {
-                localStorage.setItem('openroom-post-history', e.target.value);
-              } catch {
-                // storage unavailable
-              }
-            }}
-            rows={3}
-            placeholder="Appended after chat history on every turn (style, rules, reminders)…"
-            style={{ resize: 'vertical' }}
-            data-testid="post-history"
-          />
-        </div>
+      <div className={styles.settingsDivider} />
+      <div className={styles.settingsTitle}>Image Generation</div>
 
-        <div className={styles.settingsDivider} />
-        <div className={styles.settingsTitle}>Image Generation</div>
+      <div className={styles.field}>
+        <label className={styles.label}>Provider</label>
+        <select
+          className={styles.select}
+          value={igProvider}
+          onChange={(e) => handleIgProviderChange(e.target.value as ImageGenProvider)}
+        >
+          <option value="openai">OpenAI</option>
+          <option value="gemini">Gemini</option>
+          <option value="comfyui">ComfyUI (local)</option>
+        </select>
+      </div>
 
-        <div className={styles.field}>
-          <label className={styles.label}>Provider</label>
-          <select
-            className={styles.select}
-            value={igProvider}
-            onChange={(e) => handleIgProviderChange(e.target.value as ImageGenProvider)}
-          >
-            <option value="openai">OpenAI</option>
-            <option value="gemini">Gemini</option>
-            <option value="comfyui">ComfyUI (local)</option>
-          </select>
-        </div>
+      <div className={styles.field}>
+        <label className={styles.label}>API Key</label>
+        <input
+          className={styles.fieldInput}
+          type="password"
+          value={igApiKey}
+          onChange={(e) => setIgApiKey(e.target.value)}
+          placeholder="Optional for ComfyUI / local servers"
+        />
+      </div>
 
-        <div className={styles.field}>
-          <label className={styles.label}>API Key</label>
-          <input
-            className={styles.fieldInput}
-            type="password"
-            value={igApiKey}
-            onChange={(e) => setIgApiKey(e.target.value)}
-            placeholder="Optional for ComfyUI / local servers"
-          />
-        </div>
+      <div className={styles.field}>
+        <label className={styles.label}>Base URL</label>
+        <input
+          className={styles.fieldInput}
+          value={igBaseUrl}
+          onChange={(e) => setIgBaseUrl(e.target.value)}
+        />
+      </div>
 
-        <div className={styles.field}>
-          <label className={styles.label}>Base URL</label>
-          <input
-            className={styles.fieldInput}
-            value={igBaseUrl}
-            onChange={(e) => setIgBaseUrl(e.target.value)}
-          />
-        </div>
+      <div className={styles.field}>
+        <label className={styles.label}>Model</label>
+        <input
+          className={styles.fieldInput}
+          value={igModel}
+          onChange={(e) => setIgModel(e.target.value)}
+        />
+      </div>
 
-        <div className={styles.field}>
-          <label className={styles.label}>Model</label>
-          <input
-            className={styles.fieldInput}
-            value={igModel}
-            onChange={(e) => setIgModel(e.target.value)}
-          />
-        </div>
+      <div className={styles.field}>
+        <label className={styles.label}>Custom Headers</label>
+        <textarea
+          className={styles.fieldInput}
+          value={igCustomHeaders}
+          onChange={(e) => setIgCustomHeaders(e.target.value)}
+          placeholder={'X-Custom-Header: value'}
+          rows={2}
+          style={{ resize: 'vertical', fontFamily: 'monospace', fontSize: '12px' }}
+        />
+      </div>
 
-        <div className={styles.field}>
-          <label className={styles.label}>Custom Headers</label>
-          <textarea
-            className={styles.fieldInput}
-            value={igCustomHeaders}
-            onChange={(e) => setIgCustomHeaders(e.target.value)}
-            placeholder={'X-Custom-Header: value'}
-            rows={2}
-            style={{ resize: 'vertical', fontFamily: 'monospace', fontSize: '12px' }}
-          />
-        </div>
+      <div className={styles.settingsActions}>
+        <button className={styles.cancelBtn} onClick={onClose}>
+          Cancel
+        </button>
+        <button
+          className={styles.saveBtn}
+          onClick={() => {
+            const llmCfg: LLMConfig = {
+              provider,
+              apiKey,
+              baseUrl,
+              model,
+              ...(customHeaders.trim() ? { customHeaders } : {}),
+            };
+            const igCfg: ImageGenConfig | null = igBaseUrl.trim()
+              ? {
+                  provider: igProvider,
+                  apiKey: igApiKey,
+                  baseUrl: igBaseUrl,
+                  model: igModel,
+                  ...(igCustomHeaders.trim() ? { customHeaders: igCustomHeaders } : {}),
+                }
+              : null;
+            onSave(llmCfg, igCfg);
+          }}
+        >
+          Save
+        </button>
+      </div>
+    </>
+  );
 
-        <div className={styles.settingsActions}>
-          <button className={styles.cancelBtn} onClick={onClose}>
-            Cancel
-          </button>
-          <button
-            className={styles.saveBtn}
-            onClick={() => {
-              const llmCfg: LLMConfig = {
-                provider,
-                apiKey,
-                baseUrl,
-                model,
-                ...(customHeaders.trim() ? { customHeaders } : {}),
-              };
-              const igCfg: ImageGenConfig | null = igBaseUrl.trim()
-                ? {
-                    provider: igProvider,
-                    apiKey: igApiKey,
-                    baseUrl: igBaseUrl,
-                    model: igModel,
-                    ...(igCustomHeaders.trim() ? { customHeaders: igCustomHeaders } : {}),
-                  }
-                : null;
-              onSave(llmCfg, igCfg);
-            }}
-          >
-            Save
-          </button>
-        </div>
+  if (embedded) {
+    return (
+      <div
+        className={`${styles.settingsModal} ${styles.settingsEmbedded}`}
+        data-testid="settings-modal"
+      >
+        {body}
+      </div>
+    );
+  }
+
+  return (
+    <div className={`${styles.overlay} ${styles.settingsOverlay}`} data-testid="settings-overlay">
+      <div className={styles.settingsModal} data-testid="settings-modal">
+        {body}
       </div>
     </div>
   );

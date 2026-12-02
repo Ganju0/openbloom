@@ -53,6 +53,11 @@ export interface CharacterConfig {
   chat_transparency?: number;
   /** Mobile chat backdrop blur in pixels. */
   chat_blur?: number;
+  /** Message bubble opacity (0–100) and blur in pixels. */
+  bubble_opacity?: number;
+  bubble_blur?: number;
+  /** Generate/show starting follow-up suggestions. */
+  suggested_replies_enabled?: boolean;
   /** Wallpaper crop center and zoom (percent / scale). */
   wallpaper_x?: number;
   wallpaper_y?: number;

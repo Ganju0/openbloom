@@ -31,7 +31,6 @@ import {
   RotateCcw,
   Globe,
   Home,
-  ArrowLeft,
   Settings,
   Eye,
   EyeOff,
@@ -43,7 +42,6 @@ import {
   getWindows,
   subscribe,
   openWindow,
-  minimizeWindow,
   minimizeAllWindows,
   claimZIndex,
 } from '@/lib/windowManager';
@@ -72,7 +70,6 @@ import {
   DEFAULT_MOD_COLLECTION,
 } from '@/lib/modManager';
 import type { ModConfig } from '@/lib/modManager';
-import i18next from 'i18next';
 import { seedMetaFiles } from '@/lib/seedMeta';
 import * as idb from '@/lib/diskStorage';
 import { logger } from '@/lib/logger';
@@ -179,7 +176,6 @@ const Shell: React.FC = () => {
   const [immersion, setImmersion] = useState(false);
   const isMobile = useIsMobile();
   const [reportEnabled, setReportEnabled] = useState(true);
-  const [lang, setLang] = useState<'en' | 'zh'>('en');
   const [liveWallpaper, setLiveWallpaper] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
@@ -377,19 +373,6 @@ const Shell: React.FC = () => {
     setShowRecents(false);
   }, []);
 
-  const handleMobileBack = useCallback(() => {
-    if (showRecents) {
-      setShowRecents(false);
-      return;
-    }
-    const visible = windows.filter((w) => !w.minimized).sort((a, b) => b.zIndex - a.zIndex);
-    if (visible[0]) {
-      minimizeWindow(visible[0].appId);
-      return;
-    }
-    if (chatOpen) setChatOpen(false);
-  }, [showRecents, windows, chatOpen]);
-
   const sandboxApps = useSyncExternalStore(subscribeSandboxApps, getSandboxApps);
   const desktopApps = useMemo(
     () => [
@@ -448,14 +431,6 @@ const Shell: React.FC = () => {
     },
     [pipPos],
   );
-
-  const handleToggleLang = useCallback(() => {
-    setLang((prev) => {
-      const next = prev === 'en' ? 'zh' : 'en';
-      i18next.changeLanguage(next);
-      return next;
-    });
-  }, []);
 
   useEffect(() => {
     seedMetaFiles();
@@ -745,15 +720,6 @@ const Shell: React.FC = () => {
         </button>
 
         <button
-          className={`${styles.barBtn} ${styles.langBtn}`}
-          onClick={handleToggleLang}
-          title={lang === 'en' ? 'Switch to Chinese' : 'Switch to English'}
-          data-testid="lang-toggle"
-        >
-          {lang === 'en' ? 'EN' : 'ZH'}
-        </button>
-
-        <button
           className={`${styles.barBtn} ${reportEnabled ? styles.reportOn : styles.reportOff}`}
           onClick={cycleChatMode}
           title={`Chat mode: ${chatModeLabel(chatMode)} (click to cycle)`}
@@ -844,7 +810,19 @@ const Shell: React.FC = () => {
 
       {isMobile && (
         <nav className={styles.mobileNav} data-testid="mobile-nav">
-          {aiGenerating ? (
+          <button
+            className={styles.mobileNavBtn}
+            onClick={() => {
+              setShowRecents(false);
+              setChatOpen(true);
+              window.dispatchEvent(new Event('openroom-open-settings'));
+            }}
+            title="Settings"
+            data-testid="mobile-settings"
+          >
+            <Settings size={20} />
+          </button>
+          {aiGenerating && (
             <button
               className={`${styles.mobileNavBtn} ${styles.mobileStopBtn}`}
               onClick={() => window.dispatchEvent(new Event('openroom-hard-stop'))}
@@ -852,15 +830,6 @@ const Shell: React.FC = () => {
               data-testid="mobile-stop"
             >
               <Square size={18} />
-            </button>
-          ) : (
-            <button
-              className={styles.mobileNavBtn}
-              onClick={handleMobileBack}
-              title="Back"
-              data-testid="mobile-back"
-            >
-              <ArrowLeft size={20} />
             </button>
           )}
           <button
@@ -881,18 +850,6 @@ const Shell: React.FC = () => {
             data-testid="mobile-chat"
           >
             <MessageCircle size={20} />
-          </button>
-          <button
-            className={styles.mobileNavBtn}
-            onClick={() => {
-              setShowRecents(false);
-              setChatOpen(true);
-              window.dispatchEvent(new Event('openroom-open-settings'));
-            }}
-            title="Settings"
-            data-testid="mobile-settings"
-          >
-            <Settings size={20} />
           </button>
           <button
             className={styles.mobileNavBtn}

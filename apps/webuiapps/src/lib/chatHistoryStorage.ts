@@ -23,6 +23,8 @@ export interface ChatSwipe {
   historyIndex: number;
   index: number;
   contents: string[];
+  /** Canvas payload for each alternative. */
+  canvases?: Array<{ title: string; html: string } | null>;
 }
 
 export interface ChatHistoryData {

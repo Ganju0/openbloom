@@ -112,10 +112,10 @@ Section for the user to manually add project notes and change requests.
 | Runtime app registration/icons | Implemented for HTML sandbox (dynamic icons/windows) |
 | Character card import | Implemented: character + card wallpaper + generated palette |
 | Bundled default characters | Aoi + Audrey (Audrey active by default; original card wallpaper; no generated clips) |
-| Card greetings / starting-message swipes | Implemented: imported/edited greetings, new-chat swipe before first user turn |
+| Card greetings / starting-message swipes | Implemented: imported/edited greetings, new-chat swipe before first user turn; LLM-generated starting follow-ups with a toggle |
 | Avatar presentation | Implemented: card-only or emotion-animated (Audrey is card-only) |
-| Mobile presentation | Implemented: portrait wallpaper, transparent bottom-third chat, floating bottom bar, Immersion; full-screen maximize, header drag, transparency + blur; wallpaper x/y/zoom |
-| Character canvas | Implemented: `show_canvas` centered sandboxed overlay + per-character desktop/canvas instructions; closing minimizes, and each assistant message carries a **Show canvas** button |
+| Mobile presentation | Implemented: portrait wallpaper, transparent bottom-third chat, floating bottom bar, Immersion; pull-to-max header drag, transparency + blur, bubble opacity/blur; wallpaper x/y/zoom |
+| Character canvas | Implemented: `show_canvas` centered sandboxed overlay + per-character desktop/canvas instructions; each assistant message and each swipe alternative carries its own canvas, with a **Show canvas** button |
 | Global system instructions | Implemented: Settings textarea applied to every character (writing style, desktop/canvas conventions) |
 | Built-in codegen loop | Not implemented (HTML tool bypasses it) |
 | One standalone server (no sidecar) | Implemented: one dev process and one production preview process (dist + APIs) |
@@ -1596,3 +1596,38 @@ reply — no mocks, no page errors.
   opened on the first click. 161 tests, lint 0 errors, production build succeeds.
 - **Still pending:** a real branch tree (swipes only cover the current reply), auto theme rederive on
   startup/image change, and the fully manual card-import flow.
+## 45. Work log — drag, regen swipes, global tab, suggestions, nav
+
+- **Header drag.** The mobile header now has `touch-action: none` and takes pointer capture, so the
+  browser no longer cancels the gesture as a scroll. Dragging continuously resizes; dragging to the
+  top edge maximizes to `100dvh - 56px`. The separate maximize button was removed.
+- **Regeneration / swipes.** Regeneration was appending the new assistant to the **old** chatHistory
+  because the trimmed state had not committed. It now commits the exact regenerated history, so
+  swipe arrows appear on the second alternative (`1/2`, `2/2`) instead of after three messages.
+  `ChatSwipe.canvases` stores the canvas for each alternative; swiping back restores the first
+  generation's canvas. Canvas tool calls during regen attach to the regenerated message.
+- **Global settings.** Global LLM/image/model params/post-history/instructions are now a labeled
+  **Global settings** tab inside `[character]'s Chat Settings`, not a gear/button footer. The
+  embedded global form keeps its Save/Cancel footer pinned while the body scrolls.
+- **Starting follow-ups.** Card greetings no longer reuse the mod's `opening_rec_replies` (Aoi's
+  "Why are you here", etc.). Three short suggestions are generated with one LLM call at chat start,
+  guarded against late arrival after the first user turn. The Chat tab has a **Starting follow-up
+  suggestions** toggle; turning it off skips generation and hides the chips. Untouched old chats
+  with only the mod suggestions are cleared/replaced; saved custom suggestions are kept.
+- **Bubble appearance.** Appearance now has **message bubble opacity** (0–100) and **message bubble
+  blur** (0–30px) in addition to chat transparency/blur. Bubbles use `color-mix` with the theme
+  colors; the user bubble remains theme-accent based.
+- **Assistant editing.** The Edit action is available on assistant messages as well as user
+  messages. Saving updates the matching role/index in chatHistory; verified the edit survives a
+  reload and the original text is gone.
+- **Desktop card-only sizing.** With the avatar panel hidden, the desktop panel is constrained to
+  the original 360px chat width instead of expanding to 640px. Mobile is unaffected.
+- **Mobile nav.** Removed Back entirely; Settings is the leftmost button, followed by Home, Chat,
+  and Recents. Stop appears as an extra button only while generating. The English/Chinese toggle was
+  removed from the floating bar.
+- Verified at 1280×800 and 390×844 with mocked suggestions and canvas turns: no Aoi suggestions,
+  generated 3 chips, global tab has provider controls, bubble computed `0.55` opacity + `6px` blur,
+  first canvas C1, regen canvas C2, swipe row `2/2`, previous returns C1, assistant edit persists,
+  card-only panel 361px, no Back/language/max buttons, settings first in nav, chat drag 288→789 and
+  back to 181, global footer stays at y=733 after scrolling. 161 tests, lint 0 errors, build
+  succeeds.
