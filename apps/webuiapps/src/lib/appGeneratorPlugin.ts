@@ -9,6 +9,7 @@
 import type { Plugin } from 'vite';
 import { resolve } from 'path';
 import * as fs from 'fs';
+import { createCodingAgent, loadAgentConfig } from './codingAgent';
 
 const LOG_PREFIX = '[appGenerator]';
 
@@ -68,11 +69,8 @@ function loadLlmConfig(configFile: string): LlmConfig {
 }
 
 function buildLlmHeaders(llmConfig: LlmConfig): Record<string, string> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'x-api-key': llmConfig.apiKey || '',
-    'anthropic-version': '2023-06-01',
-  };
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (llmConfig.apiKey) headers.Authorization = `Bearer ${llmConfig.apiKey}`;
   if (llmConfig.customHeaders) {
     for (const pair of llmConfig.customHeaders.split(',')) {
       const [hk, ...hv] = pair.split(':');
@@ -82,20 +80,38 @@ function buildLlmHeaders(llmConfig: LlmConfig): Record<string, string> {
   return headers;
 }
 
-async function summarizeApp(app: AppInput, llmConfig: LlmConfig): Promise<AppSummary> {
-  const apiKey = llmConfig.apiKey;
-  const baseUrl = llmConfig.baseUrl || 'https://api.anthropic.com';
-  const model = llmConfig.model || 'claude-sonnet-4-6';
+function normalizeBaseUrl(raw?: string): string {
+  const base = (raw || 'http://127.0.0.1:8888/v1').replace(/\/+$/, '');
+  return /\/v1$/.test(base) ? base : `${base}/v1`;
+}
 
-  if (!apiKey) {
-    console.warn(`${LOG_PREFIX} No API key for summarize, skipping LLM call for ${app.id}`);
+async function resolveRouterModel(baseUrl: string): Promise<string | undefined> {
+  const root = baseUrl.replace(/\/v1$/, '');
+  try {
+    const res = await fetch(`${root}/running`);
+    if (!res.ok) return undefined;
+    const data = (await res.json()) as { running?: Array<{ model?: string }> };
+    return data.running?.[0]?.model;
+  } catch {
+    return undefined;
+  }
+}
+
+async function summarizeApp(app: AppInput, llmConfig: LlmConfig): Promise<AppSummary> {
+  const baseUrl = normalizeBaseUrl(llmConfig.baseUrl);
+  const model = llmConfig.model || (await resolveRouterModel(baseUrl));
+
+  if (!model) {
+    console.warn(`${LOG_PREFIX} No model for summarize, skipping LLM call for ${app.id}`);
     return {
       scenario: app.name,
-      pageStructure: 'No LLM config available',
+      pageStructure: 'No LLM model available',
       englishName: toPascalCase(app.id),
     };
   }
-  console.log(`${LOG_PREFIX} Summarizing ${app.id}: POST ${baseUrl}/v1/messages (model=${model})`);
+  console.log(
+    `${LOG_PREFIX} Summarizing ${app.id}: POST ${baseUrl}/chat/completions (model=${model})`,
+  );
 
   const summaryPrompt = `You are a UI/UX analysis expert. Analyze the following app's raw data and produce a structured description.
 
@@ -134,7 +150,7 @@ Output strictly in the following format with no extra content:
 (Describe the page layout by region. Naturally integrate tag semantics into the description — e.g. "The chat area displays real-time danmaku messages, with paid messages highlighted" instead of separately defining <danmaku> and <paid>. Describe each region's components, data sources, and interactions. Do not specify container dimensions.)`;
 
   try {
-    const llmRes = await fetch(`${baseUrl}/v1/messages`, {
+    const llmRes = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers: buildLlmHeaders(llmConfig),
       body: JSON.stringify({
@@ -154,9 +170,9 @@ Output strictly in the following format with no extra content:
     }
 
     const llmData = (await llmRes.json()) as {
-      content: Array<{ type: string; text?: string }>;
+      choices?: Array<{ message?: { content?: string } }>;
     };
-    const text = llmData.content?.find((b) => b.type === 'text')?.text || '';
+    const text = llmData.choices?.[0]?.message?.content || '';
     console.log(`${LOG_PREFIX} Summarize ${app.id} done, response length=${text.length}`);
 
     const nameMatch = text.match(/【英文名称】\s*([\s\S]*?)(?=【应用场景】|$)/);
@@ -195,22 +211,19 @@ function buildAgentPrompt(app: AppInput, summary: AppSummary): string {
   ].join('\n');
 }
 
-function getToolPreview(block: { name: string; input: Record<string, unknown> }): string {
-  const input = block.input;
-  switch (block.name) {
-    case 'Write':
-    case 'Edit':
-      return `file=${input.file_path || input.path || ''}`;
-    case 'Read':
-      return `file=${input.file_path || ''}`;
-    case 'Bash':
-      return `cmd=${String(input.command || '').slice(0, 80)}`;
-    case 'Glob':
-    case 'Grep':
-      return `pattern=${input.pattern || ''}`;
-    default:
-      return JSON.stringify(input).slice(0, 80);
-  }
+/**
+ * Load the pi workflow prompt template and substitute this app's arguments.
+ * Returns '' when the template is absent.
+ */
+function loadWorkflowPrompt(projectRoot: string, summary: AppSummary): string {
+  const file = resolve(projectRoot, '.pi/prompts/vibe.md');
+  if (!fs.existsSync(file)) return '';
+  const raw = fs.readFileSync(file, 'utf-8');
+  return raw
+    .replace(/^---\n[\s\S]*?\n---\n/, '')
+    .replace(/\$ARGUMENTS|\$@/g, `${summary.englishName} ${summary.scenario}`)
+    .replace(/\$1\b/g, summary.englishName)
+    .trim();
 }
 
 interface AppGeneratorOptions {
@@ -247,7 +260,7 @@ export function appGeneratorPlugin(options: AppGeneratorOptions): Plugin {
             return;
           }
 
-          const { apps, concurrency = 3 } = body;
+          const { apps, concurrency = 1 } = body;
           console.log(
             `${LOG_PREFIX} Received request: ${apps?.length ?? 0} apps, concurrency=${concurrency}`,
           );
@@ -273,19 +286,11 @@ export function appGeneratorPlugin(options: AppGeneratorOptions): Plugin {
             res.write(`data: ${JSON.stringify(data)}\n\n`);
           };
 
-          // Lazy-import the Agent SDK (ESM)
-          console.log(`${LOG_PREFIX} Loading Agent SDK...`);
-          let queryFn: (typeof import('@anthropic-ai/claude-agent-sdk'))['query'];
-          try {
-            const sdk = await import('@anthropic-ai/claude-agent-sdk');
-            queryFn = sdk.query;
-            console.log(`${LOG_PREFIX} Agent SDK loaded successfully`);
-          } catch (err) {
-            console.error(`${LOG_PREFIX} Failed to load Agent SDK:`, err);
-            sendEvent({ type: 'error', message: `Failed to load Agent SDK: ${err}` });
-            res.end();
-            return;
-          }
+          const agentConfig = loadAgentConfig(options.llmConfigFile);
+          const agent = createCodingAgent(agentConfig);
+          console.log(
+            `${LOG_PREFIX} Coding agent: ${agent.id}${agentConfig.model ? ` model=${agentConfig.model}` : ''}`,
+          );
 
           const projectRoot = options.projectRoot;
           const llmConfig = loadLlmConfig(options.llmConfigFile);
@@ -301,9 +306,11 @@ export function appGeneratorPlugin(options: AppGeneratorOptions): Plugin {
           const queue = [...apps];
           const running = new Set<Promise<void>>();
           const state = { closed: false };
+          const abort = new AbortController();
 
           req.on('close', () => {
             state.closed = true;
+            abort.abort();
           });
 
           const runOne = async (app: AppInput) => {
@@ -327,68 +334,52 @@ export function appGeneratorPlugin(options: AppGeneratorOptions): Plugin {
               sendEvent({ type: 'summarized', appId, summary });
 
               const appPascalName = summary.englishName;
-              const prompt = buildAgentPrompt(app, summary);
+              const workflow = loadWorkflowPrompt(projectRoot, summary);
+              const prompt = workflow
+                ? `${buildAgentPrompt(app, summary)}\n\n## Workflow Protocol\n${workflow}`
+                : buildAgentPrompt(app, summary);
               const sysPrompt = [
                 `You are building App ID: ${appPascalName}`,
                 `You may ONLY create and modify files under src/pages/${appPascalName}/.`,
                 `Do NOT read or modify any other App directories under src/pages/.`,
-                `Concurrent builds are in progress — other Apps are being generated simultaneously. Strictly limit your operations to your own scope.`,
+                `Apps are generated one at a time — strictly limit your operations to your own scope.`,
               ].join('\n');
               console.log(
-                `${LOG_PREFIX} [${appId}] Step 2: Agent SDK query (englishName=${appPascalName}, prompt length=${prompt.length})`,
+                `${LOG_PREFIX} [${appId}] Step 2: ${agent.id} run (englishName=${appPascalName}, prompt length=${prompt.length})`,
               );
 
               sendEvent({ type: 'started', appId });
               let result = '';
               let messageCount = 0;
-              for await (const message of queryFn({
+              for await (const event of agent.run({
                 prompt,
-                options: {
-                  cwd: projectRoot,
-                  allowedTools: ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'Skill'],
-                  settingSources: ['user', 'project', 'local'],
-                  permissionMode: 'bypassPermissions',
-                  allowDangerouslySkipPermissions: true,
-                  maxTurns: 100,
-                  systemPrompt: sysPrompt,
-                },
+                systemPrompt: sysPrompt,
+                cwd: projectRoot,
+                maxTurns: agentConfig.maxTurns,
+                signal: abort.signal,
               })) {
                 messageCount++;
                 if (state.closed) {
                   console.log(
-                    `${LOG_PREFIX} [${appId}] Aborted (client disconnected, after ${messageCount} messages)`,
+                    `${LOG_PREFIX} [${appId}] Aborted (client disconnected, after ${messageCount} events)`,
                   );
                   return;
                 }
-                if ('result' in message) {
-                  result = message.result;
+                if (event.type === 'result') {
+                  result = event.result;
                   console.log(
                     `${LOG_PREFIX} [${appId}] -- Result (#${messageCount}): ${String(result).slice(0, 200)}`,
                   );
-                } else {
-                  const msg = message as Record<string, unknown>;
-                  if (msg.type === 'assistant') {
-                    const content = msg.message && (msg.message as Record<string, unknown>).content;
-                    if (Array.isArray(content)) {
-                      for (const block of content) {
-                        if (block.type === 'tool_use') {
-                          const preview = getToolPreview(block);
-                          console.log(`${LOG_PREFIX} [${appId}] TOOL ${block.name}(${preview})`);
-                        } else if (block.type === 'text' && block.text) {
-                          console.log(
-                            `${LOG_PREFIX} [${appId}] TEXT ${String(block.text).slice(0, 150)}`,
-                          );
-                        }
-                      }
-                    }
-                  } else if (messageCount <= 3) {
-                    console.log(
-                      `${LOG_PREFIX} [${appId}] Message #${messageCount} type=${msg.type || Object.keys(msg).join(',')}`,
-                    );
-                  }
+                } else if (event.type === 'tool') {
+                  console.log(`${LOG_PREFIX} [${appId}] TOOL ${event.name}(${event.preview})`);
+                } else if (event.type === 'text') {
+                  console.log(`${LOG_PREFIX} [${appId}] TEXT ${event.text.slice(0, 150)}`);
+                } else if (event.type === 'error') {
+                  console.error(`${LOG_PREFIX} [${appId}] Agent error: ${event.message}`);
+                  sendEvent({ type: 'error', appId, message: event.message });
                 }
               }
-              console.log(`${LOG_PREFIX} [${appId}] Completed after ${messageCount} messages`);
+              console.log(`${LOG_PREFIX} [${appId}] Completed after ${messageCount} events`);
               sendEvent({ type: 'completed', appId, result });
             } catch (err) {
               console.error(`${LOG_PREFIX} [${appId}] Error:`, err);

@@ -102,6 +102,17 @@ test.describe('Chat panel – input interaction', () => {
   });
 
   test('typing a message and clicking send adds it to the messages area', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        'webuiapps-llm-config',
+        JSON.stringify({
+          provider: 'llama.cpp',
+          apiKey: '',
+          baseUrl: 'http://127.0.0.1:8888/v1',
+          model: 'm1',
+        }),
+      );
+    });
     await page.goto('/');
     const input = page.locator('[data-testid="chat-input"]');
     const sendBtn = page.locator('[data-testid="send-btn"]');

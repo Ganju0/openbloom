@@ -8,6 +8,8 @@ import {
   loadImageGenConfigSync,
   saveImageGenConfig,
   getDefaultImageGenConfig,
+  buildKrea2Workflow,
+  KREA2_DEFAULTS,
   type ImageGenConfig,
 } from '../imageGenClient';
 
@@ -47,6 +49,39 @@ describe('getDefaultImageGenConfig()', () => {
     const cfg = getDefaultImageGenConfig('gemini');
     expect(cfg.provider).toBe('gemini');
     expect(cfg.baseUrl).toBe('https://generativelanguage.googleapis.com');
+  });
+
+  it('returns correct defaults for comfyui (Krea 2)', () => {
+    const cfg = getDefaultImageGenConfig('comfyui');
+    expect(cfg.provider).toBe('comfyui');
+    expect(cfg.baseUrl).toBe('http://127.0.0.1:8188');
+    expect(cfg.model).toBe('krea2_turbo_fp8_scaled.safetensors');
+  });
+});
+
+describe('buildKrea2Workflow()', () => {
+  it('builds a Krea 2 text-to-image graph with the prompt', () => {
+    const wf = buildKrea2Workflow('a red fox', { seed: 7 });
+
+    expect(wf['10'].class_type).toBe('UNETLoader');
+    expect(wf['10'].inputs.unet_name).toBe(KREA2_DEFAULTS.unet);
+    expect(wf['11'].class_type).toBe('CLIPLoader');
+    expect(wf['11'].inputs.type).toBe('krea2');
+    expect(wf['12'].class_type).toBe('VAELoader');
+    expect(wf['6'].class_type).toBe('CLIPTextEncode');
+    expect(wf['6'].inputs.text).toBe('a red fox');
+    expect(wf['3'].class_type).toBe('KSampler');
+    expect(wf['3'].inputs.seed).toBe(7);
+    expect(wf['3'].inputs.steps).toBe(KREA2_DEFAULTS.steps);
+    expect(wf['9'].class_type).toBe('SaveImage');
+  });
+
+  it('wires an optional LoRA into the model chain', () => {
+    const wf = buildKrea2Workflow('x', { seed: 1, lora: 'krea2_darkbrush.safetensors' });
+
+    expect(wf['14'].class_type).toBe('LoraLoaderModelOnly');
+    expect(wf['14'].inputs.lora_name).toBe('krea2_darkbrush.safetensors');
+    expect(wf['3'].inputs.model).toEqual(['14', 0]);
   });
 });
 

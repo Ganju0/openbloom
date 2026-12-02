@@ -1,0 +1,19 @@
+FROM mcr.microsoft.com/playwright:v1.58.2-jammy
+
+ENV PNPM_HOME=/pnpm
+ENV PATH=/pnpm:$PATH
+
+RUN corepack enable && corepack prepare pnpm@9.0.0 --activate
+
+WORKDIR /app
+
+COPY pnpm-workspace.yaml pnpm-lock.yaml package.json turbo.json ./
+COPY apps/webuiapps/package.json apps/webuiapps/package.json
+COPY apps/server/package.json apps/server/package.json
+COPY packages ./packages
+
+RUN pnpm install --frozen-lockfile
+
+COPY . .
+
+CMD ["pnpm", "test"]

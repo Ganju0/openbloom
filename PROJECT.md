@@ -1,0 +1,1380 @@
+# Open Goon — Project File
+
+A fork of [MiniMax-AI/OpenRoom](https://github.com/MiniMax-AI/OpenRoom) (MIT), renamed
+**Open Goon** as a joke. Fork clone lives at `/mnt/4TBNVME/AI/opengoon/OpenRoom`.
+
+- HEAD: `0246815` (merge of PR #29, local llama.cpp support), branch `main`.
+- Working tree: dirty. The whole llama-swap backend + pi codegen layer is uncommitted
+  (see `git status`). `PROJECT.md` itself is untracked.
+- Docs refreshed 2026-12-01 after ComfyUI (Krea 2) and model-discovery work.
+
+This file records what exists, what is verified working, what is broken, and what is left.
+It supersedes the earlier assessment pass from 2026-11-27.
+
+---
+
+# User notes
+
+Section for the user to manually add project notes and change requests.
+
+- Images generated in the web app should be added to the Album. If there is no way to manually
+  change the wallpaper using images in the Album, there should be (currently the character
+  generates images on the fly and changes the wallpaper, but they seem to disappear).
+- Vibe apps still do not seem to be showing up (currently testing by prompting the character to
+  make a snake game).
+- The character keeps auto-prompting itself after hitting stop. The bottom of the screen has
+  several buttons; add a hard-stop button so the model does not auto-prompt.
+- At some point it will make sense to add chat modes (possibly high/medium/low reactivity).
+- Hypothetically, how hard would it be to make a "vibe app" that takes a character card, uses H3
+  video generation to create the reaction animations, and then adds the character to OpenRoom?
+- The backend router manager appears to break shortly after starting.
+- It would help to debug via a headless browser. A good test is the Merlin version of Qwen 27B on
+  llama-swap; it is very fast, and this setup might have odd issues with models that are less than
+  frontier. Testing with the default character is best, since they were made for this app.
+- Used Hy4 Flash Merlin with the model and it started generating until it was nonsense. It may
+  have gone past its context limit and become garbled.
+- A toggle to expand or collapse the model's thinking blocks would be useful.
+- Test with local models other than Qwen.
+- Character animations with transparent backgrounds so the character can sit in the scene when the
+  wallpaper changes. Maybe prompt the background as a solid colour so it can be keyed out.
+- H3 is now on the ComfyUI endpoint.
+- Resetting the chat removes all images. Review whether that is intended.
+- Main chat should aim for SillyTavern parity. Open WebUI-style branching, multiple models, and
+  regenerations are better suited to a future desktop chat app.
+- SillyTavern must-haves to plan for: message editing, guided generations, checkpoints, prompt
+  stats (model and token counts), post-history instructions, branches, and image upload into chat.
+  The story-string system is not needed.
+- When the character generates an image it should not render in chat; it should go straight to the
+  wallpaper (it already sets the wallpaper immediately).
+- Customization: allow model-rendered HTML in chat, and theming/recoloring of the chat bar.
+- Message editing should include a **Continue** action that extends the last assistant reply.
+- A setting that lets the character react to desktop activity and act unprompted ("let it go
+  nuts"), for people who want it. Experimental; benefits from frontier models.
+- Project scope idea: a terminal connection to the host PC or container so the app can act as a
+  remote harness. May be scrapped later.
+- Continue must extend the last message with **text continuation**, not a chat prefill that starts
+  a new message. Message edit + Continue, swipes, and regenerations belong in the main chat.
+  Group chats are out of scope.
+- Reactive desktop was the original default; implement it now (default on) with the hard stop.
+- Continue is **raw text completion only**; no chat-prefill fallback. If the model doesn't hit a
+  stop token, hit Stop and edit the message to finish it.
+- Add an inference **thinking toggle** (separate from the display toggle): on by default; turning
+  it off makes the character react immediately instead of thinking for a long time.
+- Reactive desktop is on by default (the old binary toggle is now the Low/Medium/High mode button;
+  default to Reactive).
+- Character-generated apps should be **single-file HTML sandbox apps** that render instantly, with
+  a state/action bridge so the character can see and control them. Compiled apps stay
+  developer-made.
+- Backlog: a live observer model (own mode) that monitors desktop state and running code and
+  reports to the character.
+- Image generation should report states (queued/generating/done/error) and let the character
+  interact (cancel, regenerate, set wallpaper, send to Album) in Reactive mode. The llama-swap
+  Backend app does not need reactive events.
+- Standard card import must work without H3/video: set the card image as the background; the user
+  can center/position it themselves (cards aren't 16:9).
+- Use the H3 video **turbo** LoRAs (4/8-step) for speed.
+- A mobile/phone-screen version (chat-first) is a future goal.
+
+### TODO review (assistant's list + user review notes)
+
+**Feature inventory**
+
+| Feature | Status |
+|---|---|
+| Desktop shell / windows / built-in apps | Existing upstream |
+| Character chat, mods/stages, memory, suggestions | Existing upstream |
+| Themes / per-character wallpaper | Implemented (presets + per-character) |
+| Chat management / threads | Implemented: multi-chat drawer + import/export |
+| Chat modes (Quiet/Balanced/Reactive) | Implemented; P0 guards verified |
+| Thinking capture + expand/collapse toggle | Implemented |
+| Inference thinking toggle (`no_think`) | Implemented |
+| Hard stop (input/header/bottom bar) | Implemented |
+| Self-prompt after reply | Fixed |
+| Message edit / raw Continue / Regenerate / swipes | Implemented |
+| Image gen + Image Studio (Krea 2; images leave chat) | Implemented |
+| Generated images → Album + Studio (live) | Implemented; isolated test passed |
+| Wallpaper persistence | Implemented |
+| Album | Preview + set-as-wallpaper + delete implemented |
+| Image Studio app | MVP; no video/edit yet |
+| Animation Studio (MiniMax H3 i2v) | Implemented + real render verified (app 17) |
+| H3 reference image edit | Implemented as `edit_image` tool; real render verified |
+| llama-swap Backend app | Crash fixed; user reports it working |
+| Model discovery / keyless ComfyUI | Implemented |
+| Per-request model params | Implemented: JSON editor in Settings → `/api/model-params`, merged per request |
+| Prompt stats / post-history instructions | Implemented (header token estimate; Settings textarea appended after history) |
+| Cloud defaults blank | Partial |
+| Vibe apps from chat | HTML sandbox implemented; compiled React still dev-time |
+| Runtime app registration/icons | Implemented for HTML sandbox (dynamic icons/windows) |
+| Character card import | Implemented: character + card wallpaper + generated palette |
+| Built-in codegen loop | Not implemented (HTML tool bypasses it) |
+| One standalone server (no sidecar) | Implemented: one dev process and one production preview process (dist + APIs) |
+| Mobile phone layout | Implemented (chat-first full-screen; desktop unchanged) |
+| Transparent character overlay (H3/keying) | Feasibility only |
+| Character card → H3 reaction animations | Animation Studio + save-to-emotion mapping (automatic pipeline removed) |
+| Dev/prod data model + media limits | Undefined |
+| Full test program + model matrix | Executed: 161 unit tests + E2E app/chat/media pass; 8-model matrix (3 upstream failures) |
+
+**Prioritized TODO**
+
+P0 — Chat turn reliability
+1. One tool call + one reply per turn in every mode. If a batch has a non-reply tool (e.g.
+   `generate_image`), continue and force a `respond_to_user`; if the model returns empty/no tool
+   calls, nudge or synthesize a reply.
+2. High mode must finish turns: detect tool loops, steer to a terminal reply, never end silently on
+   `maxIterations`.
+3. Verify multi-turn roleplay reaches the mod stages (e.g. "stage 4") without stilted replies.
+4. Regression tests: image-gen-then-reply, app-action-then-reply, stop mid-turn, each mode.
+- **Message actions (main chat):** edit, Continue (**raw text completion only**; no prefill
+  fallback), swipe, regenerate. Group chats are out of scope.
+- **Reactive desktop:** default on now (default mode Reactive; the old binary toggle is now the
+  mode button), with the hard stop as the safety. Aggressive loop guards apply to tool/app/codegen
+  rounds; plain chat is permissive.
+- **Inference thinking toggle:** separate from the display toggle; on by default; off means
+  immediate replies (no reasoning request). Loop behavior can be tuned later.
+
+P1 — Character apps (HTML sandbox) — revised
+5. Add `create_html_app({title, html})`: store `{id, title, html, actions, events, icon}` and open a
+   generic sandbox window instantly. No build, no registry edit, no Vite.
+6. Inject a host bridge into the iframe: `vibe.ready(manifest)`, `vibe.setState(state)`,
+   `vibe.emit(name, payload)`, `vibe.onAction(fn)`, `vibe.storage.get/set`. Iframe is sandboxed
+   (`allow-scripts`, no same-origin); storage is host-mediated.
+7. Include sandbox apps in `list_apps` / `app_action` / the runtime registry so the character can
+   see and control them. Support `GET_STATE`; forward semantic events to the chat, throttled and
+   filtered by chat mode.
+8. Keep the original compiled `/vibe` workflow as an optional **developer-time** path (portable
+   stage prompts, run via the built-in loop/pi); it is not used by the character's sandbox path.
+   Reuse a trimmed analysis → HTML spec for character generation.
+9. Test: character builds Snake in one turn; window opens; game-over/high-score events reach the
+   character; agent can send START/PAUSE/GET_STATE.
+- Backlog: a live observer model (own mode) that monitors desktop state/code and reports to the
+  character.
+- **Image tool state:** `generate_image` emits queued/generating/done/error and exposes
+  cancel/regenerate/set-wallpaper/send-to-album interactions; the character can react in Reactive
+  mode. (Blocking progress vs background job TBD.)
+- **Exclude Backend:** the llama-swap Backend app does not report reactive events.
+
+P2 — One standalone project
+10. Merge the sidecar into one app server (Vite middleware mode in dev; static + `/api` in prod);
+    remove `apps/server` as a separate process.
+11. Move llm-proxy/session-data/llm-config/characters/mods/codegen/comfy/llamaswap into it; serve
+    the app at `/`.
+12. Decide the YAML config editor's fate (request-body params are the goal; likely drop it).
+
+P3 — Data & storage
+13. Decide prod session model: shared server-side vs per-browser local; implement one.
+14. Media storage/quota/cleanup for images and videos.
+15. Reset semantics: keep destructive (now confirmed) or preserve media; add Album "Set as
+    wallpaper".
+
+P4 — Image/video/character
+16. Image Studio: 16:9 default, Krea 2 sane default, generic ComfyUI workflow runner (API JSON +
+    dynamic inputs + Generate), video generation (H3), image editing (img2img).
+17. Transparent desktop character overlay + chroma key + H3 green-screen workflow.
+18. Character-card → H3 reaction-animation app (later) + animation studio.
+19. Vision helper: Hy4 Flash EXL3 has vision; test with it.
+- **Scene control:** the character can set/reset the scene wallpaper; the user can reset to the
+  default; images are kept in galleries with delete. Chat instructions treat images as scene
+  changes, not chat attachments.
+- **Animation studio:** standing character left; emotion buttons right; prompt → H3 clip →
+  accept/regenerate; expandable prompt with regenerate; H3 first+last frame = standing base for
+  seamless loops.
+- **Theme & wallpaper:** per-character wallpaper (Aoi room by default, not the spaceship);
+  Catppuccin Mocha + dark-blue default; open-source theme presets; theme generated from the card
+  image with contrast validation and preset fallback. Scope: chat panel + shell.
+
+P5 — Testing program
+20. Formalize the isolated test harness (temp HOME + separate port) into scripts.
+21. Model matrix: **Hy4 Flash EXL3** (main; vision), Qwen Merlin, Gemma 31B, Gemma 26B,
+    Nemotron 120B, GLM Flash, DeepSeek 4.1.
+22. Vision: test Hy4 Flash EXL3 and other vision models; flag text-only models.
+23. Per backend: one chat + one character image generation is the scope.
+24. Overnight/at-work test windows are allowed.
+25. All-features smoke: open every app, assert no page errors; static checks.
+
+P6 — Smaller
+26. Decide blank-default behavior on provider selection.
+27. Verify thinking toggle with a real reasoning model.
+28. Offer cleanup of earlier test artifacts in `~/.openroom`.
+29. Built-in editor to create a generic assistant starting image — later, user's call.
+30. Character-generated images should not render in chat; save them to the wallpaper/galleries
+    only (the wallpaper is already set immediately).
+
+**Decisions needed**
+
+1. Prod storage: shared server session, or per-browser local (IndexedDB) with size limits?
+2. Reset: destructive (current, now confirmed) or preserve media?
+3. Vibe app v1 scope: just a page + icon, or also agent-operable actions/meta?
+
+### User review notes
+
+> **Thinking:** I would like to see the thinking and the toggle while the thinking is generating,
+> to be honest.
+
+> **Album:** Need this (a way to set the wallpaper from Album images).
+
+> **Image Studio / workflows:** Need this (video/edit). Also consider being able to add ComfyUI
+> workflow JSONs on the fly. If the LLM needs to help add one to the system (reformat the JSON to
+> work with the app — not sure how it works), that would be an acceptable hacky fix.
+
+> **Vibe-app interaction:** The LLM should be able to interact with all the vibe apps. I'm not sure
+> where that stands.
+
+> **Backend:** Seems to be working.
+
+> **Model discovery / defaults:** We need to not focus on this system and the weird gated-ComfyUI
+> quirk. We have standard ComfyUI set up now. Also make sure the app defaults are not my defaults —
+> it should be the standard ComfyUI and llama.cpp ports.
+
+> **Runtime app registration:** Can app icons be generated?
+
+> **Character-card flow (H3):** I just tried image recognition and got
+> `LLM error 503: {"detail":"#9 chat completion aborted. Maybe the model was unloaded? Please check
+> the server console."}`. I switched models to Nemotron EXL3 and it seems to have caused this to
+> fail; I suspect it was still set to Hy4 Flash and didn't update, or it needs a full chat reset.
+> The flow should be: give card → suggest changing the card ratio with H3 image edit to the
+> standing version the default character has → generate all the prompts for emotions → clicking a
+> prompt starts image gen using the card as the first and last frame. The official MiniMax H3 video
+> guide should be given to the model so it makes the video correctly.
+
+> **Vision:** You will need to test image recognition; Hy4 doesn't have it.
+
+> **Dev/prod:** Focus on dev.
+
+> **P0 harness behavior:** I would like this to work a bit like a normal harness and not fly off
+> the handle. This is where model choice comes in, because I'm not sure it wasn't a Hy4 issue. I
+> assume things should work like pi — I've never had an issue with pi going crazy and adding too
+> many messages. Maybe that's how the app is supposed to work, or maybe it's just how it looks in a
+> turn-based chat vs a terminal harness. We'll need to think about this. But High mode should
+> probably have parity with the original function of the app. The hard stop should solve any issues
+> with that level of "high" now.
+
+> **Turn behavior:** In normal mode she will do something like generate an image but not follow it
+> with a message. Even on low, one tool call and one message should work. On high she doesn't seem
+> to finish her turns and cannot vibe an app in an agent loop.
+
+> **Roleplay depth:** Follow the conversation for several turns until the character reaches "level
+> 4" (or whatever) and make sure the chat isn't stilted. She needs to be able to vibe one app.
+
+> **P0 #2:** See above.
+
+> **YAML config editor:** Yeah, kill this.
+
+> **Prod storage:** We'll stick with server-side until proven otherwise. Focus on dev.
+
+> **Reset:** Keep reset for now. I think reset session should go back to the default wallpaper. Not
+> sure what that's about.
+
+> **Model matrix:** It's not "test on a non-Qwen model" — think of it as a scale. Test different
+> standard models on this system: Qwen Merlin, Gemma 31B, Gemma 26B, Hy4 Flash, Nemotron 120B, GLM
+> Flash, DeepSeek 4.1. Nemotron Super Merlin is a good main test model: middle of the road, has
+> vision, and very fast.
+
+> **Backend testing scope:** For the backends, run through a chat and one image generation of the
+> character. That's as far as it needs to go. You can test overnight or when I'm at work.
+
+> **Per-browser local:** Let's not focus on per-browser local until the project is done. It might
+> just be a nonstarter.
+
+> **Reset goal:** Let's stick with a warning message for now. The end goal will probably be a
+> long-term app with customization — like SillyTavern or Open WebUI, not feature parity with them,
+> just some functionality. Users, and me, would prefer to keep all data forever and have control
+> over what gets deleted.
+
+> **Vibe-app intent:** I would like it to work the way it is intended. I don't see what the intent
+> was if the Claude/Codex-only version didn't just make apps and add them to the desktop. If I
+> prefer a different setup, we should figure that out after we get feature parity with the Claude
+> Code version.
+
+> **Starting image:** Use the built-in editor to make a starting image for a generic assistant
+> character. Save for later or I will test myself.
+
+---
+
+## 1. What this fork is trying to be
+
+1. **A llama-swap control app on the desktop.** A normal OpenRoom app (`src/pages/Backend/`)
+   that lists models, loads/unloads/restarts them, streams logs/activity/in-flight requests,
+   edits per-model request params, and edits a model's router config entry as text. Plus
+   agent-callable actions for the same.
+2. **Background app codegen driven by a swappable harness.** The default is `pi`
+   (`@earendil-works/pi-coding-agent`, an npm package — **not** klp, which is a separate
+   feature-rich side harness), running against local models through llama-swap. The
+   harness must ship with the app or be downloaded as a sidecar, never rely on a global
+   binary that only exists on one machine.
+3. **Local-first defaults.** Cloud API endpoints (OpenAI, Anthropic, Gemini, MiniMax, …)
+   should not be pre-filled. Blank by default; user enters what they need.
+4. **Local image generation via ComfyUI.** Replace the OpenAI/Gemini-only image provider
+   with a ComfyUI provider (Krea 2 default) that talks to a local ComfyUI.
+5. **Better OpenAI-compatible provider UX.** The settings UI should discover the model
+   list from the endpoint (`GET /v1/models`) and let the user pick, instead of requiring
+   the model id to be typed by hand.
+
+Out of scope: self-swap of the running model (user configures that).
+
+---
+
+## 2. Repo map (verified)
+
+```
+OpenRoom/
+├── apps/webuiapps/            the entire browser desktop
+│   ├── src/components/        Shell (desktop icons), AppWindow, ChatPanel (agent + settings)
+│   ├── src/lib/               SDK: llmClient, appRegistry, imageGen*, appGeneratorPlugin,
+│   │                          codingAgent + agents/, backend/ (llama-swap client)
+│   ├── src/pages/             one folder per app (Music, Chess, …, Backend)
+│   ├── src/routers/index.tsx  route table (mostly unused in standalone Shell mode)
+│   ├── vite.config.ts         ALL dev-server "/api/*" middleware lives here
+│   └── nginx/default.conf     production static server
+├── apps/server/               NEW sidecar (Node, :3001): llama-swap proxy + config + params
+├── packages/vibe-container/   iframe SDK types; real runtime replaced by vibeContainerMock.ts
+├── .pi/prompts/               vibe.md + import.md (pi workflow prompt templates)
+├── .claude/                   the staged workflow engine (prompt/rules markdown only)
+├── e2e/                       Playwright specs (app.spec.ts, backend.spec.ts)
+├── docker-compose.yml         NEW: `server` service + `test` profile
+└── trash/                     scratch debug scripts (untracked, ignore/delete later)
+```
+
+**There is no backend service in upstream.** Every server-side feature is a Vite
+dev-server middleware plugin declared in `apps/webuiapps/vite.config.ts`:
+
+| plugin | route | job |
+|---|---|---|
+| `llmConfigPlugin` | `/api/llm-config` | persist config to `~/.openroom/config.json` |
+| `sessionDataPlugin` | `/api/session-data`, `/api/session-reset` | chat/memory/files under `~/.openroom/sessions/` |
+| `llmProxyPlugin` | `/api/llm-proxy` | forwards browser fetch to `X-LLM-Target-URL` (chat + image gen) |
+| `appGeneratorPlugin` | `/api/generate-apps` | SSE stream, background codegen |
+| `jsonFilePlugin` ×2 | `/api/characters`, `/api/mods` | character/mod collections |
+| `logServerPlugin` | `/api/log` | browser logs to `logs/debug-*.log` |
+
+The fork added a real sidecar `apps/server/` (`server.mjs`) that currently covers only:
+
+- `/api/llamaswap/*` → proxies llama-swap control routes (no CORS there),
+- `/api/config/*` → read/write one model's YAML entry atomically,
+- `/api/model-params` → per-model request params JSON under `~/.openroom/models/`.
+
+Vite proxies those three prefixes to `:3001`. **Nothing else is proxied.**
+
+---
+
+## 3. What is implemented today (as-built)
+
+Status of the earlier phase plan, verified against the code:
+
+- **P0 Sidecar** — `apps/server/` exists with Dockerfile; compose service added.
+- **P1 Backend app** — `src/pages/Backend/` registered as `appId 15`, icon `Server`,
+  color `#7c3aed`. Actions in `actions/constants.ts`: `LOAD_MODEL`, `UNLOAD_MODEL`,
+  `UNLOAD_ALL`, `RESTART_MODEL`, `REFRESH_MODELS`, `SELECT_MODEL`, `CANCEL_INFLIGHT`,
+  `GET/SET_MODEL_PARAMS`, `READ/WRITE_CONFIG_ENTRY`.
+- **P2 Per-model request params** — `~/.openroom/models/{id}.json`, merged into the request
+  body by `llmClient.chatOpenAI()` via `backend/modelParams.ts`. No router restart.
+- **P3 Router-entry editor** — scoped YAML read/write, validated, atomic replace.
+- **P4 Coding-agent abstraction** — `src/lib/codingAgent.ts` defines `CodingAgent` +
+  `AgentConfig`; adapters `agents/piCliAgent.ts` (`pi --mode json`) and
+  `agents/claudeAgent.ts`. Factory defaults to `pi`.
+- **P5 Summarize** — `appGeneratorPlugin.summarizeApp()` uses OpenAI-compatible
+  `/chat/completions` on the router; falls back to the loaded model via `/running`.
+- **P6 pi workflow** — `.pi/prompts/vibe.md` + `import.md`; generator appends the workflow
+  protocol to each prompt. Card extraction restored as `.claude/scripts/extract-card.mjs`.
+- **P7 Tests** — Vitest (client, SSE decoder, params merge, config paths) + Playwright
+  (Backend app) + `Dockerfile.test` + compose `test` profile.
+- **P8 ComfyUI / Krea 2** — local image generation, `/api/comfy` proxy, keyless local
+  config. See 4.2.
+- **P9 Model discovery** — `/v1/models` picker in Settings via `fetchAvailableModels()`.
+  See 4.4.
+
+Environment facts:
+- `pi` is **1.5.0**, published as the npm package `@earendil-works/pi-coding-agent`
+  (host install at `/home/vi/.local/bin/pi`). It is **not** a package.json dependency and is
+  **not installed in any Docker image** — the codegen portability problem.
+- llama-swap v250 on `127.0.0.1:8888`; control routes send no CORS headers, hence the proxy.
+- The desktop app and sidecar are meant to run in Docker; dev/test can be bare metal.
+
+---
+
+## 4. The three new problems
+
+### 4.1 "Vibing apps in the container doesn't work — LLM said it made Snake but no icon appeared"
+
+This is not one bug; it's a chain of structural gaps. All verified in code:
+
+**A. Codegen only exists in `pnpm dev`.** `/api/generate-apps` is a Vite
+`configureServer` middleware (`appGeneratorPlugin.ts`). The production image
+(`apps/webuiapps/Dockerfile`) is a **static nginx build** with no Node process and no
+`/api/generate-apps` route at all. In a built/container deployment there is nothing to
+call. The sidecar does **not** implement codegen either.
+
+**B. `pi` isn't in the image.** `Dockerfile.test` installs only deps from the lockfile;
+the prod Dockerfile is nginx-based; `apps/server/Dockerfile` copies the little Node server.
+`PiCliAgent` spawns the `pi` binary from PATH, so inside a container it is `ENOENT`. The
+agent reports errors, but a partly-successful or hallucinated run can still make the model
+"claim" it generated the app.
+
+**C. Generated files must land in the tree Vite is serving — and be compiled.** Even when
+running Vite in a container, `PiCliAgent` writes into the dev-server process CWD. A static
+container has no source tree; a dev container only helps if the repo is bind-mounted and
+the codegen writes to the mounted path. New `src/pages/Snake/` files do not ship unless
+rebuilt or served by the dev server.
+
+**D. App icons are a STATIC TypeScript array.** This is the direct cause of "no icon":
+`src/lib/appRegistry.ts` defines `APP_STATIC_REGISTRY` as a compile-time constant. Desktop
+icons come from `getDesktopApps()` in `components/Shell/index.tsx`; `AppWindow` maps
+`sourceDir → appId` at module load. Nothing scans `src/pages/` for new apps. A generated
+page is invisible until its entry is added to that array and the bundle reloads.
+
+**E. The workflow tells the agent it may NOT register the app.** The generator's system
+prompt (`appGeneratorPlugin.ts`) says:
+> "You may ONLY create and modify files under `src/pages/{AppName}/`."
+
+and `.pi/prompts/vibe.md` says:
+> "Write only under `src/pages/{AppName}/` for code stages."
+
+But `.claude/workflow/stages/06-integration.md` instructs the agent to edit
+`src/lib/appRegistry.ts` **and** `src/routers/index.tsx`. **Direct contradiction.** The
+agent is scoped away from the one file that makes the icon appear. So even in a working
+dev environment, the icon will not show up.
+
+**F. Icon names are a fixed subset.** `Shell.tsx` `ICON_MAP` only knows a handful of lucide
+icons; anything else falls back to `Circle`. Not fatal (the tile still renders if
+registered), but a generated app won't get its intended icon.
+
+**G. "error not found" on the laptop — RESOLVED (2026-11-30, by the user).**
+Historically: the prod nginx config only serves `location /webuiapps/` (built with
+`base=/webuiapps/` when `BIZ_PROJECT_NAME` is set), so `/` and every `/api/*` route
+returned 404 in a static container, and `allowedHosts: true` only fixed Vite dev over LAN.
+Marked fixed; retained here as context. The stale assessment that this blocked everything
+is no longer current.
+
+**What "fixed" looks like (recommended, in order):**
+
+1. **Make app registration runtime data, not compiled code.** Add a manifest the Shell
+   reads at load (and can refresh after codegen) — e.g. `~/.openroom/apps.json` or a
+   generated `src/pages/apps.manifest.json` — mirroring how `meta.yaml` is already loaded
+   at runtime. Codegen appends to it; Shell renders it; `AppWindow` maps by manifest.
+   This removes the rebuild requirement for the icon.
+2. **Give codegen a production home.** Either:
+   - run `apps/webuiapps` as **Vite dev (not static)** in the container with the repo
+     bind-mounted and `pi` installed in the image, or
+   - move codegen into the sidecar (`apps/server`) operating on a mounted source tree, and
+     trigger a rebuild/watcher.
+3. **Install `pi` in the dev/test image** and mount the repo source so generated files are
+   real and visible.
+4. **Fix the scope contradiction:** allow the agent to write the manifest entry (or have
+   the *host* append it after a successful run — safer). Update
+   `.pi/prompts/vibe.md` and the system prompt to match stage 06.
+5. **Expose the rest of `/api/*` in prod:** nginx `location /api/ { proxy_pass
+   http://server:3001; }` and teach the sidecar to serve llm-proxy, llm-config,
+   session-data, characters/mods, and generate-apps. Serve the app at `/` (or redirect).
+6. **Icon fallback:** extend `ICON_MAP` or accept a color+emoji/svg from the manifest.
+
+### 4.2 Local ComfyUI image generation — DONE (Krea 2, port 8189)
+
+Current image stack:
+
+- `src/lib/imageGenClient.ts` supports exactly `'openai' | 'gemini'`. OpenAI hits
+  `/v1/images/generations`; Gemini hits `:generateContent`. Both go through
+  `/api/llm-proxy` (dev-only).
+- `DEFAULT_CONFIGS` hard-code cloud base URLs and models (`gpt-image-1.5`,
+  `gemini-3.1-flash-image-preview`).
+- `imageGenTools.ts` `executeImageGenTool()` **rejects when `config.apiKey` is empty**.
+- `ChatPanel` Settings only persists the image config when `igApiKey.trim()` is non-empty.
+
+**Verified live on this box (2026-11-30):**
+
+- ComfyUI **0.45.0** on `127.0.0.1:8188`, RTX 5090, started with `--enable-cors-header
+  --enable-assets --enable-manager`. CORS is therefore not the obstacle here.
+- Krea 2 files are installed: `diffusion_models/krea2_turbo_fp8_scaled.safetensors`,
+  `text_encoders/qwen3vl_4b_fp8_scaled.safetensors`, `vae/qwen_image_vae.safetensors`,
+  plus the Krea 2 LoRA set. **Checkpoints folder is empty** — Krea 2 uses the split
+  UNET/CLIP/VAE loaders, not a single checkpoint.
+- Working Krea 2 Turbo graph (8 steps, cfg 1.0, euler/simple):
+  `UNETLoader(type)` + `CLIPLoader(type="krea2")` + `VAELoader` → `CLIPTextEncode`
+  (positive) / `ConditioningZeroOut` (negative) → `EmptyLatentImage` → `KSampler` →
+  `VAEDecode` → `SaveImage`. Optional `LoraLoaderModelOnly` for style LoRAs. No
+  `ModelSamplingAuraFlow` needed.
+- **A custom node `custom_nodes/imagegen_gate` installs an aiohttp middleware that
+  returns 403 on `POST /prompt`, `/queue`, `/interrupt`, `/free`, `/upload/*` unless the
+  request carries `X-ImageGen-Token`.** Read-only endpoints (`/object_info`, `/history`,
+  `/view`, `/system_stats`) remain open. The gate defers to a separate "ImageGen app" fair
+  queue at `http://localhost:8080/forge/*` (MrJackSpade ImageGenerationServer) and its
+  header comment explicitly warns that bypassing it has already locked up the GPU once.
+- **The ImageGen app is not installed here.** `/mnt/4TBINLAND/COMFY/imagegen/imagegen/bin/`
+  is empty (only README/scripts are present), and nothing listens on `:8080`. So today
+  there is no permitted enqueue path: direct ComfyUI is gated and the fair-queue app is
+  absent.
+- The gate token literal is visible in `imagegen_gate/__init__.py`. **Do not use it to
+  bypass the queue** — it is a deliberate safety boundary on a shared GPU, and the gate
+  note says so explicitly.
+
+**Resolved:** the user launched a second, open ComfyUI on **`:8189`** with Krea 2, so Open
+Goon targets that and the `:8188` gate is left untouched.
+
+Implemented:
+- `imageGenClient.ts`: `ImageGenProvider` now includes `comfyui`; `buildKrea2Workflow()`
+  builds the Krea 2 Turbo API graph (split `UNETLoader` + `CLIPLoader(type="krea2")` +
+  `VAELoader`, `ConditioningZeroOut` negative, 8-step `KSampler` euler/simple, optional
+  `LoraLoaderModelOnly`). `generateImageComfyUI()` submits `/prompt`, polls `/history`,
+  and downloads `/view` as base64.
+- Defaults: `http://127.0.0.1:8189`, model `krea2_turbo_fp8_scaled.safetensors`.
+- New same-origin proxy `/api/comfy` (target in `X-Comfy-Target-URL`): Vite middleware for
+  dev, `apps/server` route (default `COMFY_URL` 8189) for the sidecar; GET/POST and binary
+  `/view` responses supported.
+- Keyless local: `executeImageGenTool()` no longer requires an apiKey for `comfyui`;
+  Settings persists the image config whenever a base URL is set. Default image provider is
+  ComfyUI.
+- Tests cover the ComfyUI defaults and the Krea 2 graph. Verified end-to-end through the
+  proxy against `:8189` (1.18 MB PNG).
+
+### 4.3 Remove cloud defaults; make defaults blank — PARTIAL
+
+Done:
+- LLM settings now open on `llama.cpp` with blank `baseUrl`/`model` (no cloud pre-fill).
+- Image settings now open on ComfyUI (localhost:8189) instead of Gemini.
+
+Still pre-fills a cloud endpoint when a provider is *explicitly selected*:
+- `ChatPanel.handleProviderChange()` calls `getDefaultProviderConfig(p)`; picking OpenAI
+  fills `https://api.openai.com/v1`, etc.
+- `handleIgProviderChange()` similarly fills OpenAI/Gemini image defaults.
+- `llmModels.LLM_PROVIDER_CONFIGS[*]` and `imageGenClient.DEFAULT_CONFIGS` still carry the
+  cloud URLs/models as the catalog.
+
+**Plan:** decide whether selecting a provider should stay blank (user types the URL) or
+keep filling the catalog value; if blank, stop calling the `getDefault*Config` helpers in
+the change handlers while keeping the preset model *names* as suggestions.
+
+### 4.4 Model discovery for OpenAI-compatible endpoints — DONE
+
+- `llmClient.fetchAvailableModels(config)` GETs `<baseUrl>/v1/models` (or `/models` when the
+  base already ends in a version) through `/api/llm-proxy`; parses `data[].id` / `models`;
+  de-dupes and sorts. Sends Bearer auth, or `x-api-key` + `anthropic-version` for
+  Anthropic-shaped providers.
+- Fixed `llmProxyPlugin` to omit the body on GET/HEAD (every proxied request previously
+  carried a body, which breaks GET).
+- Settings: the Model row has a `↻` button that fetches the server's models into a
+  dropdown, with loading/error states; presets and manual entry remain the fallback.
+- Verified against llama-swap: `GET /api/llm-proxy` → 46 models. Unit tests cover URL shape,
+  dedupe/sort, auth headers, blank base, and non-OK responses.
+
+---
+
+## 5. Risks / constraints
+
+- **Control routes have no CORS** on llama-swap v250 (`/running`, `/api/*`, `/logs`,
+  `/api/events`); the sidecar is required.
+- **Config edits start processes.** Keep scoped entry + YAML validate + atomic write +
+  explicit restart.
+- **`pi` permissions** are its own model; keep a non-interactive mode (`--mode json
+  --no-session --approve`) and a defined tool scope.
+- **Concurrency is 1** (deliberate): llama-server entries use `--parallel 1`; one pi
+  subprocess per task; Vite watcher is unwatched during a batch.
+- **Two call paths** if we keep direct inference + sidecar control; must recheck CORS on
+  llama-swap upgrades.
+- **Registration authority:** editing shared `appRegistry.ts` is the collision point. A
+  runtime manifest is both the icon fix and the concurrency fix.
+
+---
+
+## 6. Open questions
+
+1. Codegen home in prod: Vite-dev container vs sidecar-driven codegen + rebuild?
+2. App registry: runtime JSON manifest vs a generated TS file + forced reload?
+3. Who writes the manifest — the agent, or the host after a successful run?
+4. ComfyUI workflow template: fixed txt2img graph, or selectable per checkpoint?
+5. Blank default: no provider selected, or default to a local `llama.cpp`/router entry?
+6. Ship a real production container (decides how much of `/api/*` must move into the
+   sidecar) or keep the fork dev-first?
+
+---
+
+## 7. Dev / test commands
+
+| Command | Description |
+|---|---|
+| `pnpm dev` | Vite dev → `http://localhost:3000` (all `/api/*` work) |
+| `pnpm build` | Production static build (no `/api/*`) |
+| `pnpm lint` / `pnpm pretty` | ESLint --fix / Prettier |
+| `pnpm test:e2e` | Playwright at repo root |
+| `pnpm --filter @openroom/webuiapps test` | Vitest |
+| `docker compose up server` | Sidecar on `:3001` (llama-swap proxy + config + params) |
+| `docker compose --profile test up test` | Vitest inside the Playwright test image |
+
+Notes:
+- Upstream `CLAUDE.md` sets a high bar: unit tests green, high coverage on touched code,
+  e2e for impacted flows.
+- `.claude/thinking/` is created at runtime. `.claude/rules/data-interaction.md` exists but
+  lives outside `.claude/workflow/rules/`, where the pi prompt looks for rules.
+- `packages/vibe-container/` is a stub; the real SDK is `src/lib/vibeContainerMock.ts`.
+- **NODE_ENV must be `development` for dev.** An ambient `NODE_ENV=production` makes Vite
+  optimize React for production, so `react/jsx-dev-runtime` exports `jsxDEV = undefined`
+  and the SPA blank-screens with `TypeError: _jsxDEV is not a function`. `run.sh` and the
+  `webuiapps` `dev` script force `NODE_ENV=development`; production builds use a separate
+  `node_modules/.vite-build` cache so they cannot poison the dev optimize cache. Clear
+  `apps/webuiapps/node_modules/.vite` if a stale cache ever causes the blank screen.
+
+---
+
+## 8. How codegen works: Claude Code vs pi vs a raw API
+
+This is the part worth being precise about, because "pi instead of Claude Code" changes
+*where the agent loop runs*, not just which model answers.
+
+### What the original code does
+
+`src/lib/appGeneratorPlugin.ts` runs inside the **Vite dev server** (Node). For each app it:
+
+1. Calls `summarizeApp()` — a direct HTTP `POST /chat/completions` to whatever LLM is
+   configured. This is a plain API call; no agent involved. (Upstream called Anthropic
+   `/v1/messages`.)
+2. Builds a prompt + appends `.pi/prompts/vibe.md` (the staged workflow).
+3. Hands that to a **coding agent** and streams its events over SSE to the browser.
+
+The original coding agent is `@anthropic-ai/claude-agent-sdk`'s `query()`:
+
+- It is a **prebuilt agent runtime**, not an API wrapper. It owns the loop: prompt → model
+  → tool calls → execute tools → feed results back → repeat until done.
+- Tools are real host tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`, `Skill`).
+  `permissionMode: 'bypassPermissions'` lets it write files without prompting.
+- The model is Anthropic's; the SDK authenticates with an Anthropic-style key/endpoint.
+- So "Claude Code as the coding agent" = *Anthropic supplies both the agent harness and the
+  model*. The lock is that the harness is imported directly, with no interface.
+
+### What pi is
+
+`pi` (`@key-lime-pi`, host binary at `/home/vi/.local/bin/pi`, v1.5.0) is the **same kind
+of thing**: an agent runtime with its own loop, tools, permissions, session handling, and a
+CLI (`pi --mode json` emits JSONL events). Crucially, pi is **model-agnostic** — you point
+it at any provider (llama-swap, OpenAI-compatible, etc.) and it runs its loop against that.
+
+### How this fork switches agents
+
+`src/lib/codingAgent.ts` defines a tiny interface:
+
+```
+CodingAgent.run({ prompt, systemPrompt, cwd, maxTurns, model, signal })
+  -> AsyncIterable<CodingAgentEvent>   // text | tool | result | error
+```
+
+Two adapters implement it:
+
+- `agents/claudeAgent.ts` — wraps the Anthropic SDK `query()` (the old path).
+- `agents/piCliAgent.ts` — `spawn('pi', ['--mode','json','--no-session','--approve', ...])`
+  and decodes the JSONL event stream into the same `CodingAgentEvent`s.
+
+`createCodingAgent()` picks one from the `agent` block in `~/.openroom/config.json`
+(default `pi`). The generator code is unchanged above the interface: summarize → prompt →
+stream events → SSE. So the abstraction is the actual "unlock"; it works with Claude Code,
+pi, or any future adapter.
+
+### The three possible model paths (this is the useful mental model)
+
+Think of codegen as **agent harness** × **model backend**:
+
+1. **Cloud harness + cloud model (upstream).** Claude Agent SDK → Anthropic. No local
+   anything. Requires an Anthropic key.
+2. **Local-capable harness + any model (the fork's pi path).** `pi` runs as a child process
+   of the dev server; pi's loop calls whichever provider it is configured for. If pointed
+   at llama-swap (`http://127.0.0.1:8888/v1`), the model is local; if pointed at an API,
+   it's remote. Claude Code *could* also be pointed at a compatible gateway, but the SDK
+   path is Anthropic-shaped.
+3. **No harness, raw API (summarize step).** `summarizeApp()` is already this — a single
+   `chat/completions` call. It does no tool use; it just produces text. That's why it was
+   easy to move to OpenAI-compatible.
+
+### Why the container reproduction failed (ties back to 4.1)
+
+The agent loop runs in the **dev-server process**, not the browser. That has hard
+consequences:
+
+- In a **static nginx container** there is no Node process, so there is no agent loop and
+  no `/api/generate-apps`. Nothing to run pi (or Claude) from.
+- In a **dev container**, `pi` must be installed *inside* the image (it isn't), and it must
+  write into the **same mounted source tree** Vite serves. A built `dist/` won't pick up
+  new page files.
+- Even when files *are* written, the desktop icon comes from the static
+  `APP_STATIC_REGISTRY` (4.1 D/E), which the agent is currently forbidden to edit.
+
+So: the pi swap itself is sound and works in `pnpm dev` on the host. The failure is the
+**execution environment** (no Node/codegen in prod) plus **static registration**. Fixing
+those is what makes "vibe an app in the container" actually surface an icon.
+
+### Practical rule of thumb
+
+- **In-app chat agent** (operating existing apps) = browser → `/api/llm-proxy` → your
+  model. No coding harness.
+- **App generation** = dev server → `CodingAgent` (pi/claude) → host tools → files.
+- **Model choice is orthogonal** to harness choice as long as the harness can speak the
+  provider's API. pi gives you that freedom; the Claude SDK binds you to Anthropic's shape.
+
+---
+
+## 9. Work log — 2026-12-01 (bug fixes)
+
+- **Self-prompt loop fixed.** `runConversation` now ends the turn as soon as a
+  `respond_to_user` is delivered instead of calling the model again (previously up to 10
+  extra calls). Verified with a headless mocked-LLM test: exactly one proxy call per reply.
+- **Hard stop.** While generating, a red Stop appears in the Shell bottom bar (plus the
+  input's Stop and a header Stop). It aborts the in-flight request, clears the action
+  queue, and sets a latch so nothing re-prompts until you send again. Verified headlessly:
+  one call, generating state ends, input re-enabled.
+- **Backend router manager no longer crashes.** The sidecar died with
+  `ERR_HTTP_HEADERS_SENT` when the Backend SSE client disconnected; the proxy now tolerates
+  closed responses and the process guards unhandled rejections/exceptions. Verified: models
+  load, and `:3001` stays up after the Backend window closes.
+- **Wallpaper persists.** `SET_WALLPAPER` already wrote `/wallpaper/state.json`; Shell now
+  reads it on mount instead of resetting to the stock wallpaper.
+- **`generate_image` works with keyless ComfyUI.** The tool was gated on `apiKey`; it is now
+  enabled for `provider: comfyui`.
+- **Still open:** generated images aren't added to Album and there is no wallpaper picker
+  from Album; the chat agent has no codegen tool, so "ask the character to make a snake
+  game" cannot produce a vibe app; fast/small models can still ramble if context fills.
+
+## 10. Chat modes — proposal
+
+The binary "report user actions" toggle is too coarse. Proposed three named modes that
+control *how reactive* the assistant is:
+
+| Mode | Reacts to | Turns per event | Tool iterations | Notes |
+|---|---|---|---|---|
+| Low (Quiet) | only your typed messages | 1 | small (≤3) | no app-event prompts; pure chat + requested tool work |
+| Medium (Balanced, default) | explicit actions inside apps | 1 | ~4 | ignores ambient events: window open/close, focus, wallpaper |
+| High (Reactive) | everything you do | 1 | up to 10 | can act on ambient events; never re-prompts after a reply |
+
+Implementation sketch:
+- Replace the bottom-bar radio toggle with a 3-way mode control (persisted per user).
+- Map mode → (a) which `onUserAction` events are enqueued (filter by app/action type:
+  OPEN_APP/CLOSE_APP only in High; explicit app actions in Medium/High; none in Low),
+  (b) `maxIterations`, (c) optionally reasoning effort.
+- Hard rule for every mode: one `respond_to_user` ends the turn (already enforced).
+- The hard stop stays independent of mode.
+
+**Implemented (2026-12-01):** the bottom-bar button cycles Quiet → Balanced → Reactive and
+persists. Quiet suppresses app-action turns; Balanced ignores OS open/close; Reactive allows all.
+Tool iterations are 3 / 4 / 10. A reply still ends the turn; the hard stop is independent.
+Default mode: **Reactive** (desktop reactions on), matching the original app.
+
+---
+
+## 11. Work log — 2026-12-01 (round 2)
+
+- **Chat modes implemented** (see §10).
+- **Thinking display implemented.** `llmClient` now captures reasoning from
+  `reasoning_content` / `reasoning`, ` thinking` blocks, and Anthropic `thinking` blocks. It is
+  stored on `DisplayMessage.reasoning` (persisted) and rendered behind a global Brain toggle in
+  the chat header (expand/collapse all). Verified headlessly: hidden → shown → hidden.
+- **Image Studio app (appId 16).** `src/pages/ImageStudio/` — text-to-image via ComfyUI Krea 2,
+  gallery at `apps/imagestudio/data/images/{id}.json`, "Set wallpaper" (persisted via
+  `SET_WALLPAPER`), "Send to Album" (`apps/album/data/images`), and a character-card helper that
+  asks the configured vision LLM to write a prompt from an uploaded image. Registered with icon
+  `Sparkles`; meta/guide seed for the agent. Video and editing are not wired yet.
+- **ComfyUI 403 fixed.** ComfyUI rejects cross-origin POSTs that carry `Origin`; `/api/comfy`
+  (Vite and sidecar) now strips `origin`. Verified with a real generation.
+- **Real-model test (non-Qwen).** App chat against the already-loaded
+  `Hy4-flash-W4A16-Merlin`: one model call, no self-prompt, reply rendered, thinking captured.
+- **Generated images now reach the galleries.** `generate_image` writes
+  `{id, prompt, src, createdAt}` into `apps/album/data/images` and
+  `apps/imagestudio/data/images` and fires `openroom-gallery-updated`; Album and Image Studio
+  refresh live. Upstream only saved to `generated-images`, which is why they never appeared.
+- **Reset safety.** "Reset session" now confirms; it is upstream-destructive (deletes the whole
+  session dir, including images). "Clear chat" is the non-destructive option.
+- **Isolated gallery test.** With `HOME=/tmp/opengoon-test` on `:3100`, a chat `generate_image`
+  (mocked LLM, real ComfyUI) produced Album 0→1 and Image Studio 0→1 live, in 2 model calls with
+  no page errors; the real `~/.openroom` was untouched and the test data was removed afterwards.
+- Headless results: Image Studio generated a real image, set it as wallpaper, sent it to Album
+  (Album showed 1 image), vision helper filled the prompt; chat modes cycled
+  MED → HI → LOW → MED; 158 unit tests pass, lint 0 errors, build succeeds.
+
+## 12. Transparent character animations — feasibility
+
+**Yes, feasible, with caveats.** H3 is on the `:8189` ComfyUI endpoint: diffusion
+`minimax_h3_fl2va_pruned_int8_convrot`, image `minimax_h3_image_pruned_int8_convrot`, text
+encoder `qwen3vl_32b_minimax_h3_*`, video VAE, and 4-step/8-step turbo LoRAs. Nodes include
+`MiniMaxH3ImageToVideo`, `MiniMaxH3ReferenceToVideo`, `MiniMaxH3ContextWindows`, and templates
+exist (`video_minimax_h3_t2v`, `_i2v`, `_r2v`, …).
+
+H3 returns **RGB video with no alpha**, so transparency must come from keying or matting.
+
+Recommended MVP:
+1. **Generate on a flat chroma background.** Prompt for "flat pure green (#00FF00), even light,
+   no shadows, static camera, full body, seamless loop", then adapt an H3 i2v/t2v API workflow
+   from the bundled template (turbo LoRA, ~768p) to produce short reaction clips.
+2. **Desktop overlay.** Add a `DesktopCharacter` layer in Shell: absolutely positioned above the
+   wallpaper, below windows and chat. Play the clip muted + looped on a `<canvas>` that keys out
+   green per frame (tolerance + despill), or use a WebGL shader for speed.
+3. **Emotion mapping.** Reuse `resolveEmotionMedia` to swap clips on emotion changes.
+4. **Storage.** Keep clips under session assets and persist the mapping.
+
+Caveats:
+- Diffusion greens are not perfectly flat (gradients, shadows, green spill, motion). Keying needs
+  tolerance/despill and careful prompts; artifacts are likely.
+- H3 generation is slow and VRAM-heavy; each clip is a job, not a button tap.
+- A cheaper fallback: a single keyed PNG portrait with subtle CSS idle motion, plus a few short
+  keyed clips for major emotions.
+- Alternative matte route: run a background-removal pass (RMBG-class) per frame; better edges,
+  much heavier.
+
+Bottom line: overlay + chroma-key playback is straightforward; the real work is producing good
+green-screen H3 clips and tuning the key. The overlay/keyer can be built first, with H3
+generation wired afterward.
+
+## 13. Where data lives (and why tests can touch your session)
+
+OpenRoom is a browser SPA, but in **dev** the Vite server also runs middleware that persists data
+to disk. That is the "backend" you noticed:
+
+- `/api/session-data` reads/writes `~/.openroom/sessions/{char}/{mod}/...` (chat.json, memories,
+  per-app files, generated images).
+- `/api/llm-config` reads/writes `~/.openroom/config.json`.
+- `/api/session-reset` deletes `~/.openroom/sessions/{char}/{mod}` recursively.
+
+So chat history, gallery entries, and generated images survive reloads because they are on disk.
+A headless test that uses the same dev server and the default character/mod writes into that same
+session. Tests must run against an isolated HOME (see §14).
+
+Upstream semantics: **Reset session is destructive.** It removes the whole session directory,
+including `apps/album/images`, `apps/imagestudio/images`, and `generated-images`. "Clear chat"
+(trash icon) clears only the conversation. Reset now asks for confirmation.
+
+## 14. Testing protocol
+
+Every change is tested at three levels, in this order, before it is called done:
+
+1. **Static**
+   - `pnpm --filter @openroom/webuiapps test` (Vitest)
+   - `pnpm exec eslint <touched files>` (0 errors)
+   - `pnpm --filter @openroom/webuiapps build`
+2. **Headless smoke (isolated data)**
+   - Start a second dev server with a throwaway HOME so the real session is untouched:
+     `HOME=/tmp/opengoon-test pnpm --filter @openroom/webuiapps dev -- --port 3100 --strictPort`
+   - Playwright: load `/`, assert no `pageerror`, open each app (Backend 15, Album 8,
+     Image Studio 16) and assert its window renders.
+3. **Feature checks**
+   - **Chat:** mock `/api/llm-proxy` for determinism — one reply ends the turn (no self-prompt),
+     the hard stop aborts, thinking shows/hides via the Brain toggle, and chat modes cycle
+     Quiet/Balanced/Reactive and gate user-action turns.
+   - **Images:** generate via Image Studio and via the chat `generate_image` tool; assert the image
+     appears in **both** Album and Image Studio (live via `openroom-gallery-updated`), and that
+     "Set wallpaper" persists after reload.
+   - **Reset:** verify "Clear chat" keeps images and "Reset session" (with confirm) wipes them.
+   - **Backend:** models list loads; the sidecar stays up after the SSE client disconnects.
+   - **Real model:** one run against a loaded non-Qwen local model (e.g. Hy4-flash) to catch
+     tool-loop/format issues that mocks miss.
+4. **Report** the exact selectors/assertions and any failures; never leave test data in
+   `~/.openroom`.
+
+Test helpers live in the session scratchpad; durable e2e specs go in `e2e/`.
+
+## 15. Chat management — agreed design
+
+Replaces the one-chat-per-`char × mod` model with proper threads. Server-backed (SQLite),
+single-user per instance, cross-device.
+
+### Schema
+```
+characters(id, name, avatar, config_json, created_at, updated_at)
+scenarios(id, character_id, name, config_json)          -- current "mods"
+chats(id, character_id, scenario_id, title, model,
+      preset_json, pinned, archived, created_at, updated_at, last_message_at)
+messages(id, chat_id, seq, role, content, reasoning,
+         tool_calls_json, asset_ids_json, parent_id, swipe_index, created_at)
+chat_state(chat_id, scenario_state_json)                -- per-chat stage progress
+assets(id, scope_type, scope_id, kind, path, mime, size, created_at)
+```
+`parent_id`/`swipe_index` are added now for future branches/swipes without a schema rewrite.
+
+### UX
+- ChatPanel header **Chats** drawer: new chat, search, grouped by character, rename, pin, archive,
+  delete, export. A full Chats app comes later.
+- Switching chats does **not** close app windows or reset the desktop — only the conversation
+  changes.
+- New chat: pick character + scenario, seed prologue/opening replies, auto-title from the first
+  user message (truncate first; LLM titles later).
+- Delete: archive by default; permanent delete behind the existing confirmation.
+
+### Agreed defaults
+- App data and wallpaper are **per character**; conversation and scenario progress are **per chat**.
+- A chat binds to a character + scenario at creation; changing scenario later starts a new chat or
+  resets stage state rather than mutating history.
+- Export: native JSON + Markdown first; SillyTavern JSONL later.
+- Search: title/message `LIKE` first; SQLite FTS5 later.
+- Auto-title: truncate the first user message; LLM-generated titles later.
+- Migration: each existing `chat.json` becomes one chat row, titled from its first message.
+- Per-chat model/preset fields are stored now; the UI arrives with model control.
+- Messages are written per message (append/edit/delete), not whole-chat rewrites.
+
+### Future roadmap (post-v1)
+- **Main chat (SillyTavern parity):** message editing, **Continue**, swipes/regenerate, guided
+  generations, checkpoints, prompt stats (model + token counts), post-history instructions,
+  branches, image upload into chat. No story-string system. Group chats are out of scope.
+- **Continue** must use **raw text completion only** (no chat-prefill fallback). It appends to the
+  existing message; if the model doesn't hit a stop token, the user stops and edits. No new
+  thinking block.
+- **Future desktop chat app:** Open WebUI-style branching and multi-model comparisons (regenerations
+  belong in the main chat).
+- **Customization:** model-rendered HTML in chat (sanitized; XSS risk), and chat bar
+  theming/recoloring.
+- **Multi-message replies (optional):** a delimiter or a bounded number of `respond_to_user` calls
+  per turn, rendered as separate bubbles.
+- **Reactive desktop cadence/budget:** the toggle ships now; scheduled/autonomous cadence is later.
+- **Remote harness (backlog):** optional terminal app (server-side PTY + xterm.js) so the instance
+  can act as a remote harness; auth-gated and sandboxed. May be scrapped.
+
+## 16. Turn model (P0) — locked
+
+A turn = one user message → one or more model/tool rounds → **exactly one user-facing reply**.
+- Non-reply tools (`generate_image`, `app_action`, file writes, codegen) do not end the turn.
+- `respond_to_user` ends the turn; if several appear in one batch, the **last** wins.
+- Forced reply at max rounds, at 3× the same tool signature, or after 3 empty/no-reply rounds:
+  nudge the model first, then synthesize a short reply from the last tool result.
+- Pre-reply round budgets: Low 3, Medium 4, High 10. One reply regardless; the hard stop aborts.
+- Long tools (codegen) block the turn with progress and stay abortable, then the model replies.
+- Plain text with no tool calls is the reply; tool errors feed back; each round/tool/result is
+  logged.
+- Loop guards apply to tool/app/codegen rounds; plain chat is permissive. Manual Continue/swipe/
+  regenerate are message actions, not turn loops, and do not consume reply rounds.
+
+## 17. Vibe apps — original intent (clarified)
+
+The upstream README is explicit: the Vibe Workflow runs in **Claude Code CLI**
+(`/vibe AppName …`), not the in-app chat. The chat panel is for **operating** existing apps;
+creating apps happens in the development environment (Claude Code edits source, registers the
+app, and the desktop picks it up after reload/build).
+
+`/api/generate-apps` exists as a Vite middleware (`appGeneratorPlugin`) but **nothing in the
+frontend calls it** — a repo-wide grep finds only the plugin definition. It is effectively
+orphaned/internal.
+
+So “the character can’t trigger app generation” matches upstream. Character-driven codegen is a
+**fork extension**, not parity.
+
+Therefore P1 has two layers:
+1. **Parity:** make the `/vibe` workflow work with local models (built-in loop), write the page,
+   and register it so the icon appears. This is the upstream intent.
+2. **Extension:** expose the same job as a chat tool so the character can trigger it.
+
+Both should share one codegen job API/harness; `/api/generate-apps` can be repurposed for it.
+
+## 18. Character-generated apps — HTML sandbox (decided)
+
+Character-created apps are **single-file HTML/CSS/JS** rendered instantly in a generic sandboxed
+window. Compiled React apps remain developer-made (the user asks the coding assistant). This drops
+character-driven compiled codegen from scope.
+
+Bridge (host ↔ iframe, via postMessage):
+- `vibe.ready(manifest)` — declare title, icon, actions, events, initial state.
+- `vibe.setState(state)` — snapshot; host caches; agent can query `GET_STATE`.
+- `vibe.emit(name, payload)` — semantic event (e.g. `game_over`, `high_score`); forwarded to the
+  character, throttled and filtered by chat mode.
+- `vibe.onAction(fn)` — receive agent/host actions (`START`, `PAUSE`, …).
+- `vibe.storage.get/set` — host-mediated persistence (opaque-origin iframes can't safely use
+  localStorage).
+
+Visibility/control: sandbox apps are included in `list_apps` and `app_action`, with the same
+meta/action model as built-ins. State snapshots and events are what let the character “see” a game
+or dashboard.
+
+Security: iframe `sandbox="allow-scripts"` (no `allow-same-origin`), postMessage allowlist, no top
+navigation; generated code can be anything, but it runs isolated. Storage/actions go through the
+host.
+
+Original Claude workflow: the staged prompts are portable markdown; keep them as an optional
+developer-time path for compiled apps. For character apps, a trimmed “requirement → HTML” prompt is
+enough; no architecture/registry stages.
+
+Backlog: a separate live observer model/mode (Clef/JEV-like) that watches desktop state and running
+code and reports to the character. Resource-heavy; opt-in.
+
+## 19. Stateful tools and reactions
+
+- `generate_image` becomes stateful: emit `queued`, `generating` (progress if available), `done`
+  (image id/url), `error`. In Reactive mode these reach the character, which can react.
+- Character interactions: cancel, regenerate, set wallpaper, send to Album. Whether generation is a
+  blocking tool (P0) or a background job with status polling is still TBD; the state events and
+  interaction tools are the requirement.
+- The llama-swap **Backend app is excluded** from reactive event reporting (loading/unloading
+  models shouldn't make the character talk).
+
+## 20. Data layout, backup, and export/import
+
+Canonical data is a **portable directory** (the Docker volume). SQLite is a rebuildable index and
+job queue, not the only copy. This refines the earlier “SQLite canonical” idea.
+
+```
+DATA_DIR/
+  config.json
+  characters/{id}/character.json, avatar.*
+  scenarios/{id}.json
+  chats/{characterId}/{chatId}/chat.jsonl, settings.json, attachments/
+  apps/{characterId}/{appId}/app.html, app.json, state.json, data/
+  media/generated/{id}.png|mp4
+  index.sqlite            # rebuildable (search, queue, metadata cache)
+  backups/
+```
+
+- **Drag-and-drop:** copy the whole volume. On start, rebuild `index.sqlite` if missing or stale.
+  For a consistent snapshot while running, use the backup endpoint (SQLite `VACUUM INTO` / backup
+  API) or stop the instance.
+- **Individual export:** character bundle (JSON + assets), chat bundle (JSON/JSONL + attachments +
+  reasoning/tool calls), vibe app bundle (HTML + manifest + state). Zip downloads.
+- **Full export:** logical archive with `manifest.json` (schemaVersion, appVersion, createdAt) plus
+  the directory tree. Import validates the manifest and migrates schema.
+- **Import:** drop a folder/file, or upload a zip; per-item merge or replace.
+- **Secrets:** API keys/tokens are excluded from exports by default; optional include.
+- **Writes:** atomic (temp + rename); messages append to `chat.jsonl`; index updates asynchronously.
+- Deleting `index.sqlite` is safe; it rebuilds from files.
+
+Tradeoff: file-first storage needs atomic writes and index maintenance, but gives the
+drag-and-drop, human-readable data the project wants. Single-user instances make this simple.
+
+## 21. Scenes, ComfyUI workflows, and the animation studio
+
+**Scenes/wallpaper**
+- The character can change the scene wallpaper (`SET_WALLPAPER`) and reset it to the default
+  (`RESET_SCENE`). Character-chat instructions: generated images are scene changes, not chat
+  attachments; set/reset the wallpaper; keep images in the galleries.
+- Scene state is per character. The user gets a reset-to-default button/toggle in the Shell.
+  Reset session returns to the default wallpaper.
+- All images are kept in galleries with delete; backend storage is cheap. Quotas/cleanup later.
+- A full-screen presentation/popup can be a future HTML vibe app.
+
+**ComfyUI workflows on the fly**
+- Universal: `/object_info` exposes node schemas. Saved workflows depend on the build (client-side
+  storage or newer `/userdata`); templates ship in the `comfyui_workflow_templates` package.
+- The live ComfyUI endpoint wasn’t responding during this session (000), so the exact
+  `/userdata`/template endpoints must be verified when it’s up.
+- v1: import/paste an **API-format** workflow JSON; parse literal inputs; render a dynamic form +
+  Generate; run via `/prompt`; show image/video. UI-format workflows need conversion to API format
+  (or “Save (API Format)” guidance).
+- Krea 2 stays the sane built-in default; default resolution **16:9** (e.g. 1280×720).
+
+**Animation studio (compiled app, later)**
+- Layout: standing character left; emotion buttons right; clicking an emotion generates a prompt,
+  then an H3 image-to-video clip shown to the right; Accept sets that emotion animation;
+  Regenerate retries.
+- Expandable prompt box under the image with a “Regenerate prompt” button.
+- H3 uses **first + last frame = the standing base**, so idle clips start and end on the same pose
+  and transition seamlessly.
+- Feed the official MiniMax H3 guide to the model so it builds the workflow/prompt correctly.
+- Transparent/chroma-key backgrounds later.
+
+## 22. Themes, wallpaper, and card generation — verified
+
+Verified 2026-12-01:
+- `audrey.png` is a **400×600 WebP reference image**, not a PNG SillyTavern card (no metadata).
+  Converted to PNG for testing.
+- **Hy4 Flash EXL3 vision works.** With `reasoning_effort: "no_think"` it returned valid JSON
+  (name, description, tags, palette, standing_prompt) in **8.3 s**. The palette is autumn
+  orange/brown, matching the image. `reasoning_effort: "none"` is rejected; valid values are
+  `no_think`/`high`.
+- **Thinking toggle mechanism:** per-model request parameter. For this model, send
+  `reasoning_effort: "no_think"` when thinking is off; omit/high when on.
+- ComfyUI `:8189` is up. H3 image edit template (`image_minimax_h3_image_edit`) and H3
+  first/last-frame template (`api_minimax_h3_flf2v`) exist. Image edit uses
+  `minimax_h3_image_pruned_int8_convrot` + `qwen3vl_32b_minimax_h3` + `minimax_h3_image_vae`,
+  6 steps; recommends ~16 MP (4 MP minimum) and is heavy. Templates are **UI format**; the runner
+  needs API-format graphs (or conversion).
+
+Theme/wallpaper plan:
+- Default **Catppuccin Mocha** with a **dark-blue accent**.
+- Presets (all open source): Catppuccin (Mocha/Latte/Frappe/Macchiato), Gruvbox, Nord, Dracula,
+  Tokyo Night, One Dark, Solarized.
+- Scope for this build: **chat panel + shell** (desktop chrome). Full app-wide theming later.
+- Per-character theme: preset id or custom palette; generated at character creation from the card
+  image (vision palette) with contrast validation and nearest-preset fallback.
+- Aoi: Catppuccin blue. Audrey: generated autumn palette.
+- Per-character wallpaper: Aoi room by default; new characters get a standing image/theme
+  background; scene changes are per character; user can reset to default.
+
+Assessment: themes (chat+shell) + per-character wallpaper + generated palette are reasonable for
+this build. The animated-card pipeline is the large piece (H3 image edit + flf2v, heavy GPU); phase
+it after the core.
+
+**Update:** the automatic card→H3 pipeline was removed from scope by user decision; Animation Studio
+is the manual, tested path (source image + emotion prompt + save-to-emotion).
+
+## 23. Card import fallback, H3 turbo, mobile
+
+- Reference card: `Audrey_1 (1).png` (valid ST PNG with `chara`/`ccv3`; 400×600; name Audrey,
+  barista at The Black Cow Cafe). Use it for import/animation tests.
+- **Standard import fallback (no H3/video):** a card import sets the card image as the character’s
+  background/wallpaper. Cards are often not 16:9; the user can center/position the image
+  (object-position, cover/contain, drag) and reset it.
+- **H3 speed:** use the H3 **turbo** LoRAs (4-step/8-step) and lower resolution (4 MP) for drafts;
+  optional 16 MP final. Image edit recommends 4–20 MP.
+- **Mobile:** a phone-screen/mobile layout, primarily the chat interface, is a future goal.
+
+## 24. Work log — P0 turn model + thinking toggle (implemented)
+
+Implemented in `ChatPanel` / `llmClient`:
+- Turn model: non-reply tools continue; `respond_to_user` ends the turn; **last reply in a batch
+  wins**; empty responses get a system nudge (up to 3) then break; repeated identical tool batches
+  (3×) stop; at exhaustion a **forced reply** nudges with tools limited to `respond_to_user`, then
+  synthesizes a short reply if needed; plain text is a reply. Budgets: Low/Medium/High = 3/4/10.
+- Config retry: 502/503/504 retried with backoff (model load/unload); Anthropic system messages
+  are joined so mid-turn nudges work.
+- Defaults: chat mode **Reactive (HI)**; ComfyUI default **8188**; Krea 2 default **16:9
+  (1280×720)**; character-generated images no longer render in chat (saved to galleries only).
+- Inference **thinking toggle**: Zap button in the chat header; off sends
+  `reasoning_effort: "no_think"`; on sends nothing; persisted in `localStorage`. The display toggle
+  (Brain) remains separate.
+
+Verified in an isolated HOME on `:3100`:
+- tool→reply: 2 calls; empty→forced: 5; repeated tool: 4; plain text: 1; multiple replies: last
+  wins, 1 call.
+- thinking toggle: default mode `HI`; on → no `reasoning_effort`; off → `no_think`.
+- 158 unit tests pass; ESLint 0 errors; build succeeds.
+
+Separately: Command Code project taste learning is re-enabled (`taste-learning-project=inherit`),
+and a `/reload` fixed the expanded thinking/edit blocks (not a project code change).
+
+## 25. Work log — themes + per-character wallpaper (implemented)
+
+- `lib/themes.ts`: 11 presets — Catppuccin Mocha (blue, **default**), Macchiato, Frappé, Latte,
+  Gruvbox Dark, Nord, Dracula, Tokyo Night, One Dark, Solarized Dark/Light — plus
+  `themeToCssVars()` and a `themeFromPalette()` seam for card-generated palettes.
+- `lib/appearance.ts`: shared default wallpapers (Aoi room still).
+- `CharacterConfig`: `theme`, `wallpaper`, `wallpaperFit`, `wallpaperPosition`. Aoi defaults to
+  Catppuccin Mocha (blue) + the Aoi room wallpaper.
+- **Shell:** applies the active character's theme as `--cc-*` CSS variables, uses the character's
+  wallpaper/fit/position, listens for `openroom-character-changed`, and adds a **Reset Scene**
+  button (bottom bar) that restores the character's wallpaper and persists it.
+- **ChatPanel:** dispatches character changes; ChatPanel + Shell styles now consume `--cc-bg`,
+  `--cc-bg-2`, `--cc-surface`, `--cc-text`, `--cc-text-muted`, `--cc-accent`, `--cc-danger`.
+  White/accent alpha values are derived from `--cc-text-rgb` / `--cc-accent-rgb` so presets keep
+  correct opacity.
+- **Character editor:** theme dropdown, wallpaper URL, fit (cover/contain), position
+  (center/top/bottom/left/right).
+
+Verified headless: default `--cc-bg #1e1e2e` / `--cc-accent #5b8def`; a stored character with
+`gruvbox-dark` + `https://example.com/wp.jpg` + `contain/top` applies `#282828`/`#d79921`, the
+custom wallpaper, and the fit/position; Reset Scene present; no page errors. 158 tests, lint 0,
+build succeeds.
+
+Not yet: auto-generating the palette from a card on import, card-image-as-wallpaper fallback, and
+light-theme polish. (All three are addressed in §26.)
+
+## 26. Work log — card import, image states, message actions, HTML sandbox apps
+
+**Card import + generated themes**
+- Uploading a PNG/CharX card now imports a **character** (name + persona) in addition to generating
+  the mod: the card is saved under `apps/uploaded-cards/`, set as that character's wallpaper, and a
+  chat palette is derived client-side (`lib/palette.ts`: 64×64 canvas, quantized buckets, dark/light
+  detection, accent from the most saturated bucket). Saved as `themePalette` and resolved by Shell.
+- Character editor gained **Generate from avatar**; saving falls back to the avatar as wallpaper
+  when no scene wallpaper is set. Unit tests cover dark/light/empty palettes (161 tests total).
+
+**Image generation states**
+- `generate_image` emits `openroom-image-state` (`queued` → `generating` → `done`/`error`); ChatPanel
+  shows a status pill (prompt preview, error text, auto-dismiss). Tool description now says images go
+  to Album/Image Studio, not inline chat.
+
+**Message actions**
+- **Continue** uses a raw `POST /v1/completions` (no assistant-prefill) and appends the returned text
+  to the existing assistant message. **Edit** user messages inline (display + chat history).
+  **Regenerate** drops the last assistant turn and re-runs the conversation. Verified headless:
+  completion hit `.../v1/completions`, appended in place with one assistant message, edit persisted,
+  regenerate replaced the reply.
+
+**HTML sandbox apps**
+- `lib/sandboxApps.ts` (localStorage registry, ids from 1000), `create_html_app(title, html)` tool,
+  dynamic desktop icons, and `AppWindow` renders a sandboxed `<iframe>` (`allow-scripts`, no
+  same-origin). Injected bridge exposes `window.openroom.emit(event,payload)` and `setState(state)`;
+  app events feed ChatPanel's Reactive action queue.
+- Verified headless: stored app icon appears, window opens, iframe renders, bridge emits
+  `{appId, event, payload}` to the host; tool call created and opened an app then replied in 2 calls.
+
+**Export**
+- Header Download button writes a versioned JSON bundle (`schemaVersion`, character, messages,
+  chatHistory, suggestedReplies) for per-chat backup/transfer.
+
+Build passes; ESLint 0 errors (warnings only). Remaining: swipes/branching, chat management drawer,
+image cancel, model matrix, mobile.
+
+## 27. Work log — sidecar merged into the single dev process
+
+- `apps/server/src/server.mjs` now exports `handleServerRequest(req, res)` and only starts a
+  standalone listener when run directly. The route logic (health, llama-swap proxy, config
+  info/model read+write, model params) is unchanged.
+- `vite.config.ts` added the `openroom-llama-api` plugin, which serves those routes in-process from
+  the same Vite middleware stack. The `/api/llamaswap`, `/api/config`, `/api/model-params` proxies to
+  `:3001` were removed.
+- `run.sh` no longer spawns or traps a sidecar; it runs one foreground process. `PORT` is no longer a
+  sidecar setting.
+- Verified: web `:3000` 200; `/api/health` reports llama-swap/config; `/api/config/info` returns 50
+  models; `/api/model-params` returns `{}`; `/api/llamaswap/v1/models` proxies 200; nothing listens on
+  `:3001`; production build loads the config and succeeds.
+- `apps/server/` remains as an optional standalone compatibility entry point (same handler) but is
+  not started by the app. A production static+API server for built assets is still pending; the dev
+  app is now one process.
+
+## 28. Work log — multi-chat management
+
+- `lib/chatStore.ts`: per-session chat index (`chat/chats.json`) + snapshots (`chat/{id}.json`).
+  Migrates the legacy `chat/chat.json` into a chat on first use. Auto-titles from the first user
+  message; rename/delete helpers; the active chat id is stored per session in localStorage.
+- ChatPanel now loads the index and active snapshot, persists the debounced chat into the active
+  snapshot, and exposes a **Chats drawer** (header list button): New, switch, Rename, Export, Delete.
+  Clear-chat clears the active snapshot; Reset-session recreates a chat after wiping the directory.
+- Verified headless on an isolated HOME: one chat after first message; New creates a second and
+  switches; switching back shows the first reply and not the second; rename updates the list; export
+  downloads a JSON file; delete leaves the remaining chat; no page errors. Tests/build pass, lint 0
+  errors.
+- Still pending: swipes/branching (message trees), draggable/reorderable chat list, import.
+
+## 29. Work log — phone layout
+
+- ChatPanel `@media (max-width: 820px)`: full-viewport panel (`100dvh`), avatar column hidden, compact header
+  with horizontally scrollable actions, 92% message width, 16px input (prevents iOS focus zoom), full-width
+  chat drawer.
+- Shell `@media (max-width: 820px)`: tighter desktop padding, wrapping icon grid with smaller icons,
+  scrollable bottom bar, and the bottom bar is hidden while chat is open so it does not cover the input.
+- Verified at 390×844: panel width 390, avatar `display:none`, bottom bar hidden, message send + reply works,
+  no page errors. Desktop 1280×800 still shows the 640px panel and avatar column. Build/tests pass.
+
+## 30. Work log — swipes, image cancel, chat import, Album wallpaper
+
+- **Swipes:** regenerating keeps the previous reply as an alternative on the last assistant turn
+  (`swipe` in the snapshot: history index, selected index, contents). ‹ / › controls switch replies
+  in place; the selection and alternatives persist across reloads and chat switches. Verified
+  headless: 2/2 after regenerate, previous/next switch correctly, single assistant bubble, survives
+  reload.
+- **Image cancel:** `generateImage`/ComfyUI polling accept an `AbortSignal`; the image status pill
+  has a Cancel button and the chat stop button aborts the in-flight ComfyUI request. Verified with a
+  stalled mocked ComfyUI: status showed generating, cancel produced "Image failed: cancelled", no
+  follow-up model call.
+- **Chat import:** the Chats drawer has Import (JSON export bundle); imports create a new chat and
+  make it active. Verified exporting a chat then importing it into a new chat.
+- **Album:** full-preview toolbar now has **Set as wallpaper**, using the OS `SET_WALLPAPER` action
+  (same path as Image Studio).
+
+## 31. Work log — production single-process server
+
+- `vite.config.ts` collects the API plugin instances (`apiPlugins`) and adds `previewApiPlugin`, whose
+  `configurePreviewServer` hook re-registers every dev API middleware on the preview server. The
+  production build therefore serves `dist` and `/api/*` from one process.
+- `package.json` preview script now binds `0.0.0.0:3000`; `run-prod.sh` builds then runs preview.
+- Verified on a production preview at `:3200`: `/` 200; `/api/health`, `/api/config/info`,
+  `/api/llm-config`, `/api/characters`, and `/api/session-data?action=list` all 200.
+- Note: the codegen dev middleware (`appGeneratorPlugin`) is intentionally dev-only; runtime chat,
+  data, image, model-control, and gallery APIs are present in preview.
+- `apps/server/` is still an unused standalone compatibility entry; it can be deleted once no one
+  needs the old 3001 process.
+
+## 32. Work log — per-request model params editor
+
+- Settings now has a **Request Params (JSON)** editor for the selected model. It loads from
+  `/api/model-params?id=…`, saves via POST, validates that the value is a JSON object, and shows a
+  Saved/error status. Params are merged into every chat/completion request by `mergeModelParams`
+  (model/messages/stream are protected).
+- Verified the API round-trip in dev: POST `{"id":"test-params","params":{"temperature":0.5}}` → GET
+  returns `{"temperature":0.5}`. Build/tests pass.
+- This is the "type the config" path: no YAML edits, no model reload; the next request uses the body.
+
+## 33. Work log — prompt stats, post-history, chat search, album delete
+
+- Header shows an approximate prompt size (`characters / 4`, hidden on phones) computed from chat history.
+- Settings has **Post-History Instructions**, persisted in localStorage and appended as a system message
+  after the chat history on every turn (ST-style). Saved immediately; no model reload.
+- Chats drawer has a **Search chats…** filter over titles.
+- Album preview has **Delete image** (metadata) alongside Set as wallpaper; Image Studio already had delete.
+- Build/tests pass, lint 0 errors.
+
+## 34. Work log — real card import (verified)
+
+- Uploaded the user's actual `Audrey_1 (1).png` card through the shell on an isolated HOME with a mocked
+  mod-generation LLM. Result: a second character **Audrey** is created and activated; `themePalette`
+  exists (`bg #411d0a`, accent `#e96723`), `theme` is `custom-<id>`, and the wallpaper is the saved
+  uploaded card under `apps/uploaded-cards/`.
+- Shell theme variables picked up the generated palette (`--cc-bg #411d0a`), and ChatPanel switched to
+  Audrey's header (added a `openroom-character-changed` listener so imports update the chat immediately).
+- Note: `scratchpad/audrey_ref.png` is a plain reference image with no PNG card metadata; the real card
+  is the `Audrey_1 (1).png` file.
+
+## 35. Work log — Animation Studio (MiniMax H3)
+
+- Converted the installed ComfyUI `video_minimax_h3_i2v.json` workflow to API format via the ComfyUI
+  frontend (`app.loadGraphData` + `app.graphToPrompt`), then committed a patched template
+  (`lib/h3Workflow.ts`): H3 turbo LoRA (8 steps), first frame = last frame, 16:9.
+- `lib/videoGenClient.ts`: uploads the source image to ComfyUI, patches prompt/seed/length/aspect,
+  submits, polls `/history`, downloads the result through `/api/comfy`, and supports AbortSignal.
+- New **Animation Studio** app (id 17, `Video` icon): source image (file/URL/character avatar), five
+  emotion prompt presets, editable prompt, seconds, Generate/Cancel/Regenerate, video preview,
+  Save to `apps/videos/`, Download. Verified UI: icon opens, 5 emotions, prompt preset, no page errors.
+- **Real H3 render verified:** 864×480, 4.46 s, 107 frames, 24 fps, 152 s wall time, `video/mp4`
+  (624 KB) from the Krea 2 coffee-shop frame with first = last frame and the turbo graph. Frame
+  extracted with ffmpeg matches the source scene (Audrey/barista, autumn light).
+- Client plumbing was also verified against a mocked ComfyUI: upload → prompt → history → view, then a
+  `<video>` element with Ready state and no page errors.
+- **H3 reference edit verified:** converted `image_minimax_h3_image_edit.json` to API format, disabled
+  its LLM prompt-expander (`ComfySwitchNode` false), and patched prompt/reference/seed. A real run
+  produced 1664×928 in 128 s; the orange sweater became emerald while the woman, pose, shop and autumn
+  light stayed consistent. Shipped as the `edit_image(prompt, image_url?)` tool (defaults to the active
+  character image), with queued/generating/done/error states, gallery copies, AbortSignal cancel.
+- **Save-to-emotion:** saving a clip appends its URL to the active character's
+  `character_meta_info.emotion_videos[emotion]` (max 3 per emotion) and dispatches the character-change
+  event, so chat emotion switching can use the new H3 clip. Verified with the mocked ComfyUI flow:
+  clip saved under `apps/videos/` and mapped to `happy` for Aoi.
+
+## 36. Work log — model matrix + real image/video generation
+
+**llama-swap matrix** (direct `:8888/v1/chat/completions`, 10-min cap):
+
+| Model | Basic | Tool call | Vision |
+|---|---|---|---|
+| Hy4-flash-EXL3 | 200 `PONG` | `respond_to_user` | 200, correct description |
+| Hy4-flash-W4A16-Merlin | 200 `PONG` | `respond_to_user` | 400 `hy4flash is not a multimodal model` |
+| Qwen3.8-27B-W4A16-Merlin | 200 `PONG` | `respond_to_user` | 200 but truncated (`She has`) |
+| Gemma-4-31B-EXL3-6bpw | 500 upstream exited prematurely | — | 500 |
+| Gemma-4-26B-A4B-vLLM-5090 | 500 upstream exited prematurely | — | 500 |
+| Nemotron-3.5-Super-VL-120B-A12B-W4A16-Merlin | 200 `PONG` | `respond_to_user` | 200 but empty visible content |
+| GLM-5.3-Flash-GM-RP-v3 | 500 upstream exited prematurely | — | — |
+| Deepseek-v4.1-Flash-1017-EXL3 | 200 `PONG` without `reasoning_effort`; 400 with `no_think` | — | — |
+
+Focused retests: GLM repeats the upstream crash; Deepseek works normally once `reasoning_effort` is
+omitted (its template accepts low/medium/high/max, not `no_think`).
+
+- Model-specific "thinking off": DeepSeek/vLLM requires `low`/`medium`/`high` (not `no_think`);
+  GLM rejects the field. `chatOpenAI` now maps: DeepSeek → `low`, GLM → omit, others → `no_think`.
+  A per-model `reasoning_effort` in the JSON params editor wins over the family default.
+- **Real Krea 2 image:** 1280×720, 8 steps, 68 s, 1.05 MB PNG; visually correct autumn coffee-shop.
+- **Real H3 video:** see §35.
+
+## 37. Test pass — issues found and patched
+
+E2E tests ran against an isolated `HOME`/server; the model/media tests used the real
+llama-swap/ComfyUI. Fixes made during this pass:
+
+1. **Chat header overflow:** with the added controls, Clear/Reset were pushed outside the 640px
+   panel at desktop width. Header actions now wrap (`max-width: 74%`), so every button is reachable;
+   mobile keeps the horizontal-scroll variant.
+2. **Settings before config load:** opening Settings immediately after reload initialized `model=""`,
+   so the per-model params editor loaded `{}`. The modal now syncs LLM/image fields when the async
+   config arrives; params load after the model id settles.
+3. **Sandbox storage:** generated iframes threw `SecurityError` on `localStorage` (no same-origin
+   sandbox). The bridge now installs memory-backed `localStorage`/`sessionStorage`; an app writing
+   and reading a key works. Sandbox events are de-duplicated within 1.2 s to avoid double reactions
+   from duplicate listeners.
+4. **Image bloat/data loss:** Image Studio stored generated images as base64 inside gallery JSON and
+   used data URLs for wallpaper; Album had the same legacy issue. New images save binaries under the
+   app data dir and galleries use `/api/session-data` URLs; legacy data URLs are migrated on
+   wallpaper/send-to-Album. Verified wallpaper state is a short URL and the gallery JSON is rewritten.
+5. **Character wallpaper edits:** changing a character's wallpaper did not apply until Reset Scene
+   because Shell only reacted to character-id changes. Shell now also applies a changed wallpaper
+   field immediately; theme-only saves do not override the current scene.
+6. **Asset lifetime:** imported card images and H3 clips were stored under the current
+   character/mod session, so resetting that session deleted them. Cards now live under
+   `_characters/assets/apps/uploaded-cards/` and clips under `_characters/<charId>/apps/videos/`;
+   verified the card URL still returns 200 after resetting the old session.
+7. **Generation races:** switching chats, renaming/deleting/importing chats, or saving character/mod
+   changes while a reply is streaming could cross-contaminate state. Those actions are now guarded
+   while `loading` (stop first).
+8. **Chat export** now includes the swipe alternatives.
+
+**Coverage verified:** all 13 built-in app windows open without page errors; chat send/stop,
+edit, Continue, Regenerate, swipes + reload, multi-chat new/switch/rename/delete/export/import/search,
+clear/reset; settings params + post-history persistence; 503 retry; sandbox create/bridge/React/reload;
+real card import → palette/wallpaper; theme presets incl. Catppuccin Latte; scene reset; mobile
+390×844; production preview boot + APIs; real Krea 2 image; real H3 video via Animation Studio +
+emotion mapping; real H3 reference edit; 8-model llama-swap matrix.
+
+**Real app turn:** with the actual Hy4-flash-EXL3 model and real ComfyUI, the character called
+`generate_image`, Krea rendered, both galleries received the image, and the model delivered one short
+reply — no mocks, no page errors.

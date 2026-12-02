@@ -148,6 +148,36 @@ const APP_STATIC_REGISTRY: AppStaticDef[] = [
     color: '#FAEA5F',
     defaultSize: { width: 1100, height: 750 },
   },
+  {
+    appId: 15,
+    appName: 'backend',
+    route: '/backend',
+    displayName: 'Backend',
+    sourceDir: 'Backend',
+    icon: 'Server',
+    color: '#7c3aed',
+    defaultSize: { width: 1100, height: 720 },
+  },
+  {
+    appId: 16,
+    appName: 'imagestudio',
+    route: '/imagestudio',
+    displayName: 'Image Studio',
+    sourceDir: 'ImageStudio',
+    icon: 'Sparkles',
+    color: '#f472b6',
+    defaultSize: { width: 960, height: 720 },
+  },
+  {
+    appId: 17,
+    appName: 'animationstudio',
+    route: '/animationstudio',
+    displayName: 'Animation Studio',
+    sourceDir: 'AnimationStudio',
+    icon: 'Video',
+    color: '#e96723',
+    defaultSize: { width: 1000, height: 720 },
+  },
 ];
 
 // OS actions are built-in system actions, not from meta.yaml

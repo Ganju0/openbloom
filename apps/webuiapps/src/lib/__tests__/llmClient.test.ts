@@ -13,10 +13,16 @@ import {
   loadConfigSync,
   saveConfig,
   chat,
+  fetchAvailableModels,
   type ChatMessage,
   type ToolDef,
 } from '../llmClient';
 import { getDefaultProviderConfig, type LLMConfig } from '../llmModels';
+
+vi.mock('../backend/modelParams', () => ({
+  loadModelParams: vi.fn().mockResolvedValue({}),
+  mergeModelParams: (body: Record<string, unknown>) => body,
+}));
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -611,5 +617,85 @@ respond_to_user
       expect(headers['x-custom-valid']).toBe('value');
       expect(headers['x-custom-nocolon']).toBeUndefined();
     });
+  });
+});
+
+describe('fetchAvailableModels()', () => {
+  it('GETs /v1/models and returns sorted, de-duplicated ids', async () => {
+    const mockFetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({ data: [{ id: 'zeta' }, { id: 'alpha' }, { id: 'alpha' }] }),
+    } as unknown as Response);
+    globalThis.fetch = mockFetch;
+
+    const ids = await fetchAvailableModels(MOCK_OPENAI_CONFIG);
+
+    expect(ids).toEqual(['alpha', 'zeta']);
+    const [url, init] = mockFetch.mock.calls[0];
+    expect(url).toBe('/api/llm-proxy');
+    expect(init.method).toBe('GET');
+    expect(init.headers['X-LLM-Target-URL']).toBe('https://api.openai.com/v1/models');
+    expect(init.headers.Authorization).toBe('Bearer sk-test-key');
+  });
+
+  it('does not double the version segment when baseUrl ends in /v1', async () => {
+    const mockFetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve([{ id: 'm1' }]),
+    } as unknown as Response);
+    globalThis.fetch = mockFetch;
+
+    const ids = await fetchAvailableModels({
+      ...MOCK_OPENAI_CONFIG,
+      baseUrl: 'https://api.openai.com/v1',
+    });
+
+    expect(ids).toEqual(['m1']);
+    expect(mockFetch.mock.calls[0][1].headers['X-LLM-Target-URL']).toBe(
+      'https://api.openai.com/v1/models',
+    );
+  });
+
+  it('returns an empty list when baseUrl is blank', async () => {
+    globalThis.fetch = vi.fn();
+
+    expect(await fetchAvailableModels({ ...MOCK_OPENAI_CONFIG, baseUrl: '' })).toEqual([]);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  it('throws on a non-OK response', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValueOnce({
+      ok: false,
+      status: 401,
+      text: () => Promise.resolve('unauthorized'),
+    } as unknown as Response);
+
+    await expect(fetchAvailableModels(MOCK_OPENAI_CONFIG)).rejects.toThrow('Model list error 401');
+  });
+
+  it('uses x-api-key and anthropic-version for Anthropic-shaped providers', async () => {
+    const mockFetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({ models: [{ id: 'mini' }] }),
+    } as unknown as Response);
+    globalThis.fetch = mockFetch;
+
+    await fetchAvailableModels(MOCK_ANTHROPIC_CONFIG);
+
+    const headers = mockFetch.mock.calls[0][1].headers;
+    expect(headers['x-api-key']).toBe('ant-test-key');
+    expect(headers['anthropic-version']).toBe('2023-06-01');
+  });
+});
+
+describe('chat() cancellation', () => {
+  it('passes an AbortSignal through to fetch', async () => {
+    const controller = new AbortController();
+    const mockFetch = vi.fn().mockResolvedValueOnce(makeOpenAIResponse('ok'));
+    globalThis.fetch = mockFetch;
+
+    await chat(MOCK_MESSAGES, [], MOCK_OPENAI_CONFIG, controller.signal);
+
+    expect(mockFetch.mock.calls[0][1].signal).toBe(controller.signal);
   });
 });

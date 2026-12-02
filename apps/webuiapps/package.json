@@ -5,12 +5,12 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "NODE_ENV=development vite",
     "debug": "vite --debug",
     "build:test": "NODE_ENV=test vite build",
     "build": "NODE_ENV=production vite build",
     "build:analyze": "NODE_ENV=production ANALYZE=analyze vite build",
-    "preview": "vite preview",
+    "preview": "NODE_ENV=production vite preview --host 0.0.0.0 --port 3000",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage"

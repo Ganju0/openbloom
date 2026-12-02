@@ -21,6 +21,22 @@ function mimeToExt(mime: string): string {
 }
 
 /** Build an accessible URL for a file stored via session-data API */
+export interface ImageStateEvent {
+  status: 'queued' | 'generating' | 'done' | 'error';
+  prompt?: string;
+  src?: string;
+  id?: string;
+  error?: string;
+}
+
+function emitImageState(detail: ImageStateEvent): void {
+  try {
+    window.dispatchEvent(new CustomEvent('openroom-image-state', { detail }));
+  } catch {
+    // non-browser context
+  }
+}
+
 function buildFileUrl(filePath: string): string {
   const session = getSessionPath();
   const cleaned = filePath.startsWith('/') ? filePath.slice(1) : filePath;
@@ -46,7 +62,7 @@ export function getImageGenToolDefinitions(): Array<{
       function: {
         name: TOOL_NAME,
         description:
-          'Generate an image from a text prompt. The image is displayed in chat and saved to disk. Returns a url.',
+          'Generate an image from a text prompt. The image is saved to the Album and Image Studio galleries (not shown inline in chat). Returns a url. Use the url to change the scene wallpaper or share it.',
         parameters: {
           type: 'object',
           properties: {
@@ -69,24 +85,75 @@ export function isImageGenTool(toolName: string): boolean {
 export async function executeImageGenTool(
   params: Record<string, string>,
   config: ImageGenConfig | null,
+  signal?: AbortSignal,
 ): Promise<{ result: string; dataUrl?: string }> {
-  if (!config?.apiKey) {
+  if (!config || (config.provider !== 'comfyui' && !config.apiKey)) {
     return { result: 'error: image generation not configured, please set up in Settings' };
   }
 
-  const imageResult = await generateImage(params.prompt || '', config);
-  const ext = mimeToExt(imageResult.mimeType);
+  const prompt = params.prompt || '';
   const imageId = `img-${Date.now()}`;
+  emitImageState({ status: 'queued', prompt, id: imageId });
+  emitImageState({ status: 'generating', prompt, id: imageId });
+  let imageResult;
+  try {
+    imageResult = await generateImage(prompt, config, signal);
+  } catch (err) {
+    emitImageState({
+      status: 'error',
+      prompt,
+      id: imageId,
+      error:
+        (err as { name?: string })?.name === 'AbortError'
+          ? 'cancelled'
+          : err instanceof Error
+            ? err.message
+            : String(err),
+    });
+    throw err;
+  }
+  const ext = mimeToExt(imageResult.mimeType);
   const fileName = `${imageId}.${ext}`;
   const filePath = `${IMAGES_DIR}/${fileName}`;
   const dataUrl = `data:${imageResult.mimeType};base64,${imageResult.base64}`;
 
+  let src = dataUrl;
   try {
     await idb.putBinaryFile(filePath, imageResult.base64, imageResult.mimeType);
-    const url = buildFileUrl(filePath);
-    return { result: `success: image generated, url=${url}`, dataUrl };
+    src = buildFileUrl(filePath);
   } catch {
-    // Fallback: return dataUrl if save failed
-    return { result: `success: image generated, url=${dataUrl}`, dataUrl };
+    // keep dataUrl fallback
   }
+
+  // Surface every generated image in both the Album and the Image Studio galleries.
+  // (Upstream only saved it under generated-images; the Album is read-only and expects
+  // the agent to write image metadata, which it rarely did.)
+  const entry = {
+    id: imageId,
+    prompt,
+    src,
+    createdAt: Date.now(),
+  };
+  try {
+    await idb.putTextFilesByJSON({
+      files: [
+        { path: 'apps/album/data/images', name: `${imageId}.json`, content: JSON.stringify(entry) },
+        {
+          path: 'apps/imagestudio/data/images',
+          name: `${imageId}.json`,
+          content: JSON.stringify(entry),
+        },
+      ],
+    });
+  } catch {
+    // gallery copy is best-effort
+  }
+  try {
+    window.dispatchEvent(new CustomEvent('openroom-gallery-updated'));
+  } catch {
+    // non-browser context
+  }
+
+  emitImageState({ status: 'done', prompt, id: imageId, src });
+  return { result: `success: image generated, url=${src}`, dataUrl };
 }

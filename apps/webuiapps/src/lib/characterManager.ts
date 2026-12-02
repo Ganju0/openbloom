@@ -5,6 +5,9 @@
  * Persisted to ~/.openroom/characters.json via dev-server API.
  */
 
+import { DEFAULT_WALLPAPER } from './appearance';
+import type { ThemePalette } from './themes';
+
 // ---------------------------------------------------------------------------
 // Types (aligned with chat-agent character.yaml)
 // ---------------------------------------------------------------------------
@@ -41,6 +44,15 @@ export interface CharacterConfig {
   character_desc: string;
   character_emotion_list: readonly string[];
   character_meta_info?: CharacterMetaInfo;
+  /** Theme preset id (see lib/themes.ts) or a generated palette id. */
+  theme?: string;
+  /** Palette generated from the character card, overriding the preset. */
+  themePalette?: ThemePalette;
+  /** Per-character scene wallpaper. */
+  wallpaper?: string;
+  wallpaperFit?: 'cover' | 'contain';
+  /** CSS background-position value, e.g. "center", "50% 20%". */
+  wallpaperPosition?: string;
 }
 
 /** Collection stored on disk */
@@ -114,6 +126,10 @@ current_state:
   - Your tone carries a hint of melancholy and loss, perhaps haunted by a stray memory.
   - Key Point: Maintain the state of intensity and emotional directness. No fluff—respond directly with your emotions.`,
   character_emotion_list: CHARACTER_EMOTION_LIST,
+  theme: 'catppuccin-mocha',
+  wallpaper: DEFAULT_WALLPAPER,
+  wallpaperFit: 'cover',
+  wallpaperPosition: 'center',
   character_meta_info: {
     base_image_url:
       'https://cdn.openroom.ai/public-cdn-s3-us-west-2/talkie-op-img/image/1772456364_1770790414871_character_img_url.png',

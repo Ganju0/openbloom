@@ -12,6 +12,15 @@ export interface DisplayMessage {
   role: 'user' | 'assistant' | 'tool';
   content: string;
   imageUrl?: string;
+  /** Model reasoning captured for this reply (shown behind a toggle). */
+  reasoning?: string;
+}
+
+export interface ChatSwipe {
+  /** Index of the assistant message in chatHistory. */
+  historyIndex: number;
+  index: number;
+  contents: string[];
 }
 
 export interface ChatHistoryData {
@@ -20,6 +29,7 @@ export interface ChatHistoryData {
   messages: DisplayMessage[];
   chatHistory: ChatMessage[];
   suggestedReplies?: string[];
+  swipe?: ChatSwipe;
 }
 
 /** Build session path segment from character and mod IDs */

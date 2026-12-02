@@ -1,0 +1,123 @@
+app_id: 15
+app_name: backend
+app_display_name: 后端
+version: "1.0.0"
+description: >
+  llama-swap 控制应用。列出路由器模型及其状态，加载、卸载和重启模型，查看单模型日志、
+  活动记录和在途请求，并可编辑该模型的配置块或请求参数。
+displayDesc: >
+  控制本地 llama-swap 路由器：加载和卸载模型、查看日志与活动、编辑单模型设置。
+
+actions:
+  - type: LOAD_MODEL
+    name: 加载模型
+    description: >
+      通过路由器加载模型，并等待模型进入 ready 状态。
+    params:
+      - name: modelId
+        type: string
+        description: 要加载的路由器模型 ID
+        required: true
+
+  - type: UNLOAD_MODEL
+    name: 卸载模型
+    description: >
+      卸载一个正在运行的模型。
+    params:
+      - name: modelId
+        type: string
+        description: 要卸载的路由器模型 ID
+        required: true
+
+  - type: UNLOAD_ALL
+    name: 全部卸载
+    description: >
+      卸载所有正在运行的模型。
+    params: []
+
+  - type: RESTART_MODEL
+    name: 重启模型
+    description: >
+      卸载模型后重新加载。
+    params:
+      - name: modelId
+        type: string
+        description: 要重启的路由器模型 ID
+        required: true
+
+  - type: REFRESH_MODELS
+    name: 刷新模型
+    description: >
+      重新读取模型列表和运行状态。
+    params: []
+
+  - type: SELECT_MODEL
+    name: 选择模型
+    description: >
+      打开某个模型的详情视图。
+    params:
+      - name: modelId
+        type: string
+        description: 要选择的路由器模型 ID
+        required: true
+
+  - type: CANCEL_INFLIGHT
+    name: 取消在途请求
+    description: >
+      按 ID 取消一个在途请求。
+    params:
+      - name: requestId
+        type: string
+        description: 在途请求 ID
+        required: true
+
+  - type: GET_MODEL_PARAMS
+    name: 读取模型参数
+    description: >
+      读取某个模型已保存的请求参数（JSON）。
+    params:
+      - name: modelId
+        type: string
+        description: 路由器模型 ID
+        required: true
+
+  - type: SET_MODEL_PARAMS
+    name: 设置模型参数
+    description: >
+      替换某个模型已保存的请求参数。params 是 JSON 对象，例如
+      {"temperature":0.7,"chat_template_kwargs":{"reasoning_effort":"high"}}。
+      参数会合并进请求，无需重启路由器。
+    params:
+      - name: modelId
+        type: string
+        description: 路由器模型 ID
+        required: true
+      - name: params
+        type: string
+        description: 请求参数 JSON 对象
+        required: true
+
+  - type: READ_CONFIG_ENTRY
+    name: 读取配置块
+    description: >
+      读取某个模型在 llama-swap 配置中的 YAML 块。
+    params:
+      - name: modelId
+        type: string
+        description: 路由器模型 ID
+        required: true
+
+  - type: WRITE_CONFIG_ENTRY
+    name: 写入配置块
+    description: >
+      替换某个模型的 llama-swap 配置 YAML 块。应用会校验 YAML 且只写入该模型的块。
+      生效需要重启模型或路由器。
+    params:
+      - name: modelId
+        type: string
+        description: 路由器模型 ID
+        required: true
+      - name: entryText
+        type: string
+        description: 该模型的完整 YAML 块，缩进两个空格
+        required: true

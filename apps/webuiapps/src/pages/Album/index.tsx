@@ -9,6 +9,9 @@ import {
   fetchVibeInfo,
   type CharacterAppAction,
 } from '@/lib';
+import { dispatchAgentAction } from '@/lib/vibeContainerMock';
+import * as idb from '@/lib/diskStorage';
+import { getSessionPath } from '@/lib/sessionPath';
 import './i18n';
 import styles from './index.module.scss';
 
@@ -40,6 +43,33 @@ const Icons = {
       strokeLinejoin="round"
     >
       <polyline points="15 18 9 12 15 6" />
+    </svg>
+  ),
+  trash: (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <polyline points="3 6 5 6 21 6" />
+      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+    </svg>
+  ),
+  monitor: (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <rect x="2" y="3" width="20" height="14" rx="2" />
+      <line x1="8" y1="21" x2="16" y2="21" />
+      <line x1="12" y1="17" x2="12" y2="21" />
     </svg>
   ),
   chevronLeft: (
@@ -148,6 +178,15 @@ const Album: React.FC = () => {
 
   useAgentActionListener(APP_ID, handleAgentAction);
 
+  // Live refresh when an image is generated or sent to the Album.
+  useEffect(() => {
+    const handler = () => {
+      void refreshFromCloud();
+    };
+    window.addEventListener('openroom-gallery-updated', handler);
+    return () => window.removeEventListener('openroom-gallery-updated', handler);
+  }, [refreshFromCloud]);
+
   useEffect(() => {
     const init = async () => {
       try {
@@ -250,6 +289,53 @@ const Album: React.FC = () => {
   // ============ Currently Previewed Image ============
   const previewItem = previewIndex >= 0 && previewIndex < items.length ? items[previewIndex] : null;
 
+  const handleDeleteImage = useCallback(async (item: ImageItem) => {
+    // eslint-disable-next-line no-alert -- destructive-action guard
+    if (!window.confirm('Remove this image from the album?')) return;
+    try {
+      await albumFileApi.deleteFile(`${IMAGES_DIR}/${item.id}.json`);
+      setItems((prev) => prev.filter((i) => i.id !== item.id));
+      setPreviewIndex(-1);
+      window.dispatchEvent(new CustomEvent('openroom-gallery-updated'));
+    } catch {
+      // best effort
+    }
+  }, []);
+
+  const handleSetWallpaper = useCallback(async (item: ImageItem) => {
+    try {
+      let src = item.src;
+      if (src.startsWith('data:')) {
+        const match = /^data:([^;]+);base64,(.*)$/s.exec(src);
+        if (match) {
+          const mimeType = match[1];
+          const base64 = match[2];
+          const ext = mimeType.includes('jpeg')
+            ? 'jpg'
+            : mimeType.includes('webp')
+              ? 'webp'
+              : 'png';
+          const fileName = `${item.id}.${ext}`;
+          await idb.putBinaryFile(`apps/album/data/images/${fileName}`, base64, mimeType);
+          const session = getSessionPath();
+          const full = session
+            ? `${session}/apps/album/data/images/${fileName}`
+            : `apps/album/data/images/${fileName}`;
+          src = `/api/session-data?path=${encodeURIComponent(full)}`;
+          await albumFileApi.writeFile(`${IMAGES_DIR}/${item.id}.json`, { ...item, src });
+          setItems((prev) => prev.map((i) => (i.id === item.id ? { ...i, src } : i)));
+        }
+      }
+      await dispatchAgentAction({
+        app_id: APP_ID,
+        action_type: 'SET_WALLPAPER',
+        params: { wallpaper_url: src },
+      });
+    } catch {
+      // best effort
+    }
+  }, []);
+
   // ============ Loading ============
   if (isLoading) {
     return (
@@ -314,6 +400,24 @@ const Album: React.FC = () => {
             <span className={styles.previewCounter}>
               {previewIndex + 1} / {items.length}
             </span>
+            <button
+              type="button"
+              className={styles.previewBackBtn}
+              onClick={() => handleSetWallpaper(previewItem)}
+              title="Set as wallpaper"
+              data-testid="album-wallpaper"
+            >
+              {Icons.monitor}
+            </button>
+            <button
+              type="button"
+              className={styles.previewBackBtn}
+              onClick={() => handleDeleteImage(previewItem)}
+              title="Delete image"
+              data-testid="album-delete"
+            >
+              {Icons.trash}
+            </button>
           </div>
 
           <div className={styles.previewBody}>

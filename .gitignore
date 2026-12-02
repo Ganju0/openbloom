@@ -103,3 +103,5 @@ nohup.out
 # Docs (local planning & notes)
 docs/
 .worktrees/
+
+trash/

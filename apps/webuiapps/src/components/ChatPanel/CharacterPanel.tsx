@@ -7,6 +7,9 @@ import {
   generateCharacterId,
   getCharacterList,
 } from '@/lib/characterManager';
+import { DEFAULT_THEME_ID, getThemeList, type ThemePalette } from '@/lib/themes';
+import { DEFAULT_WALLPAPER } from '@/lib/appearance';
+import { extractPaletteFromImage } from '@/lib/palette';
 import styles from './panel.module.scss';
 
 interface CharacterPanelProps {
@@ -45,6 +48,10 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({ collection, onSave, onC
       character_desc: '',
       character_emotion_list: [...CHARACTER_EMOTION_LIST],
       character_meta_info: { base_image_url: '' },
+      theme: DEFAULT_THEME_ID,
+      wallpaper: DEFAULT_WALLPAPER,
+      wallpaperFit: 'cover',
+      wallpaperPosition: 'center',
     };
     setCol({ ...col, items: { ...col.items, [id]: newChar } });
     setEditingId(id);
@@ -162,6 +169,19 @@ const CharacterEditor: React.FC<{
   const [gender, setGender] = useState(character.character_gender_desc);
   const [desc, setDesc] = useState(character.character_desc);
   const [imageUrl, setImageUrl] = useState(character.character_meta_info?.base_image_url || '');
+  const [theme, setTheme] = useState(character.theme || DEFAULT_THEME_ID);
+  const [customPalette, setCustomPalette] = useState<ThemePalette | null>(
+    character.themePalette ?? null,
+  );
+  const [paletteBusy, setPaletteBusy] = useState(false);
+  const [paletteError, setPaletteError] = useState<string | null>(null);
+  const [wallpaper, setWallpaper] = useState(character.wallpaper || '');
+  const [wallpaperFit, setWallpaperFit] = useState<'cover' | 'contain'>(
+    character.wallpaperFit === 'contain' ? 'contain' : 'cover',
+  );
+  const [wallpaperPosition, setWallpaperPosition] = useState(
+    character.wallpaperPosition || 'center',
+  );
   const [emotions, setEmotions] = useState<string[]>([...character.character_emotion_list]);
   const [emotionImages, setEmotionImages] = useState<Record<string, string>>(() => {
     const images: Record<string, string> = { ...character.character_meta_info?.emotion_images };
@@ -207,6 +227,30 @@ const CharacterEditor: React.FC<{
     setEmotionImages({ ...emotionImages, [emotion]: url });
   };
 
+  const handleGeneratePalette = async () => {
+    const src = imageUrl.trim();
+    if (!src) {
+      setPaletteError('Set a default avatar image first.');
+      return;
+    }
+    setPaletteBusy(true);
+    setPaletteError(null);
+    try {
+      const palette = await extractPaletteFromImage(src);
+      setCustomPalette(palette);
+      setTheme(`custom-${character.id}`);
+      if (!wallpaper.trim()) setWallpaper(src);
+    } catch (err) {
+      setPaletteError(
+        err instanceof Error
+          ? `${err.message}. The image host may block cross-origin pixel reads.`
+          : 'Could not read the image.',
+      );
+    } finally {
+      setPaletteBusy(false);
+    }
+  };
+
   const handleSave = () => {
     const cleanImages: Record<string, string> = {};
     for (const [k, v] of Object.entries(emotionImages)) {
@@ -230,6 +274,11 @@ const CharacterEditor: React.FC<{
         emotion_images: Object.keys(cleanImages).length > 0 ? cleanImages : undefined,
         emotion_videos: Object.keys(cleanVideos).length > 0 ? cleanVideos : undefined,
       },
+      theme,
+      themePalette: customPalette ?? undefined,
+      wallpaper: wallpaper.trim() || imageUrl.trim() || undefined,
+      wallpaperFit,
+      wallpaperPosition,
     });
   };
 
@@ -289,6 +338,74 @@ const CharacterEditor: React.FC<{
               onChange={(e) => setImageUrl(e.target.value)}
               placeholder="https://..."
             />
+          </div>
+
+          <div className={styles.field}>
+            <label className={styles.label}>Chat Theme</label>
+            <select
+              className={styles.input}
+              value={theme}
+              onChange={(e) => {
+                setTheme(e.target.value);
+                if (e.target.value !== `custom-${character.id}`) setCustomPalette(null);
+              }}
+              data-testid="character-theme"
+            >
+              {customPalette && (
+                <option value={`custom-${character.id}`}>Generated from card</option>
+              )}
+              {getThemeList().map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+            <button
+              className={styles.resetLink}
+              onClick={handleGeneratePalette}
+              disabled={paletteBusy}
+              data-testid="generate-palette"
+            >
+              {paletteBusy ? 'Reading image…' : 'Generate from avatar'}
+            </button>
+            {paletteError && (
+              <span style={{ color: 'var(--cc-danger, #f38ba8)', fontSize: 11 }}>
+                {paletteError}
+              </span>
+            )}
+          </div>
+
+          <div className={styles.field}>
+            <label className={styles.label}>Scene Wallpaper</label>
+            <input
+              className={styles.input}
+              value={wallpaper}
+              onChange={(e) => setWallpaper(e.target.value)}
+              placeholder="https://... (blank = default)"
+            />
+            <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
+              <select
+                className={styles.input}
+                value={wallpaperFit}
+                onChange={(e) => setWallpaperFit(e.target.value as 'cover' | 'contain')}
+                title="Wallpaper fit"
+              >
+                <option value="cover">Cover</option>
+                <option value="contain">Contain</option>
+              </select>
+              <select
+                className={styles.input}
+                value={wallpaperPosition}
+                onChange={(e) => setWallpaperPosition(e.target.value)}
+                title="Wallpaper position"
+              >
+                <option value="center">Center</option>
+                <option value="top">Top</option>
+                <option value="bottom">Bottom</option>
+                <option value="left">Left</option>
+                <option value="right">Right</option>
+              </select>
+            </div>
           </div>
 
           <div className={styles.field}>

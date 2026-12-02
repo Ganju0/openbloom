@@ -1,4 +1,4 @@
-import React, { useRef, useCallback, lazy, Suspense } from 'react';
+import React, { useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { X, Minus } from 'lucide-react';
 import {
   type WindowState,
@@ -9,6 +9,7 @@ import {
   resizeWindow,
 } from '@/lib/windowManager';
 import { getSourceDirToAppId } from '@/lib/appRegistry';
+import { getSandboxApp } from '@/lib/sandboxApps';
 import { reportUserOsAction } from '@/lib/vibeContainerMock';
 import styles from './index.module.scss';
 
@@ -30,7 +31,48 @@ interface Props {
   win: WindowState;
 }
 
+const SANDBOX_BRIDGE = `<script>
+(function () {
+  function memoryStorage() {
+    var m = new Map();
+    return {
+      getItem: function (k) { return m.has(k) ? m.get(k) : null; },
+      setItem: function (k, v) { m.set(k, String(v)); },
+      removeItem: function (k) { m.delete(k); },
+      clear: function () { m.clear(); },
+      key: function (i) { return Array.from(m.keys())[i] || null; },
+      get length() { return m.size; }
+    };
+  }
+  try { Object.defineProperty(window, 'localStorage', { value: memoryStorage(), configurable: true }); } catch (_) {}
+  try { Object.defineProperty(window, 'sessionStorage', { value: memoryStorage(), configurable: true }); } catch (_) {}
+})();
+window.openroom = {
+  emit: function (event, payload) { parent.postMessage({ type: "openroom:emit", event: event, payload: payload }, "*"); },
+  setState: function (state) { parent.postMessage({ type: "openroom:state", state: state }, "*"); }
+};
+</script>`;
+
 const AppWindow: React.FC<Props> = ({ win }) => {
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const sandboxApp = getSandboxApp(win.appId);
+
+  useEffect(() => {
+    if (!sandboxApp) return undefined;
+    const handler = (e: MessageEvent) => {
+      if (e.source !== iframeRef.current?.contentWindow) return;
+      const data = e.data as { type?: string; event?: string; payload?: unknown } | null;
+      if (!data || data.type !== 'openroom:emit') return;
+      window.dispatchEvent(
+        new CustomEvent('openroom-sandbox-event', {
+          detail: { appId: win.appId, event: String(data.event || ''), payload: data.payload },
+        }),
+      );
+    };
+    window.addEventListener('message', handler);
+    return () => window.removeEventListener('message', handler);
+  }, [sandboxApp, win.appId]);
+
   const dragRef = useRef<{ startX: number; startY: number; winX: number; winY: number } | null>(
     null,
   );
@@ -99,7 +141,7 @@ const AppWindow: React.FC<Props> = ({ win }) => {
   );
 
   const AppComp = APP_COMPONENTS[win.appId];
-  if (!AppComp) return null;
+  if (!AppComp && !sandboxApp) return null;
 
   if (win.minimized) return null;
 
@@ -141,9 +183,20 @@ const AppWindow: React.FC<Props> = ({ win }) => {
       </div>
       <div className={styles.content}>
         <div className={styles.contentInner}>
-          <Suspense fallback={<div className={styles.loading}>Loading...</div>}>
-            <AppComp />
-          </Suspense>
+          {sandboxApp ? (
+            <iframe
+              ref={iframeRef}
+              title={sandboxApp.title}
+              srcDoc={SANDBOX_BRIDGE + sandboxApp.html}
+              sandbox="allow-scripts allow-forms allow-modals allow-pointer-lock"
+              style={{ width: '100%', height: '100%', border: 'none', background: '#fff' }}
+              data-testid={`sandbox-frame-${win.appId}`}
+            />
+          ) : (
+            <Suspense fallback={<div className={styles.loading}>Loading...</div>}>
+              {AppComp && <AppComp />}
+            </Suspense>
+          )}
         </div>
       </div>
       <div className={styles.resizeHandle} onMouseDown={handleResizeMouseDown} />

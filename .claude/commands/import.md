@@ -16,7 +16,7 @@ If `$ARGUMENTS` is empty, ask the user for the file path.
 Run the extraction script:
 
 ```bash
-python3 .claude/scripts/extract-card.py "{FilePath}"
+node .claude/scripts/extract-card.mjs "{FilePath}"
 ```
 
 Capture the JSON output. If extraction fails, report the error and stop.

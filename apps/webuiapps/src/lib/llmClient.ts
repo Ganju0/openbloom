@@ -4,6 +4,7 @@
  */
 
 import type { LLMConfig } from './llmModels';
+import { loadModelParams, mergeModelParams } from './backend/modelParams';
 
 import { logger } from './logger';
 import { loadPersistedConfig, savePersistedConfig } from './configPersistence';
@@ -86,6 +87,7 @@ export interface ToolDef {
 interface LLMResponse {
   content: string;
   toolCalls: ToolCall[];
+  reasoning?: string;
 }
 
 interface InlineToolParseResult {
@@ -98,6 +100,29 @@ function stripThinkTags(content: string): string {
     .replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, '')
     .replace(/<\/?think\b[^>]*>/gi, '');
   return withoutBlocks === content ? content : withoutBlocks.trim();
+}
+
+function extractThinkText(content: string): string {
+  const parts: string[] = [];
+  const re = /<think\b[^>]*>([\s\S]*?)<\/think>/gi;
+  for (const m of content.matchAll(re)) {
+    const text = (m[1] || '').trim();
+    if (text) parts.push(text);
+  }
+  return parts.join('\n\n');
+}
+
+function extractReasoningField(choice: unknown): string {
+  if (!choice || typeof choice !== 'object') return '';
+  const c = choice as Record<string, unknown>;
+  const v = c.reasoning_content ?? c.reasoning ?? c.thinking;
+  if (typeof v === 'string') return v.trim();
+  if (v && typeof v === 'object') {
+    const o = v as Record<string, unknown>;
+    if (typeof o.text === 'string') return o.text.trim();
+    if (typeof o.content === 'string') return o.content.trim();
+  }
+  return '';
 }
 
 function parseInlineArgValue(rawValue: string): unknown {
@@ -187,10 +212,17 @@ function parseCustomHeaders(raw?: string): Record<string, string> {
   return headers;
 }
 
+export interface ChatOptions {
+  /** Ask the model not to emit reasoning (e.g. llama.cpp `reasoning_effort: no_think`). */
+  disableThinking?: boolean;
+}
+
 export async function chat(
   messages: ChatMessage[],
   tools: ToolDef[],
   config: LLMConfig,
+  signal?: AbortSignal,
+  options: ChatOptions = {},
 ): Promise<LLMResponse> {
   logger.info(
     'LLM',
@@ -202,20 +234,117 @@ export async function chat(
     messages.length,
   );
   if (config.provider === 'anthropic' || config.provider === 'minimax') {
-    return chatAnthropic(messages, tools, config);
+    return chatAnthropic(messages, tools, config, signal);
   }
-  return chatOpenAI(messages, tools, config);
+  return chatOpenAI(messages, tools, config, signal, options);
+}
+
+/**
+ * Fetch the model list from an OpenAI-compatible (or Anthropic-compatible)
+ * endpoint. Returns sorted, de-duplicated ids. Throws on a non-OK response.
+ */
+export async function fetchAvailableModels(config: LLMConfig): Promise<string[]> {
+  const baseUrl = (config.baseUrl || '').trim().replace(/\/+$/, '');
+  if (!baseUrl) return [];
+
+  const targetUrl = joinUrl(baseUrl, hasVersionSuffix(baseUrl) ? 'models' : 'v1/models');
+  const headers: Record<string, string> = {
+    'X-LLM-Target-URL': targetUrl,
+    ...parseCustomHeaders(config.customHeaders),
+  };
+  if (config.provider === 'anthropic' || config.provider === 'minimax') {
+    headers['anthropic-version'] = '2023-06-01';
+    if (config.apiKey.trim()) headers['x-api-key'] = config.apiKey;
+  } else if (config.apiKey.trim()) {
+    headers.Authorization = `Bearer ${config.apiKey}`;
+  }
+
+  const res = await fetch('/api/llm-proxy', { method: 'GET', headers });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Model list error ${res.status}: ${text}`.slice(0, 300));
+  }
+
+  const data = (await res.json()) as unknown;
+  let raw: unknown = data;
+  if (!Array.isArray(data) && data && typeof data === 'object') {
+    const obj = data as Record<string, unknown>;
+    raw = obj.data ?? obj.models ?? obj.items ?? [];
+  }
+  if (!Array.isArray(raw)) return [];
+
+  const ids = raw
+    .map((m) =>
+      typeof m === 'string'
+        ? m
+        : ((m as Record<string, unknown>)?.id ?? (m as Record<string, unknown>)?.name),
+    )
+    .filter((id): id is string => typeof id === 'string' && id.length > 0);
+
+  return Array.from(new Set(ids)).sort();
+}
+
+/**
+ * Retry transient upstream failures (model loading/unloading on llama-swap, gateway errors).
+ * A 503 usually means the model is being swapped; retrying gives it time to come up.
+ */
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit,
+  signal?: AbortSignal,
+  attempts = 4,
+): Promise<Response> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    try {
+      const res = await fetch(url, init);
+      if (res.ok || ![502, 503, 504].includes(res.status)) return res;
+      lastError = res;
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      lastError = err;
+    }
+    if (attempt < attempts - 1) {
+      const delay = 1500 * (attempt + 1);
+      await new Promise<void>((resolve, reject) => {
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(new DOMException('Aborted', 'AbortError'));
+        };
+        const timer = setTimeout(() => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        }, delay);
+        signal?.addEventListener('abort', onAbort, { once: true });
+      });
+    }
+  }
+  if (lastError instanceof Response) return lastError;
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
 async function chatOpenAI(
   messages: ChatMessage[],
   tools: ToolDef[],
   config: LLMConfig,
+  signal?: AbortSignal,
+  options: ChatOptions = {},
 ): Promise<LLMResponse> {
-  const body: Record<string, unknown> = {
-    model: config.model,
-    messages,
-  };
+  const params = await loadModelParams(config.model);
+  const body = mergeModelParams<Record<string, unknown>>({ model: config.model, messages }, params);
+  if (options.disableThinking) {
+    // A per-model value wins; otherwise use family defaults. DeepSeek/vLLM wants
+    // low/medium/high, hy4/qwen accept no_think, GLM rejects the field.
+    const modelId = config.model.toLowerCase();
+    if (params.reasoning_effort !== undefined) {
+      body.reasoning_effort = params.reasoning_effort;
+    } else if (/deepseek/.test(modelId)) {
+      body.reasoning_effort = 'low';
+    } else if (!/glm/.test(modelId)) {
+      body.reasoning_effort = 'no_think';
+    }
+  }
   if (tools.length > 0) {
     body.tools = tools;
   }
@@ -237,11 +366,16 @@ async function chatOpenAI(
   if (config.apiKey.trim()) {
     headers.Authorization = `Bearer ${config.apiKey}`;
   }
-  const res = await fetch('/api/llm-proxy', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(body),
-  });
+  const res = await fetchWithRetry(
+    '/api/llm-proxy',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal,
+    },
+    signal,
+  );
 
   logger.info('LLM', 'Response status:', res.status);
   const text = await res.text();
@@ -253,8 +387,12 @@ async function chatOpenAI(
 
   const data = JSON.parse(text);
   const choice = data.choices?.[0]?.message;
-  const parsedInline = extractInlineToolCalls(choice?.content || '');
+  const rawContent = choice?.content || '';
+  const parsedInline = extractInlineToolCalls(rawContent);
   const toolCalls = choice?.tool_calls?.length ? choice.tool_calls : parsedInline.toolCalls;
+  const reasoning =
+    [extractReasoningField(choice), extractThinkText(rawContent)].filter(Boolean).join('\n\n') ||
+    undefined;
   const calledNames = toolCalls
     .map((tc: { function?: { name?: string } }) => tc.function?.name)
     .filter(Boolean);
@@ -266,19 +404,82 @@ async function chatOpenAI(
     calledNames,
   );
   return {
-    content: choice?.tool_calls?.length
-      ? stripThinkTags(choice?.content || '')
-      : parsedInline.content,
+    content: choice?.tool_calls?.length ? stripThinkTags(rawContent) : parsedInline.content,
     toolCalls,
+    ...(reasoning ? { reasoning } : {}),
   };
+}
+
+/**
+ * Raw text completion (not chat). Used by "Continue" so the model appends to
+ * the existing assistant message instead of starting a new one.
+ */
+export async function completeText(
+  messages: ChatMessage[],
+  config: LLMConfig,
+  signal?: AbortSignal,
+  maxTokens = 256,
+): Promise<string> {
+  if (config.provider === 'anthropic' || config.provider === 'minimax') {
+    throw new Error('Continue requires an OpenAI-compatible /completions endpoint.');
+  }
+  const last = messages[messages.length - 1];
+  if (!last || last.role !== 'assistant') throw new Error('Nothing to continue.');
+
+  const label = (role: string) =>
+    role === 'user' ? 'User' : role === 'assistant' ? 'Assistant' : 'System';
+  const prior = messages
+    .slice(0, -1)
+    .map((m) => `${label(m.role)}: ${m.content}`)
+    .join('\n');
+  const prompt = `${prior ? `${prior}\n` : ''}Assistant: ${last.content}`;
+
+  const params = await loadModelParams(config.model);
+  const body = mergeModelParams<Record<string, unknown>>(
+    {
+      model: config.model,
+      prompt,
+      max_tokens: maxTokens,
+      temperature: 0.8,
+      stop: ['\nUser:', '\nuser:'],
+      stream: false,
+    },
+    params,
+  );
+  const targetUrl = joinUrl(
+    config.baseUrl,
+    hasVersionSuffix(config.baseUrl) ? 'completions' : 'v1/completions',
+  );
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-LLM-Target-URL': targetUrl,
+    ...parseCustomHeaders(config.customHeaders),
+  };
+  if (config.apiKey.trim()) headers.Authorization = `Bearer ${config.apiKey}`;
+
+  const res = await fetchWithRetry(
+    '/api/llm-proxy',
+    { method: 'POST', headers, body: JSON.stringify(body), signal },
+    signal,
+  );
+  const text = await res.text();
+  if (!res.ok) throw new Error(`LLM API error ${res.status}: ${text}`);
+  const data = JSON.parse(text);
+  const completion = data.choices?.[0]?.text ?? data.choices?.[0]?.message?.content ?? '';
+  return String(completion).trim();
 }
 
 async function chatAnthropic(
   messages: ChatMessage[],
   tools: ToolDef[],
   config: LLMConfig,
+  signal?: AbortSignal,
 ): Promise<LLMResponse> {
-  const systemMsg = messages.find((m) => m.role === 'system')?.content || '';
+  const systemMsg = messages
+    .filter((m) => m.role === 'system')
+    .map((m) => m.content)
+    .filter(Boolean)
+    .join('\n\n');
   const nonSystemMessages = messages.filter((m) => m.role !== 'system');
 
   const anthropicMessages = nonSystemMessages.map((m) => {
@@ -349,11 +550,16 @@ async function chatAnthropic(
   if (config.apiKey.trim()) {
     headers['x-api-key'] = config.apiKey;
   }
-  const res = await fetch('/api/llm-proxy', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(body),
-  });
+  const res = await fetchWithRetry(
+    '/api/llm-proxy',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal,
+    },
+    signal,
+  );
 
   logger.info('LLM', 'Anthropic Response status:', res.status);
   if (!res.ok) {
@@ -365,11 +571,14 @@ async function chatAnthropic(
   const data = await res.json();
   logger.info('LLM', 'Anthropic Response data:', JSON.stringify(data).slice(0, 500));
   let content = '';
+  let reasoning = '';
   const toolCalls: ToolCall[] = [];
 
   for (const block of data.content || []) {
     if (block.type === 'text') {
       content += block.text;
+    } else if (block.type === 'thinking' && typeof block.thinking === 'string') {
+      reasoning += block.thinking;
     } else if (block.type === 'tool_use') {
       toolCalls.push({
         id: block.id,
@@ -390,5 +599,9 @@ async function chatAnthropic(
     'calledNames=',
     calledNames,
   );
-  return { content: stripThinkTags(content), toolCalls };
+  return {
+    content: stripThinkTags(content),
+    toolCalls,
+    ...(reasoning.trim() ? { reasoning: reasoning.trim() } : {}),
+  };
 }

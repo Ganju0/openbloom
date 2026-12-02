@@ -9,8 +9,30 @@ import {
   ChevronRight,
   Pencil,
   List,
+  Square,
+  Brain,
+  Zap,
+  Download,
+  Plus,
+  X,
+  Upload,
 } from 'lucide-react';
-import { chat, loadConfig, loadConfigSync, saveConfig, type ChatMessage } from '@/lib/llmClient';
+import {
+  chat,
+  completeText,
+  loadConfig,
+  loadConfigSync,
+  saveConfig,
+  fetchAvailableModels,
+  type ChatMessage,
+} from '@/lib/llmClient';
+import {
+  loadChatMode,
+  onChatModeChange,
+  chatModeAllowsUserAction,
+  chatModeMaxIterations,
+  type ChatMode,
+} from '@/lib/chatMode';
 import {
   PROVIDER_MODELS,
   getDefaultProviderConfig,
@@ -52,14 +74,28 @@ import {
   isImageGenTool,
   executeImageGenTool,
 } from '@/lib/imageGenTools';
+import { getHtmlAppToolDefinitions, isHtmlAppTool, executeHtmlAppTool } from '@/lib/htmlAppTools';
+import { getH3EditToolDefinitions, isH3EditTool, executeH3EditTool } from '@/lib/h3EditTools';
+import { loadModelParams, saveModelParams } from '@/lib/backend/modelParams';
 import {
-  loadChatHistory,
   loadChatHistorySync,
-  saveChatHistory,
   clearChatHistory,
   buildSessionPath,
+  type ChatHistoryData,
+  type ChatSwipe,
   type DisplayMessage,
 } from '@/lib/chatHistoryStorage';
+import {
+  activeChatKey,
+  deleteChatSnapshot,
+  ensureChatIndex,
+  loadChatIndex,
+  loadChatSnapshot,
+  newChatId,
+  renameChat,
+  saveChatSnapshot,
+  type ChatEntry,
+} from '@/lib/chatStore';
 import {
   type CharacterConfig,
   type CharacterCollection,
@@ -408,7 +444,46 @@ const ChatPanel: React.FC<{
   const sessionPath = buildSessionPath(charCollection.activeId, modCollection.activeId);
   setSessionPath(sessionPath);
 
+  // Let the shell apply this character's theme + wallpaper.
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent('openroom-character-changed', { detail: charCollection }));
+  }, [charCollection]);
+
+  // Follow character imports/selection changes made outside ChatPanel (card import).
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const col = (e as CustomEvent<CharacterCollection>).detail;
+      if (col) setCharCollection(col);
+    };
+    window.addEventListener('openroom-character-changed', handler);
+    return () => window.removeEventListener('openroom-character-changed', handler);
+  }, []);
+
+  // Image generation progress from the generate_image tool.
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      setImageStatus(detail);
+      if (detail?.status === 'done' || detail?.status === 'error') {
+        window.setTimeout(
+          () => setImageStatus((current) => (current === detail ? null : current)),
+          detail.status === 'error' ? 7000 : 4000,
+        );
+      }
+    };
+    window.addEventListener('openroom-image-state', handler);
+    return () => window.removeEventListener('openroom-image-state', handler);
+  }, []);
+
   // Chat state — initialized from session-scoped cache
+  const [chatIndex, setChatIndex] = useState<ChatEntry[]>([]);
+  const [activeChatId, setActiveChatId] = useState('');
+  const [showChatList, setShowChatList] = useState(false);
+  const [chatImportError, setChatImportError] = useState<string | null>(null);
+  const [chatSearch, setChatSearch] = useState('');
+  const [swipeState, setSwipeState] = useState<ChatSwipe | null>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
+
   const [messages, setMessages] = useState<CharacterDisplayMessage[]>(() => {
     const cache = loadChatHistorySync(sessionPath);
     return (cache?.messages ?? []) as CharacterDisplayMessage[];
@@ -419,11 +494,28 @@ const ChatPanel: React.FC<{
   });
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [imageStatus, setImageStatus] = useState<{
+    status: 'queued' | 'generating' | 'done' | 'error';
+    prompt?: string;
+    src?: string;
+    error?: string;
+  } | null>(null);
+  const [showThinking, setShowThinking] = useState(false);
+  const [modelThinking, setModelThinking] = useState(() => {
+    try {
+      return localStorage.getItem('openroom-model-thinking') !== 'off';
+    } catch {
+      return true;
+    }
+  });
   const [showSettings, setShowSettings] = useState(false);
   const [config, setConfig] = useState<LLMConfig | null>(loadConfigSync);
   const [imageGenConfig, setImageGenConfig] = useState<ImageGenConfig | null>(
     loadImageGenConfigSync,
   );
+  const [chatMode, setChatMode] = useState<ChatMode>(loadChatMode);
 
   // Suggested replies from latest assistant message
   const [suggestedReplies, setSuggestedReplies] = useState<string[]>([]);
@@ -431,6 +523,8 @@ const ChatPanel: React.FC<{
   const [showModPanel, setShowModPanel] = useState(false);
   const [initialEditModId, setInitialEditModId] = useState<string | undefined>();
   const [currentEmotion, setCurrentEmotion] = useState<string | undefined>();
+
+  useEffect(() => onChatModeChange(setChatMode), []);
 
   // Open mod editor when triggered from Shell (e.g. after card import mod generation)
   useEffect(() => {
@@ -466,20 +560,27 @@ const ChatPanel: React.FC<{
   sessionPathRef.current = sessionPath;
 
   useEffect(() => {
+    if (!activeChatId) return;
     if (messages.length === 0 && chatHistory.length === 0) return;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
-      saveChatHistory(
-        sessionPathRef.current,
-        messagesRef.current,
-        chatHistoryRef.current,
-        suggestedRepliesRef.current,
-      );
+      saveChatSnapshot(sessionPathRef.current, activeChatId, {
+        version: 1,
+        savedAt: Date.now(),
+        messages: messagesRef.current as DisplayMessage[],
+        chatHistory: chatHistoryRef.current,
+        suggestedReplies: suggestedRepliesRef.current,
+        swipe: swipeState ?? undefined,
+      }).then((entry) => {
+        if (entry) {
+          setChatIndex((prev) => [entry, ...prev.filter((e) => e.id !== entry.id)]);
+        }
+      });
     }, 500);
     return () => {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     };
-  }, [messages, chatHistory, suggestedReplies]);
+  }, [messages, chatHistory, suggestedReplies, activeChatId, swipeState]);
 
   /** Seed prologue and opening replies from active mod */
   const seedPrologue = useCallback(() => {
@@ -499,40 +600,54 @@ const ChatPanel: React.FC<{
     }
     const openingReplies = entry.config.opening_rec_replies;
     setSuggestedReplies(openingReplies?.length ? openingReplies.map((r) => r.reply_text) : []);
+    setSwipeState(null);
     setCurrentEmotion(undefined);
   }, [modCollection]);
 
-  // Reload chat history when session (character × mod) changes
+  // Load the chat index + active chat when the session (character × mod) changes.
   useEffect(() => {
-    loadChatHistory(sessionPath).then((data) => {
-      const loadedMessages = (data?.messages ?? []) as CharacterDisplayMessage[];
-      const loadedHistory = data?.chatHistory ?? [];
-      if (loadedMessages.length === 0 && loadedHistory.length === 0) {
-        // No history — seed prologue
-        seedPrologue();
-      } else {
-        setMessages(loadedMessages);
-        setChatHistory(loadedHistory);
-        // Restore suggested replies from saved data, or from mod config if only prologue
-        if (data?.suggestedReplies?.length) {
-          setSuggestedReplies(data.suggestedReplies);
-        } else {
-          const onlyPrologue = loadedMessages.length === 1 && loadedMessages[0].id === 'prologue';
-          if (onlyPrologue) {
-            const entry = getActiveModEntry(modCollection);
-            const openingReplies = entry.config.opening_rec_replies;
-            setSuggestedReplies(
-              openingReplies?.length ? openingReplies.map((r) => r.reply_text) : [],
-            );
-          } else {
-            setSuggestedReplies([]);
-          }
-        }
-        setCurrentEmotion(undefined);
+    let cancelled = false;
+    setActiveChatId('');
+    setChatIndex([]);
+    setSwipeState(null);
+    (async () => {
+      const index = await ensureChatIndex(sessionPath);
+      if (cancelled) return;
+      setChatIndex(index);
+      let stored: string | null = null;
+      try {
+        stored = localStorage.getItem(activeChatKey(sessionPath));
+      } catch {
+        // storage unavailable
       }
-    });
+      const id = index.some((e) => e.id === stored) ? stored! : index[0]?.id;
+      if (!id) {
+        seedPrologue();
+        return;
+      }
+      setActiveChatId(id);
+      try {
+        localStorage.setItem(activeChatKey(sessionPath), id);
+      } catch {
+        // storage unavailable
+      }
+      const data = await loadChatSnapshot(sessionPath, id);
+      if (cancelled) return;
+      if (!data || (data.messages.length === 0 && data.chatHistory.length === 0)) {
+        seedPrologue();
+        return;
+      }
+      setMessages(data.messages as CharacterDisplayMessage[]);
+      setChatHistory(data.chatHistory);
+      setSuggestedReplies(data.suggestedReplies ?? []);
+      setSwipeState(data.swipe ?? null);
+      setCurrentEmotion(undefined);
+    })();
     // Load memories for SP injection
     loadMemories(sessionPath).then(setMemories);
+    return () => {
+      cancelled = true;
+    };
   }, [sessionPath, modCollection, seedPrologue]);
 
   // Load configs from file (async override).
@@ -573,12 +688,36 @@ const ChatPanel: React.FC<{
   }, []);
 
   const handleClearHistory = useCallback(async () => {
-    await clearChatHistory(sessionPathRef.current);
+    if (activeChatId) {
+      await saveChatSnapshot(
+        sessionPathRef.current,
+        activeChatId,
+        {
+          version: 1,
+          savedAt: Date.now(),
+          messages: [],
+          chatHistory: [],
+          suggestedReplies: [],
+        },
+        'New Chat',
+      );
+      setChatIndex(await loadChatIndex(sessionPathRef.current));
+    } else {
+      await clearChatHistory(sessionPathRef.current);
+    }
     seedPrologue();
-  }, [seedPrologue]);
+  }, [seedPrologue, activeChatId]);
 
   /** Reset entire session — clears chat, memories, app data, and mod state */
   const handleResetSession = useCallback(async () => {
+    if (
+      // eslint-disable-next-line no-alert -- one-time destructive-action guard
+      !window.confirm(
+        'Reset this session? This deletes the chat, memories, app data, and generated images for this character/mod. To keep images, use "Clear chat" instead.',
+      )
+    ) {
+      return;
+    }
     const sp = sessionPathRef.current;
     // Clear server-side session directory
     try {
@@ -588,6 +727,9 @@ const ChatPanel: React.FC<{
     }
     // Clear local state
     localStorage.removeItem(`openroom_chat_${sp.replace(/\//g, '_')}`);
+    localStorage.removeItem(activeChatKey(sp));
+    setActiveChatId('');
+    setChatIndex([]);
     setMessages([]);
     setChatHistory([]);
     setSuggestedReplies([]);
@@ -618,6 +760,16 @@ const ChatPanel: React.FC<{
 
     // Re-seed prologue and opening replies
     seedPrologue();
+    const chatIndexAfter = await ensureChatIndex(sp);
+    setChatIndex(chatIndexAfter);
+    if (chatIndexAfter[0]) {
+      setActiveChatId(chatIndexAfter[0].id);
+      try {
+        localStorage.setItem(activeChatKey(sp), chatIndexAfter[0].id);
+      } catch {
+        // storage unavailable
+      }
+    }
 
     // Re-seed meta files
     await seedMetaFiles();
@@ -626,6 +778,228 @@ const ChatPanel: React.FC<{
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, loading]);
+
+  const handleExportChat = useCallback(() => {
+    try {
+      const payload = {
+        schemaVersion: 1,
+        exportedAt: new Date().toISOString(),
+        character,
+        messages,
+        chatHistory,
+        suggestedReplies,
+        swipe: swipeState ?? undefined,
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${character.character_name.replace(/[^a-z0-9_-]+/gi, '-')}-${Date.now()}.openroom.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      logger.error('ChatPanel', 'Export failed:', err);
+    }
+  }, [character, messages, chatHistory, suggestedReplies, swipeState]);
+
+  const currentSnapshot = useCallback(
+    (): ChatHistoryData => ({
+      version: 1,
+      savedAt: Date.now(),
+      messages: messages as DisplayMessage[],
+      chatHistory,
+      suggestedReplies,
+      swipe: swipeState ?? undefined,
+    }),
+    [messages, chatHistory, suggestedReplies, swipeState],
+  );
+
+  const persistCurrentChat = useCallback(async () => {
+    if (!activeChatId) return;
+    const entry = await saveChatSnapshot(sessionPath, activeChatId, currentSnapshot());
+    if (entry) setChatIndex((prev) => [entry, ...prev.filter((e) => e.id !== entry.id)]);
+  }, [activeChatId, sessionPath, currentSnapshot]);
+
+  const applySnapshot = useCallback((data: ChatHistoryData) => {
+    setMessages(data.messages as CharacterDisplayMessage[]);
+    setChatHistory(data.chatHistory);
+    setSuggestedReplies(data.suggestedReplies ?? []);
+    setSwipeState(data.swipe ?? null);
+    setCurrentEmotion(undefined);
+  }, []);
+
+  const buildSeedChat = useCallback((): ChatHistoryData => {
+    const entry = getActiveModEntry(modCollection);
+    const prologue = entry.config.prologue;
+    const seedMessages = prologue
+      ? [{ id: 'prologue', role: 'assistant' as const, content: prologue }]
+      : [];
+    const replies = entry.config.opening_rec_replies?.map((r) => r.reply_text) ?? [];
+    return {
+      version: 1,
+      savedAt: Date.now(),
+      messages: seedMessages,
+      chatHistory: prologue ? [{ role: 'assistant' as const, content: prologue }] : [],
+      suggestedReplies: replies,
+    };
+  }, [modCollection]);
+
+  const openChat = useCallback(
+    async (id: string) => {
+      const data = await loadChatSnapshot(sessionPath, id);
+      setActiveChatId(id);
+      try {
+        localStorage.setItem(activeChatKey(sessionPath), id);
+      } catch {
+        // storage unavailable
+      }
+      if (!data || (data.messages.length === 0 && data.chatHistory.length === 0)) {
+        seedPrologue();
+        return;
+      }
+      applySnapshot(data);
+    },
+    [sessionPath, seedPrologue, applySnapshot],
+  );
+
+  const handleNewChat = useCallback(async () => {
+    if (loading) return;
+    await persistCurrentChat();
+    const data = buildSeedChat();
+    const id = newChatId();
+    await saveChatSnapshot(sessionPath, id, data, 'New Chat');
+    applySnapshot(data);
+    setActiveChatId(id);
+    try {
+      localStorage.setItem(activeChatKey(sessionPath), id);
+    } catch {
+      // storage unavailable
+    }
+    setChatIndex(await loadChatIndex(sessionPath));
+    setShowChatList(false);
+  }, [loading, persistCurrentChat, buildSeedChat, sessionPath, applySnapshot]);
+
+  const handleSwitchChat = useCallback(
+    async (id: string) => {
+      if (loading) return;
+      if (id === activeChatId) {
+        setShowChatList(false);
+        return;
+      }
+      await persistCurrentChat();
+      await openChat(id);
+      setShowChatList(false);
+    },
+    [loading, activeChatId, persistCurrentChat, openChat],
+  );
+
+  const handleRenameChat = useCallback(
+    async (entry: ChatEntry) => {
+      if (loading) return;
+      // eslint-disable-next-line no-alert -- inline rename dialog
+      const title = window.prompt('Chat title', entry.title);
+      if (!title?.trim()) return;
+      await renameChat(sessionPath, entry.id, title);
+      setChatIndex(await loadChatIndex(sessionPath));
+    },
+    [loading, sessionPath],
+  );
+
+  const handleDeleteChat = useCallback(
+    async (entry: ChatEntry) => {
+      if (loading) return;
+      // eslint-disable-next-line no-alert -- destructive-action guard
+      if (!window.confirm(`Delete "${entry.title}"?`)) return;
+      await deleteChatSnapshot(sessionPath, entry.id);
+      const index = await loadChatIndex(sessionPath);
+      setChatIndex(index);
+      if (entry.id !== activeChatId) return;
+      setActiveChatId('');
+      if (index[0]) {
+        await openChat(index[0].id);
+        return;
+      }
+      const data = buildSeedChat();
+      const id = newChatId();
+      await saveChatSnapshot(sessionPath, id, data, 'New Chat');
+      applySnapshot(data);
+      setActiveChatId(id);
+      try {
+        localStorage.setItem(activeChatKey(sessionPath), id);
+      } catch {
+        // storage unavailable
+      }
+      setChatIndex(await loadChatIndex(sessionPath));
+    },
+    [loading, sessionPath, activeChatId, openChat, buildSeedChat, applySnapshot],
+  );
+
+  const handleExportChatEntry = useCallback(
+    async (entry: ChatEntry) => {
+      const data = await loadChatSnapshot(sessionPath, entry.id);
+      if (!data) return;
+      const payload = {
+        schemaVersion: 1,
+        exportedAt: new Date().toISOString(),
+        chatId: entry.id,
+        title: entry.title,
+        ...data,
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${entry.title.replace(/[^a-z0-9_-]+/gi, '-')}-${Date.now()}.openroom.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    },
+    [sessionPath],
+  );
+
+  const handleImportChat = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      if (loading) return;
+      const file = e.target.files?.[0];
+      if (!file) return;
+      e.target.value = '';
+      setChatImportError(null);
+      try {
+        const parsed = JSON.parse(await file.text());
+        const data: ChatHistoryData = parsed?.data ?? parsed;
+        if (!Array.isArray(data?.messages) || !Array.isArray(data?.chatHistory)) {
+          throw new Error('Not an Open Goon chat export.');
+        }
+        await persistCurrentChat();
+        const snapshot: ChatHistoryData = {
+          version: 1,
+          savedAt: Date.now(),
+          messages: data.messages,
+          chatHistory: data.chatHistory,
+          suggestedReplies: data.suggestedReplies ?? [],
+          swipe: data.swipe,
+        };
+        const id = newChatId();
+        const title = String(parsed?.title || file.name.replace(/\.json$/i, '') || 'Imported Chat');
+        await saveChatSnapshot(sessionPath, id, snapshot, title);
+        applySnapshot(snapshot);
+        setActiveChatId(id);
+        try {
+          localStorage.setItem(activeChatKey(sessionPath), id);
+        } catch {
+          // storage unavailable
+        }
+        setChatIndex(await loadChatIndex(sessionPath));
+        setShowChatList(false);
+      } catch (err) {
+        setChatImportError(err instanceof Error ? err.message : 'Import failed');
+      }
+    },
+    [loading, persistCurrentChat, sessionPath, applySnapshot],
+  );
 
   const addMessage = useCallback((msg: CharacterDisplayMessage) => {
     setMessages((prev) => [...prev, msg]);
@@ -641,13 +1015,24 @@ const ChatPanel: React.FC<{
   characterRef.current = character;
   const memoriesRef = useRef(memories);
   memoriesRef.current = memories;
+  const chatModeRef = useRef(chatMode);
+  chatModeRef.current = chatMode;
+  const modelThinkingRef = useRef(modelThinking);
+  modelThinkingRef.current = modelThinking;
 
   // User action queue
   const actionQueueRef = useRef<string[]>([]);
+  const lastSandboxEventRef = useRef<{ key: string; at: number } | null>(null);
   const processingRef = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const hardStopRef = useRef(false);
 
   const processActionQueue = useCallback(async () => {
     if (processingRef.current) return;
+    if (hardStopRef.current) {
+      actionQueueRef.current = [];
+      return;
+    }
     processingRef.current = true;
 
     while (actionQueueRef.current.length > 0) {
@@ -659,14 +1044,23 @@ const ChatPanel: React.FC<{
         ...chatHistoryRef.current,
         { role: 'user', content: actionMsg },
       ];
+      const controller = new AbortController();
+      abortRef.current = controller;
       setChatHistory(newHistory);
       setLoading(true);
       try {
-        await runConversation(newHistory, cfg);
+        await runConversation(newHistory, cfg, controller.signal);
       } catch (err) {
-        logger.error('ChatPanel', 'User action error:', err);
+        if (!controller.signal.aborted) {
+          logger.error('ChatPanel', 'User action error:', err);
+        }
       } finally {
+        abortRef.current = null;
         setLoading(false);
+      }
+      if (controller.signal.aborted) {
+        actionQueueRef.current = [];
+        break;
       }
     }
     processingRef.current = false;
@@ -692,6 +1086,7 @@ const ChatPanel: React.FC<{
       const action = evt.app_action;
       if (!action) return;
       if (action.trigger_by === 2) return;
+      if (!chatModeAllowsUserAction(chatModeRef.current, action.app_id)) return;
 
       const app = APP_REGISTRY.find((a) => a.appId === action.app_id);
       if (!app) return;
@@ -703,11 +1098,41 @@ const ChatPanel: React.FC<{
     return unsubscribe;
   }, [processActionQueue]);
 
+  // Live events from sandboxed HTML apps (Reactive mode).
+  useEffect(() => {
+    const handler = (e: Event) => {
+      if (!chatModeAllowsUserAction(chatModeRef.current)) return;
+      const detail = (e as CustomEvent).detail as {
+        appId?: number;
+        event?: string;
+        payload?: unknown;
+      };
+      if (!detail?.event) return;
+      const key = `${detail.appId}:${detail.event}:${JSON.stringify(detail.payload ?? {})}`;
+      const now = Date.now();
+      if (
+        lastSandboxEventRef.current &&
+        lastSandboxEventRef.current.key === key &&
+        now - lastSandboxEventRef.current.at < 1200
+      ) {
+        return;
+      }
+      lastSandboxEventRef.current = { key, at: now };
+      actionQueueRef.current.push(
+        `[User action in HTML app ${detail.appId}] event: ${detail.event}, payload: ${JSON.stringify(detail.payload ?? {})}`,
+      );
+      processActionQueue();
+    };
+    window.addEventListener('openroom-sandbox-event', handler);
+    return () => window.removeEventListener('openroom-sandbox-event', handler);
+  }, [processActionQueue]);
+
   // Send message
   const handleSend = useCallback(
     async (overrideText?: string) => {
       const text = overrideText ?? input.trim();
       if (!text || loading) return;
+      hardStopRef.current = false;
       if (!hasUsableLLMConfig(config)) {
         setShowSettings(true);
         return;
@@ -715,6 +1140,7 @@ const ChatPanel: React.FC<{
 
       if (!overrideText) setInput('');
       setSuggestedReplies([]);
+      setSwipeState(null);
 
       const userDisplay: CharacterDisplayMessage = {
         id: String(Date.now()),
@@ -726,28 +1152,133 @@ const ChatPanel: React.FC<{
       const newHistory: ChatMessage[] = [...chatHistory, { role: 'user', content: text }];
       setChatHistory(newHistory);
 
+      const controller = new AbortController();
+      abortRef.current = controller;
       setLoading(true);
       try {
-        await runConversation(newHistory, config);
+        await runConversation(newHistory, config, controller.signal);
       } catch (err) {
-        logger.error('ChatPanel', 'Error:', err);
-        addMessage({
-          id: String(Date.now()),
-          role: 'assistant',
-          content: `Error: ${err instanceof Error ? err.message : String(err)}`,
-        });
+        if (!controller.signal.aborted) {
+          logger.error('ChatPanel', 'Error:', err);
+          addMessage({
+            id: String(Date.now()),
+            role: 'assistant',
+            content: `Error: ${err instanceof Error ? err.message : String(err)}`,
+          });
+        }
       } finally {
+        abortRef.current = null;
         setLoading(false);
       }
     },
     [input, loading, config, chatHistory, addMessage],
   );
 
+  const handleStop = useCallback(() => {
+    hardStopRef.current = true;
+    actionQueueRef.current = [];
+    abortRef.current?.abort();
+    setLoading(false);
+  }, []);
+
+  // Continue the last assistant message with a raw text completion (appends in place).
+  const handleContinue = useCallback(async () => {
+    if (loading || !hasUsableLLMConfig(config)) return;
+    const lastAssistant = chatHistory.map((m) => m.role).lastIndexOf('assistant');
+    if (lastAssistant < 0) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setLoading(true);
+    try {
+      const extra = await completeText(
+        chatHistory.slice(0, lastAssistant + 1),
+        config,
+        controller.signal,
+      );
+      if (!extra) return;
+      const join = (base: string) => `${base}${base.endsWith(' ') ? '' : ' '}${extra}`;
+      if (swipeState && swipeState.historyIndex === lastAssistant) {
+        const contents = [...swipeState.contents];
+        contents[swipeState.index] = join(contents[swipeState.index] ?? '');
+        setSwipeState({ ...swipeState, contents });
+      }
+      setChatHistory((prev) =>
+        prev.map((m, i) => (i === lastAssistant ? { ...m, content: join(m.content) } : m)),
+      );
+      setMessages((prev) => {
+        const idx = prev.map((m) => m.role).lastIndexOf('assistant');
+        if (idx < 0) return prev;
+        const next = [...prev];
+        next[idx] = { ...next[idx], content: join(next[idx].content) };
+        return next;
+      });
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        addMessage({
+          id: String(Date.now()),
+          role: 'assistant',
+          content: `Continue failed: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    } finally {
+      abortRef.current = null;
+      setLoading(false);
+    }
+  }, [loading, config, chatHistory, addMessage, swipeState]);
+
+  const startEditMessage = useCallback((msg: CharacterDisplayMessage) => {
+    setEditingMessageId(msg.id);
+    setEditDraft(msg.content);
+  }, []);
+
+  const cancelEditMessage = useCallback(() => {
+    setEditingMessageId(null);
+    setEditDraft('');
+  }, []);
+
+  const saveEditedMessage = useCallback(() => {
+    if (!editingMessageId) return;
+    const nextContent = editDraft.trim();
+    if (!nextContent) return;
+    const userIndex = messages
+      .filter((m) => m.role === 'user')
+      .findIndex((m) => m.id === editingMessageId);
+    setMessages((prev) =>
+      prev.map((m) => (m.id === editingMessageId ? { ...m, content: nextContent } : m)),
+    );
+    setChatHistory((prev) => {
+      let seen = -1;
+      return prev.map((m) => {
+        if (m.role !== 'user') return m;
+        seen++;
+        return seen === userIndex ? { ...m, content: nextContent } : m;
+      });
+    });
+    setEditingMessageId(null);
+    setEditDraft('');
+  }, [editingMessageId, editDraft, messages]);
+
+  // Bottom-bar hard stop (Shell) and generation-state broadcast for its button.
+  useEffect(() => {
+    const handler = () => handleStop();
+    window.addEventListener('openroom-hard-stop', handler);
+    return () => window.removeEventListener('openroom-hard-stop', handler);
+  }, [handleStop]);
+
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent('openroom-generation-state', { detail: { generating: loading } }),
+    );
+  }, [loading]);
+
   // Core conversation loop
-  const runConversation = async (history: ChatMessage[], cfg: LLMConfig) => {
+  const runConversation = async (history: ChatMessage[], cfg: LLMConfig, signal?: AbortSignal) => {
+    if (hardStopRef.current) return;
     await seedMetaFiles();
     await loadActionsFromMeta();
-    const hasImageGen = !!imageGenConfigRef.current?.apiKey;
+    const igCfg = imageGenConfigRef.current;
+    const hasImageGen = !!igCfg && (igCfg.provider === 'comfyui' || !!igCfg.apiKey);
+    const hasComfy = igCfg?.provider === 'comfyui';
     const mm = modManagerRef.current;
     const char = characterRef.current;
 
@@ -759,38 +1290,153 @@ const ChatPanel: React.FC<{
       ...getFileToolDefinitions(),
       ...getMemoryToolDefinitions(),
       ...(hasImageGen ? getImageGenToolDefinitions() : []),
+      ...(hasComfy ? getH3EditToolDefinitions() : []),
+      ...getHtmlAppToolDefinitions(),
     ];
 
     const currentMemories = memoriesRef.current;
+    let postHistory = '';
+    try {
+      postHistory = localStorage.getItem('openroom-post-history') || '';
+    } catch {
+      // storage unavailable
+    }
     const fullMessages: ChatMessage[] = [
       { role: 'system', content: buildSystemPrompt(char, mm, hasImageGen, currentMemories) },
       ...history,
+      ...(postHistory.trim()
+        ? [{ role: 'system' as const, content: `Post-history instructions:\n${postHistory}` }]
+        : []),
     ];
 
     let currentMessages = fullMessages;
     let iterations = 0;
-    const maxIterations = 10;
+    const maxIterations = chatModeMaxIterations(chatModeRef.current);
+    let deliveredToUser = false;
+    let deliveredContent: string | null = null;
+    let emptyRounds = 0;
+    let lastToolResult = '';
+    let pendingReply: {
+      content: string;
+      emotion?: string;
+      replies: string[];
+      reasoning?: string;
+    } | null = null;
+    const signatureCounts = new Map<string, number>();
     pendingToolCallsRef.current = [];
 
+    const forceReply = async () => {
+      const nudge: ChatMessage = {
+        role: 'system',
+        content:
+          'You have finished the actions. Reply to the user now using the respond_to_user tool. Do not call any other tool.',
+      };
+      try {
+        const res = await chat(
+          [...currentMessages, nudge],
+          [getRespondToUserToolDef()],
+          cfg,
+          signal,
+          { disableThinking: !modelThinkingRef.current },
+        );
+        const tc = res.toolCalls.find((t) => t.function.name === 'respond_to_user');
+        if (tc) {
+          let params: Record<string, unknown> = {};
+          try {
+            params = JSON.parse(tc.function.arguments);
+          } catch {
+            // ignore
+          }
+          const expr =
+            (params.character_expression as { content?: string; emotion?: string }) ?? {};
+          const interaction = (params.user_interaction as { suggested_replies?: string[] }) ?? {};
+          const content = expr.content ?? '';
+          addMessage({
+            id: String(Date.now()),
+            role: 'assistant',
+            content,
+            reasoning: res.reasoning,
+            emotion: expr.emotion,
+            suggestedReplies: interaction.suggested_replies ?? [],
+            toolCalls:
+              pendingToolCallsRef.current.length > 0 ? [...pendingToolCallsRef.current] : undefined,
+          });
+          setSuggestedReplies(interaction.suggested_replies ?? []);
+          if (expr.emotion) {
+            clearEmotionVideoCache(character.id);
+            setCurrentEmotion(expr.emotion);
+          }
+          setChatHistory((prev) => [...prev, { role: 'assistant', content }]);
+          pendingToolCallsRef.current = [];
+          deliveredContent = content;
+          return;
+        }
+        if (res.content?.trim()) {
+          addMessage({
+            id: String(Date.now()),
+            role: 'assistant',
+            content: res.content,
+            reasoning: res.reasoning,
+            toolCalls:
+              pendingToolCallsRef.current.length > 0 ? [...pendingToolCallsRef.current] : undefined,
+          });
+          setChatHistory((prev) => [...prev, { role: 'assistant', content: res.content }]);
+          pendingToolCallsRef.current = [];
+          deliveredContent = res.content;
+          return;
+        }
+      } catch {
+        // fall through to a synthesized reply
+      }
+      const fallback = lastToolResult ? `Done. ${lastToolResult.slice(0, 200)}` : 'Done.';
+      addMessage({
+        id: String(Date.now()),
+        role: 'assistant',
+        content: fallback,
+        toolCalls:
+          pendingToolCallsRef.current.length > 0 ? [...pendingToolCallsRef.current] : undefined,
+      });
+      setChatHistory((prev) => [...prev, { role: 'assistant', content: fallback }]);
+      pendingToolCallsRef.current = [];
+      deliveredContent = fallback;
+    };
+
     while (iterations < maxIterations) {
+      if (signal?.aborted || hardStopRef.current) break;
       iterations++;
-      const response = await chat(currentMessages, tools, cfg);
+      const response = await chat(currentMessages, tools, cfg, signal, {
+        disableThinking: !modelThinkingRef.current,
+      });
 
       if (response.toolCalls.length === 0) {
-        // No tool calls — fallback plain text (shouldn't happen with respond_to_user requirement)
-        if (response.content) {
+        if (response.content?.trim()) {
           addMessage({
             id: String(Date.now()),
             role: 'assistant',
             content: response.content,
+            reasoning: response.reasoning,
             toolCalls:
               pendingToolCallsRef.current.length > 0 ? [...pendingToolCallsRef.current] : undefined,
           });
           setChatHistory((prev) => [...prev, { role: 'assistant', content: response.content }]);
           pendingToolCallsRef.current = [];
+          deliveredToUser = true;
+          deliveredContent = response.content;
+          break;
         }
-        break;
+        emptyRounds++;
+        if (emptyRounds >= 3) break;
+        currentMessages = [
+          ...currentMessages,
+          {
+            role: 'system',
+            content:
+              'You must reply to the user now using the respond_to_user tool. Do not return an empty response.',
+          },
+        ];
+        continue;
       }
+      emptyRounds = 0;
 
       // Has tool calls
       const assistantMsg: ChatMessage = {
@@ -801,7 +1447,9 @@ const ChatPanel: React.FC<{
       currentMessages = [...currentMessages, assistantMsg];
 
       // Execute each tool call
+      const toolResultStart = currentMessages.length;
       for (const tc of response.toolCalls) {
+        if (signal?.aborted || hardStopRef.current) break;
         let params: Record<string, unknown> = {};
         try {
           params = JSON.parse(tc.function.arguments);
@@ -819,23 +1467,8 @@ const ChatPanel: React.FC<{
           const emotion = expr.emotion;
           const replies = interaction.suggested_replies ?? [];
 
-          addMessage({
-            id: String(Date.now()),
-            role: 'assistant',
-            content,
-            emotion,
-            suggestedReplies: replies,
-            toolCalls:
-              pendingToolCallsRef.current.length > 0 ? [...pendingToolCallsRef.current] : undefined,
-          });
-          setSuggestedReplies(replies);
-          if (emotion) {
-            clearEmotionVideoCache(character.id);
-            setCurrentEmotion(emotion);
-          }
+          pendingReply = { content, emotion, replies, reasoning: response.reasoning };
           pendingToolCallsRef.current = [];
-
-          setChatHistory((prev) => [...prev, { role: 'assistant', content }]);
           currentMessages = [
             ...currentMessages,
             { role: 'tool', content: 'Message delivered.', tool_call_id: tc.id },
@@ -915,18 +1548,60 @@ const ChatPanel: React.FC<{
         if (isImageGenTool(tc.function.name)) {
           pendingToolCallsRef.current.push('generate_image');
           try {
-            const { result, dataUrl } = await executeImageGenTool(
+            const { result } = await executeImageGenTool(
               params as Record<string, string>,
               imageGenConfigRef.current,
+              signal,
             );
-            if (dataUrl) {
-              addMessage({
-                id: String(Date.now()) + '-img',
-                role: 'assistant',
-                content: '',
-                imageUrl: dataUrl,
-              });
-            }
+            currentMessages = [
+              ...currentMessages,
+              { role: 'tool', content: result, tool_call_id: tc.id },
+            ];
+          } catch (err) {
+            currentMessages = [
+              ...currentMessages,
+              {
+                role: 'tool',
+                content: `error: ${err instanceof Error ? err.message : String(err)}`,
+                tool_call_id: tc.id,
+              },
+            ];
+          }
+          continue;
+        }
+
+        // ---- H3 reference image edit ----
+        if (isH3EditTool(tc.function.name)) {
+          pendingToolCallsRef.current.push('edit_image');
+          try {
+            const { result } = await executeH3EditTool(
+              params as Record<string, string>,
+              imageGenConfigRef.current,
+              characterRef.current.character_meta_info?.base_image_url,
+              signal,
+            );
+            currentMessages = [
+              ...currentMessages,
+              { role: 'tool', content: result, tool_call_id: tc.id },
+            ];
+          } catch (err) {
+            currentMessages = [
+              ...currentMessages,
+              {
+                role: 'tool',
+                content: `error: ${err instanceof Error ? err.message : String(err)}`,
+                tool_call_id: tc.id,
+              },
+            ];
+          }
+          continue;
+        }
+
+        // ---- HTML sandbox apps ----
+        if (isHtmlAppTool(tc.function.name)) {
+          pendingToolCallsRef.current.push('create_html_app');
+          try {
+            const result = await executeHtmlAppTool(params as Record<string, string>);
             currentMessages = [
               ...currentMessages,
               { role: 'tool', content: result, tool_call_id: tc.id },
@@ -1024,9 +1699,52 @@ const ChatPanel: React.FC<{
         ];
       }
 
-      // Update chat history
+      const appendedTools = currentMessages.slice(toolResultStart).filter((m) => m.role === 'tool');
+      if (appendedTools.length > 0) {
+        lastToolResult = appendedTools[appendedTools.length - 1].content;
+      }
+
+      if (signal?.aborted || hardStopRef.current) break;
+
+      if (pendingReply) {
+        addMessage({
+          id: String(Date.now()),
+          role: 'assistant',
+          content: pendingReply.content,
+          reasoning: pendingReply.reasoning,
+          emotion: pendingReply.emotion,
+          suggestedReplies: pendingReply.replies,
+          toolCalls:
+            pendingToolCallsRef.current.length > 0 ? [...pendingToolCallsRef.current] : undefined,
+        });
+        setSuggestedReplies(pendingReply.replies);
+        if (pendingReply.emotion) {
+          clearEmotionVideoCache(character.id);
+          setCurrentEmotion(pendingReply.emotion);
+        }
+        setChatHistory((prev) => [...prev, { role: 'assistant', content: pendingReply.content }]);
+        pendingToolCallsRef.current = [];
+        deliveredContent = pendingReply.content;
+        deliveredToUser = true;
+        break;
+      }
+
+      // Repeated identical tool batches (no progress) -> stop and force a reply.
+      const signature = response.toolCalls
+        .map((tc) => `${tc.function.name}:${tc.function.arguments}`)
+        .sort()
+        .join('|');
+      const signatureCount = (signatureCounts.get(signature) ?? 0) + 1;
+      signatureCounts.set(signature, signatureCount);
+      if (signatureCount >= 3) break;
+
       setChatHistory(currentMessages.slice(1));
     }
+
+    if (!deliveredToUser && !signal?.aborted && !hardStopRef.current) {
+      await forceReply();
+    }
+    return deliveredContent;
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -1035,6 +1753,80 @@ const ChatPanel: React.FC<{
       handleSend();
     }
   };
+
+  // Drop the last assistant turn and let the model answer again. The previous
+  // reply is kept as a swipe alternative.
+  const handleRegenerate = useCallback(async () => {
+    if (loading || !hasUsableLLMConfig(config)) return;
+    const lastAssistant = chatHistory.map((m) => m.role).lastIndexOf('assistant');
+    if (lastAssistant < 0) return;
+    const oldContent = chatHistory[lastAssistant]?.content ?? '';
+    const baseContents =
+      swipeState && swipeState.historyIndex === lastAssistant
+        ? [...swipeState.contents]
+        : oldContent
+          ? [oldContent]
+          : [];
+    let newHistory = chatHistory.slice(0, lastAssistant);
+    while (newHistory.length > 0 && newHistory[newHistory.length - 1].role === 'tool') {
+      newHistory = newHistory.slice(0, -1);
+    }
+    setChatHistory(newHistory);
+    setMessages((prev) => {
+      const next = [...prev];
+      while (next.length > 0 && next[next.length - 1].role !== 'user') next.pop();
+      return next;
+    });
+    setSuggestedReplies([]);
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setLoading(true);
+    try {
+      const newContent = await runConversation(newHistory, config, controller.signal);
+      if (newContent) {
+        setSwipeState({
+          historyIndex: lastAssistant,
+          index: baseContents.length,
+          contents: [...baseContents, newContent],
+        });
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        addMessage({
+          id: String(Date.now()),
+          role: 'assistant',
+          content: `Regenerate failed: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    } finally {
+      abortRef.current = null;
+      setLoading(false);
+    }
+  }, [loading, config, chatHistory, addMessage, swipeState]);
+
+  const handleSwipe = useCallback(
+    (delta: number) => {
+      if (!swipeState) return;
+      const next = swipeState.index + delta;
+      if (next < 0 || next >= swipeState.contents.length) return;
+      const content = swipeState.contents[next];
+      setSwipeState({ ...swipeState, index: next });
+      setChatHistory((prev) =>
+        prev.map((m, i) => (i === swipeState.historyIndex ? { ...m, content } : m)),
+      );
+      setMessages((prev) => {
+        const idx = prev.map((m) => m.role).lastIndexOf('assistant');
+        if (idx < 0) return prev;
+        const arr = [...prev];
+        arr[idx] = { ...arr[idx], content, reasoning: undefined };
+        return arr;
+      });
+    },
+    [swipeState],
+  );
+
+  const lastAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
+  const lastHistoryAssistant = chatHistory.map((m) => m.role).lastIndexOf('assistant');
 
   if (!visible) return null;
 
@@ -1064,12 +1856,55 @@ const ChatPanel: React.FC<{
               style={{ cursor: 'pointer' }}
             >
               <span className={styles.characterName}>{character.character_name}</span>
+              <span className={styles.promptStats} title="Approximate prompt size (characters / 4)">
+                ~
+                {Math.ceil(
+                  chatHistory.reduce((n, m) => n + (m.content?.length || 0), 0) / 4,
+                ).toLocaleString()}{' '}
+                tok
+              </span>
               <ChevronRight size={14} style={{ color: 'rgba(255,255,255,0.4)' }} />
             </div>
             <div className={styles.headerActions}>
               <div onClick={() => setShowModPanel(true)} style={{ cursor: 'pointer' }}>
                 <StageIndicator modManager={modManager} />
               </div>
+              {loading && (
+                <button
+                  className={styles.iconBtn}
+                  onClick={handleStop}
+                  title="Stop generating"
+                  data-testid="hard-stop"
+                >
+                  <Square size={14} />
+                </button>
+              )}
+              <button
+                className={styles.iconBtn}
+                onClick={() => setShowThinking((v) => !v)}
+                title={showThinking ? 'Hide thinking' : 'Show thinking'}
+                data-testid="thinking-toggle"
+              >
+                <Brain size={16} />
+              </button>
+              <button
+                className={styles.iconBtn}
+                onClick={() =>
+                  setModelThinking((v) => {
+                    const next = !v;
+                    try {
+                      localStorage.setItem('openroom-model-thinking', next ? 'on' : 'off');
+                    } catch {
+                      // ignore
+                    }
+                    return next;
+                  })
+                }
+                title={`Model thinking: ${modelThinking ? 'ON' : 'OFF'}`}
+                data-testid="model-thinking-toggle"
+              >
+                <Zap size={16} style={{ opacity: modelThinking ? 1 : 0.45 }} />
+              </button>
               <button
                 className={styles.iconBtn}
                 onClick={handleResetSession}
@@ -1077,6 +1912,22 @@ const ChatPanel: React.FC<{
                 data-testid="reset-session"
               >
                 <RotateCcw size={16} />
+              </button>
+              <button
+                className={styles.iconBtn}
+                onClick={() => setShowChatList(true)}
+                title="Chats"
+                data-testid="chat-list-toggle"
+              >
+                <List size={16} />
+              </button>
+              <button
+                className={styles.iconBtn}
+                onClick={handleExportChat}
+                title="Export chat (JSON)"
+                data-testid="export-chat"
+              >
+                <Download size={16} />
               </button>
               <button
                 className={styles.iconBtn}
@@ -1103,6 +1954,26 @@ const ChatPanel: React.FC<{
             </div>
           </div>
 
+          {imageStatus && (
+            <div className={styles.imageStatus} data-testid="image-status">
+              <span className={styles.imageStatusDot} data-status={imageStatus.status} />
+              {imageStatus.status === 'error'
+                ? `Image failed: ${imageStatus.error || 'unknown error'}`
+                : imageStatus.status === 'done'
+                  ? 'Image ready — saved to Album & Image Studio'
+                  : `Generating image${imageStatus.prompt ? `: ${imageStatus.prompt.slice(0, 80)}` : '…'}`}
+              {(imageStatus.status === 'queued' || imageStatus.status === 'generating') && (
+                <button
+                  className={styles.imageStatusCancel}
+                  onClick={handleStop}
+                  data-testid="image-cancel"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          )}
+
           <div className={styles.messages} data-testid="chat-messages">
             {messages.length === 0 && (
               <div className={styles.emptyState}>
@@ -1113,6 +1984,18 @@ const ChatPanel: React.FC<{
             )}
             {messages.map((msg) => (
               <React.Fragment key={msg.id}>
+                {msg.role === 'assistant' && msg.reasoning && (
+                  <div className={styles.thinking}>
+                    <button
+                      className={styles.thinkingToggle}
+                      onClick={() => setShowThinking((v) => !v)}
+                      data-testid="thinking-block-toggle"
+                    >
+                      <Brain size={12} /> Thinking {showThinking ? '▾' : '▸'}
+                    </button>
+                    {showThinking && <pre className={styles.thinkingBody}>{msg.reasoning}</pre>}
+                  </div>
+                )}
                 <div
                   data-testid="chat-message"
                   className={`${styles.message} ${
@@ -1123,13 +2006,96 @@ const ChatPanel: React.FC<{
                         : styles.assistant
                   }`}
                 >
-                  {msg.role === 'assistant' ? renderMessageContent(msg.content) : msg.content}
+                  {msg.role === 'user' && editingMessageId === msg.id ? (
+                    <div className={styles.editBox}>
+                      <textarea
+                        className={styles.editInput}
+                        value={editDraft}
+                        onChange={(e) => setEditDraft(e.target.value)}
+                        rows={3}
+                        data-testid="message-edit-input"
+                      />
+                      <div className={styles.editActions}>
+                        <button
+                          className={styles.actionBtn}
+                          onClick={saveEditedMessage}
+                          data-testid="message-edit-save"
+                        >
+                          Save
+                        </button>
+                        <button className={styles.actionBtn} onClick={cancelEditMessage}>
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : msg.role === 'assistant' ? (
+                    renderMessageContent(msg.content)
+                  ) : (
+                    msg.content
+                  )}
                   {msg.imageUrl && (
                     <img src={msg.imageUrl} alt="Generated" className={styles.messageImage} />
                   )}
                 </div>
                 {msg.toolCalls && msg.toolCalls.length > 0 && (
                   <ActionsTaken calls={msg.toolCalls} />
+                )}
+                {!loading && msg.role === 'user' && editingMessageId !== msg.id && (
+                  <div className={styles.messageActions}>
+                    <button
+                      className={styles.actionBtn}
+                      onClick={() => startEditMessage(msg)}
+                      title="Edit message"
+                      data-testid="message-edit"
+                    >
+                      <Pencil size={11} /> Edit
+                    </button>
+                  </div>
+                )}
+                {!loading && msg.role === 'assistant' && msg.id === lastAssistantId && (
+                  <div className={styles.messageActions}>
+                    {swipeState &&
+                      swipeState.historyIndex === lastHistoryAssistant &&
+                      swipeState.contents.length > 1 && (
+                        <div className={styles.swipeRow} data-testid="swipe-row">
+                          <button
+                            className={styles.actionBtn}
+                            onClick={() => handleSwipe(-1)}
+                            disabled={swipeState.index === 0}
+                            title="Previous reply"
+                          >
+                            ‹
+                          </button>
+                          <span className={styles.swipeCount}>
+                            {swipeState.index + 1}/{swipeState.contents.length}
+                          </span>
+                          <button
+                            className={styles.actionBtn}
+                            onClick={() => handleSwipe(1)}
+                            disabled={swipeState.index === swipeState.contents.length - 1}
+                            title="Next reply"
+                          >
+                            ›
+                          </button>
+                        </div>
+                      )}
+                    <button
+                      className={styles.actionBtn}
+                      onClick={handleContinue}
+                      title="Continue this message using raw text completion"
+                      data-testid="continue-btn"
+                    >
+                      Continue
+                    </button>
+                    <button
+                      className={styles.actionBtn}
+                      onClick={handleRegenerate}
+                      title="Regenerate this reply"
+                      data-testid="regen-btn"
+                    >
+                      Regenerate
+                    </button>
+                  </div>
                 )}
               </React.Fragment>
             ))}
@@ -1159,17 +2125,95 @@ const ChatPanel: React.FC<{
               disabled={loading}
               data-testid="chat-input"
             />
-            <button
-              className={styles.sendBtn}
-              onClick={() => handleSend()}
-              disabled={loading || !input.trim()}
-              data-testid="send-btn"
-            >
-              Send
-            </button>
+            {loading ? (
+              <button className={styles.sendBtn} onClick={handleStop} data-testid="stop-btn">
+                Stop
+              </button>
+            ) : (
+              <button
+                className={styles.sendBtn}
+                onClick={() => handleSend()}
+                disabled={!input.trim()}
+                data-testid="send-btn"
+              >
+                Send
+              </button>
+            )}
           </div>
         </div>
       </div>
+
+      {showChatList && (
+        <div className={styles.chatListOverlay} onClick={() => setShowChatList(false)}>
+          <div className={styles.chatListPanel} onClick={(e) => e.stopPropagation()}>
+            <div className={styles.chatListHeader}>
+              <span className={styles.chatListHeading}>Chats</span>
+              <button className={styles.chatListNew} onClick={handleNewChat} data-testid="new-chat">
+                <Plus size={13} /> New
+              </button>
+              <button
+                className={styles.chatListNew}
+                onClick={() => importInputRef.current?.click()}
+                data-testid="import-chat"
+              >
+                <Upload size={13} /> Import
+              </button>
+              <input
+                ref={importInputRef}
+                type="file"
+                accept=".json,application/json"
+                onChange={handleImportChat}
+                style={{ display: 'none' }}
+                data-testid="import-chat-input"
+              />
+              <button className={styles.iconBtn} onClick={() => setShowChatList(false)}>
+                <X size={15} />
+              </button>
+            </div>
+            {chatImportError && <div className={styles.chatListError}>{chatImportError}</div>}
+            <input
+              className={styles.chatListSearch}
+              value={chatSearch}
+              onChange={(e) => setChatSearch(e.target.value)}
+              placeholder="Search chats…"
+              data-testid="chat-search"
+            />
+            <div className={styles.chatListItems}>
+              {chatIndex
+                .filter((e) => e.title.toLowerCase().includes(chatSearch.trim().toLowerCase()))
+                .map((entry) => (
+                  <div
+                    key={entry.id}
+                    className={`${styles.chatListItem} ${
+                      entry.id === activeChatId ? styles.chatListItemActive : ''
+                    }`}
+                    onClick={() => handleSwitchChat(entry.id)}
+                    data-testid={`chat-item-${entry.id}`}
+                  >
+                    <div className={styles.chatListInfo}>
+                      <span className={styles.chatListTitle}>{entry.title}</span>
+                      <span className={styles.chatListDate}>
+                        {new Date(entry.updatedAt).toLocaleString()}
+                      </span>
+                    </div>
+                    <div className={styles.chatListActions} onClick={(e) => e.stopPropagation()}>
+                      <button onClick={() => handleRenameChat(entry)} title="Rename">
+                        <Pencil size={12} />
+                      </button>
+                      <button onClick={() => handleExportChatEntry(entry)} title="Export">
+                        <Download size={12} />
+                      </button>
+                      <button onClick={() => handleDeleteChat(entry)} title="Delete">
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              {chatIndex.length === 0 && <div className={styles.chatListEmpty}>No chats yet.</div>}
+            </div>
+          </div>
+        </div>
+      )}
 
       {showSettings && (
         <SettingsModal
@@ -1190,6 +2234,7 @@ const ChatPanel: React.FC<{
         <CharacterPanel
           collection={charCollection}
           onSave={(col) => {
+            if (loading) return;
             setCharCollection(col);
             saveCharacterCollection(col);
             setShowCharacterPanel(false);
@@ -1203,6 +2248,7 @@ const ChatPanel: React.FC<{
           collection={modCollection}
           initialEditId={initialEditModId}
           onSave={(col) => {
+            if (loading) return;
             setModCollection(col);
             saveModCollection(col);
             const entry = getActiveModEntry(col);
@@ -1231,28 +2277,81 @@ const SettingsModal: React.FC<{
   onClose: () => void;
 }> = ({ config, imageGenConfig, onSave, onClose }) => {
   // LLM settings
-  const [provider, setProvider] = useState<LLMProvider>(config?.provider || 'minimax');
+  const [provider, setProvider] = useState<LLMProvider>(config?.provider || 'llama.cpp');
   const [apiKey, setApiKey] = useState(config?.apiKey || '');
-  const [baseUrl, setBaseUrl] = useState(
-    config?.baseUrl || getDefaultProviderConfig('minimax').baseUrl,
-  );
-  const [model, setModel] = useState(config?.model || getDefaultProviderConfig('minimax').model);
+  const [baseUrl, setBaseUrl] = useState(config?.baseUrl || '');
+  const [model, setModel] = useState(config?.model || '');
+  const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
+  const [modelFetch, setModelFetch] = useState<{ loading: boolean; error?: string }>({
+    loading: false,
+  });
   const [customHeaders, setCustomHeaders] = useState(config?.customHeaders || '');
   const [manualModelMode, setManualModelMode] = useState(false);
+  const [modelParamsText, setModelParamsText] = useState('{}');
+  const [paramsStatus, setParamsStatus] = useState<string | null>(null);
+  const [postHistory, setPostHistory] = useState(() => {
+    try {
+      return localStorage.getItem('openroom-post-history') || '';
+    } catch {
+      return '';
+    }
+  });
+
+  // The config is loaded asynchronously; keep the modal in sync when it arrives.
+  useEffect(() => {
+    if (!config) return;
+    setProvider(config.provider);
+    setApiKey(config.apiKey || '');
+    setBaseUrl(config.baseUrl || '');
+    setModel(config.model || '');
+    setCustomHeaders(config.customHeaders || '');
+  }, [config]);
+
+  useEffect(() => {
+    if (!imageGenConfig) return;
+    setIgProvider(imageGenConfig.provider);
+    setIgApiKey(imageGenConfig.apiKey || '');
+    setIgBaseUrl(imageGenConfig.baseUrl || '');
+    setIgModel(imageGenConfig.model || '');
+    setIgCustomHeaders(imageGenConfig.customHeaders || '');
+  }, [imageGenConfig]);
+
+  useEffect(() => {
+    let active = true;
+    loadModelParams(model).then((params) => {
+      if (active) setModelParamsText(JSON.stringify(params, null, 2));
+    });
+    return () => {
+      active = false;
+    };
+  }, [model]);
+
+  const handleSaveModelParams = async () => {
+    try {
+      const parsed = JSON.parse(modelParamsText || '{}');
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('Params must be a JSON object');
+      }
+      await saveModelParams(model, parsed);
+      setParamsStatus('Saved');
+    } catch (err) {
+      setParamsStatus(err instanceof Error ? err.message : 'Invalid JSON');
+    }
+  };
 
   const isPresetModel = PROVIDER_MODELS[provider]?.includes(model) ?? false;
   const showDropdown = !manualModelMode && isPresetModel;
 
   // Image gen settings
   const [igProvider, setIgProvider] = useState<ImageGenProvider>(
-    imageGenConfig?.provider || 'gemini',
+    imageGenConfig?.provider || 'comfyui',
   );
   const [igApiKey, setIgApiKey] = useState(imageGenConfig?.apiKey || '');
   const [igBaseUrl, setIgBaseUrl] = useState(
-    imageGenConfig?.baseUrl || getDefaultImageGenConfig('gemini').baseUrl,
+    imageGenConfig?.baseUrl || getDefaultImageGenConfig('comfyui').baseUrl,
   );
   const [igModel, setIgModel] = useState(
-    imageGenConfig?.model || getDefaultImageGenConfig('gemini').model,
+    imageGenConfig?.model || getDefaultImageGenConfig('comfyui').model,
   );
   const [igCustomHeaders, setIgCustomHeaders] = useState(imageGenConfig?.customHeaders || '');
 
@@ -1262,11 +2361,42 @@ const SettingsModal: React.FC<{
     setBaseUrl(defaults.baseUrl);
     setModel(defaults.model);
     setManualModelMode(false);
+    setDiscoveredModels([]);
+    setModelFetch({ loading: false });
   };
 
   const handleModelChange = (newModel: string) => {
     setModel(newModel);
     setManualModelMode(false);
+  };
+
+  const handleFetchModels = async () => {
+    setModelFetch({ loading: true });
+    try {
+      const models = await fetchAvailableModels({
+        provider,
+        apiKey,
+        baseUrl,
+        model,
+        ...(customHeaders.trim() ? { customHeaders } : {}),
+      });
+      setDiscoveredModels(models);
+      if (models.length === 0) {
+        setModelFetch({ loading: false, error: 'Server returned no models' });
+        return;
+      }
+      setModelFetch({ loading: false });
+      if (!model || !models.includes(model)) {
+        setModel(models[0]);
+        setManualModelMode(false);
+      }
+    } catch (err) {
+      setDiscoveredModels([]);
+      setModelFetch({
+        loading: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
   };
 
   const handleIgProviderChange = (p: ImageGenProvider) => {
@@ -1315,14 +2445,33 @@ const SettingsModal: React.FC<{
           <input
             className={styles.fieldInput}
             value={baseUrl}
-            onChange={(e) => setBaseUrl(e.target.value)}
+            onChange={(e) => {
+              setBaseUrl(e.target.value);
+              setDiscoveredModels([]);
+              setModelFetch({ loading: false });
+            }}
           />
         </div>
 
         <div className={styles.field}>
           <label className={styles.label}>Model</label>
           <div className={styles.modelSelectorWrapper}>
-            {showDropdown ? (
+            {discoveredModels.length > 0 ? (
+              <select
+                className={styles.select}
+                value={model}
+                onChange={(e) => handleModelChange(e.target.value)}
+              >
+                {model && !discoveredModels.includes(model) && (
+                  <option value={model}>{model}</option>
+                )}
+                {discoveredModels.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            ) : showDropdown ? (
               <>
                 <select
                   className={styles.select}
@@ -1364,7 +2513,19 @@ const SettingsModal: React.FC<{
                 )}
               </>
             )}
+            <button
+              type="button"
+              onClick={handleFetchModels}
+              className={styles.manualToggleBtn}
+              disabled={modelFetch.loading || !baseUrl.trim()}
+              title="Fetch model list from the server"
+            >
+              {modelFetch.loading ? '…' : '↻'}
+            </button>
           </div>
+          {modelFetch.error && (
+            <p style={{ color: '#f87171', fontSize: 12, margin: '4px 0 0' }}>{modelFetch.error}</p>
+          )}
         </div>
 
         <div className={styles.field}>
@@ -1376,6 +2537,62 @@ const SettingsModal: React.FC<{
             placeholder={'X-Custom-Header: value\nAnother-Header: value'}
             rows={3}
             style={{ resize: 'vertical', fontFamily: 'monospace', fontSize: '12px' }}
+          />
+        </div>
+
+        <div className={styles.field}>
+          <label className={styles.label}>
+            Request Params (JSON, merged into every request for this model)
+          </label>
+          <textarea
+            className={styles.fieldInput}
+            value={modelParamsText}
+            onChange={(e) => {
+              setModelParamsText(e.target.value);
+              setParamsStatus(null);
+            }}
+            rows={6}
+            spellCheck={false}
+            placeholder={
+              '{\n  "temperature": 0.8,\n  "top_p": 0.95,\n  "reasoning_effort": "no_think"\n}'
+            }
+            style={{ resize: 'vertical', fontFamily: 'monospace', fontSize: '12px' }}
+            data-testid="model-params-json"
+          />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
+            <button type="button" className={styles.saveBtn} onClick={handleSaveModelParams}>
+              Save params
+            </button>
+            {paramsStatus && (
+              <span
+                style={{
+                  fontSize: 11,
+                  color: paramsStatus === 'Saved' ? 'var(--cc-success, #a6e3a1)' : '#f87171',
+                }}
+              >
+                {paramsStatus}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className={styles.field}>
+          <label className={styles.label}>Post-History Instructions</label>
+          <textarea
+            className={styles.fieldInput}
+            value={postHistory}
+            onChange={(e) => {
+              setPostHistory(e.target.value);
+              try {
+                localStorage.setItem('openroom-post-history', e.target.value);
+              } catch {
+                // storage unavailable
+              }
+            }}
+            rows={3}
+            placeholder="Appended after chat history on every turn (style, rules, reminders)…"
+            style={{ resize: 'vertical' }}
+            data-testid="post-history"
           />
         </div>
 
@@ -1391,6 +2608,7 @@ const SettingsModal: React.FC<{
           >
             <option value="openai">OpenAI</option>
             <option value="gemini">Gemini</option>
+            <option value="comfyui">ComfyUI (local)</option>
           </select>
         </div>
 
@@ -1401,7 +2619,7 @@ const SettingsModal: React.FC<{
             type="password"
             value={igApiKey}
             onChange={(e) => setIgApiKey(e.target.value)}
-            placeholder="API Key..."
+            placeholder="Optional for ComfyUI / local servers"
           />
         </div>
 
@@ -1449,7 +2667,7 @@ const SettingsModal: React.FC<{
                 model,
                 ...(customHeaders.trim() ? { customHeaders } : {}),
               };
-              const igCfg: ImageGenConfig | null = igApiKey.trim()
+              const igCfg: ImageGenConfig | null = igBaseUrl.trim()
                 ? {
                     provider: igProvider,
                     apiKey: igApiKey,

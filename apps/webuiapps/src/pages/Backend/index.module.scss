@@ -1,0 +1,314 @@
+@use './styles/variables.module.scss' as *;
+
+.backend {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: $color-bg;
+  color: $color-text;
+  font-family: $font-family;
+  font-size: $font-size-md;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: $spacing-md;
+  padding: $spacing-sm $spacing-md;
+  border-bottom: 1px solid $color-border;
+  background: $color-bg-alt;
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: $spacing-xs;
+  font-size: $font-size-lg;
+  font-weight: 600;
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: $spacing-xs;
+  font-size: $font-size-sm;
+  color: $color-text-dim;
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: $color-stopped;
+}
+
+.up .dot {
+  background: $color-ready;
+}
+
+.down .dot {
+  background: $color-stopped;
+}
+
+.counts {
+  font-size: $font-size-xs;
+  color: $color-text-dim;
+  margin-left: auto;
+}
+
+.btn,
+.iconBtn,
+.smallBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: $spacing-xs;
+  border: 1px solid $color-border;
+  background: $color-bg-raised;
+  color: $color-text;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: $font-size-xs;
+  padding: $spacing-xs $spacing-sm;
+}
+
+.btn:hover,
+.iconBtn:hover,
+.smallBtn:hover {
+  border-color: $color-accent;
+}
+
+.btn:disabled,
+.smallBtn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.error {
+  padding: $spacing-sm $spacing-md;
+  color: #f87171;
+  font-size: $font-size-sm;
+  border-bottom: 1px solid $color-border;
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.listPane {
+  width: 320px;
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid $color-border;
+  background: $color-bg-alt;
+}
+
+.filter {
+  margin: $spacing-sm;
+  padding: $spacing-xs $spacing-sm;
+  border: 1px solid $color-border;
+  border-radius: 4px;
+  background: $color-bg;
+  color: $color-text;
+  font-size: $font-size-sm;
+}
+
+.list {
+  flex: 1;
+  overflow-y: auto;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: $spacing-sm;
+  padding: $spacing-xs $spacing-sm;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  cursor: pointer;
+}
+
+.row:hover {
+  background: $color-bg-raised;
+}
+
+.selected {
+  background: $color-bg-raised;
+  border-left: 2px solid $color-accent;
+}
+
+.stateDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: $color-stopped;
+}
+
+.ready {
+  background: $color-ready;
+}
+
+.starting {
+  background: $color-starting;
+}
+
+.stopping {
+  background: $color-stopping;
+}
+
+.stopped {
+  background: $color-stopped;
+}
+
+.modelId {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: $font-size-sm;
+}
+
+.stateText {
+  font-size: $font-size-xs;
+  color: $color-text-dim;
+}
+
+.detailPane {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.detailHeader {
+  display: flex;
+  align-items: center;
+  gap: $spacing-md;
+  padding: $spacing-sm $spacing-md;
+  border-bottom: 1px solid $color-border;
+}
+
+.detailTitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.tabs {
+  display: flex;
+  gap: $spacing-xs;
+  padding: $spacing-xs $spacing-md;
+  border-bottom: 1px solid $color-border;
+}
+
+.tab {
+  border: none;
+  background: none;
+  color: $color-text-dim;
+  font-size: $font-size-sm;
+  padding: $spacing-xs $spacing-sm;
+  cursor: pointer;
+}
+
+.active {
+  color: $color-text;
+  border-bottom: 2px solid $color-accent;
+}
+
+.tabBody {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: $spacing-md;
+  gap: $spacing-sm;
+}
+
+.logs {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin: 0;
+  padding: $spacing-sm;
+  background: $color-bg-alt;
+  border: 1px solid $color-border;
+  border-radius: 4px;
+  font-size: $font-size-xs;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: $font-size-xs;
+}
+
+.table th,
+.table td {
+  text-align: left;
+  padding: $spacing-xs $spacing-sm;
+  border-bottom: 1px solid $color-border;
+}
+
+.table th {
+  color: $color-text-dim;
+  font-weight: 500;
+}
+
+.path {
+  font-size: $font-size-xs;
+  color: $color-text-dim;
+  word-break: break-all;
+}
+
+.textarea {
+  flex: 1;
+  min-height: 120px;
+  resize: none;
+  padding: $spacing-sm;
+  background: $color-bg-alt;
+  border: 1px solid $color-border;
+  border-radius: 4px;
+  color: $color-text;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: $font-size-xs;
+  white-space: pre;
+  overflow: auto;
+}
+
+.empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: $color-text-dim;
+  font-size: $font-size-sm;
+}
+
+.inflightRow {
+  display: flex;
+  align-items: center;
+  gap: $spacing-sm;
+  padding: $spacing-xs 0;
+  border-bottom: 1px solid $color-border;
+  font-size: $font-size-xs;
+}
+
+.inflightPath {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

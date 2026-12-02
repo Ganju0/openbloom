@@ -4,6 +4,7 @@
  */
 
 import { getAppDisplayName, getAppDefaultSize } from './appRegistry';
+import { getSandboxApp } from './sandboxApps';
 
 export interface WindowState {
   appId: number;
@@ -56,12 +57,13 @@ export function openWindow(appId: number): void {
     return;
   }
 
-  const size = getAppDefaultSize(appId);
+  const sandbox = getSandboxApp(appId);
+  const size = sandbox ? { width: 900, height: 640 } : getAppDefaultSize(appId);
   const offset = (offsetCounter++ % 5) * 30;
 
   const win: WindowState = {
     appId,
-    title: getAppDisplayName(appId),
+    title: sandbox?.title ?? getAppDisplayName(appId),
     x: 80 + offset,
     y: 40 + offset,
     width: size.width,

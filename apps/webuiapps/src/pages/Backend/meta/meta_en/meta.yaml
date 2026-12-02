@@ -1,0 +1,127 @@
+app_id: 15
+app_name: backend
+app_display_name: Backend
+version: "1.0.0"
+description: >
+  llama-swap control app. Lists router models with their state, loads, unloads
+  and restarts them, shows per-model logs, activity and in-flight requests, and
+  edits a model's router entry or request parameters.
+displayDesc: >
+  Control the local llama-swap router: load and unload models, read logs and
+  activity, and edit per-model settings.
+
+actions:
+  - type: LOAD_MODEL
+    name: Load Model
+    description: >
+      Load a model through the router. The app triggers the upstream load and
+      waits until the model reports ready.
+    params:
+      - name: modelId
+        type: string
+        description: The router model ID to load
+        required: true
+
+  - type: UNLOAD_MODEL
+    name: Unload Model
+    description: >
+      Unload one running model.
+    params:
+      - name: modelId
+        type: string
+        description: The router model ID to unload
+        required: true
+
+  - type: UNLOAD_ALL
+    name: Unload All
+    description: >
+      Unload every running model.
+    params: []
+
+  - type: RESTART_MODEL
+    name: Restart Model
+    description: >
+      Unload a model and load it again.
+    params:
+      - name: modelId
+        type: string
+        description: The router model ID to restart
+        required: true
+
+  - type: REFRESH_MODELS
+    name: Refresh Models
+    description: >
+      Re-read the router model list and running state.
+    params: []
+
+  - type: SELECT_MODEL
+    name: Select Model
+    description: >
+      Open the detail view for one model.
+    params:
+      - name: modelId
+        type: string
+        description: The router model ID to select
+        required: true
+
+  - type: CANCEL_INFLIGHT
+    name: Cancel In-flight Request
+    description: >
+      Cancel one in-flight request by ID.
+    params:
+      - name: requestId
+        type: string
+        description: The in-flight request ID
+        required: true
+
+  - type: GET_MODEL_PARAMS
+    name: Get Model Params
+    description: >
+      Read the stored request parameters for one model as JSON.
+    params:
+      - name: modelId
+        type: string
+        description: The router model ID
+        required: true
+
+  - type: SET_MODEL_PARAMS
+    name: Set Model Params
+    description: >
+      Replace the stored request parameters for one model. Params is a JSON
+      object such as {"temperature":0.7,"chat_template_kwargs":{"reasoning_effort":"high"}}.
+      These are merged into requests; no router restart is needed.
+    params:
+      - name: modelId
+        type: string
+        description: The router model ID
+        required: true
+      - name: params
+        type: string
+        description: JSON object of request parameters
+        required: true
+
+  - type: READ_CONFIG_ENTRY
+    name: Read Config Entry
+    description: >
+      Read the llama-swap config YAML block for one model.
+    params:
+      - name: modelId
+        type: string
+        description: The router model ID
+        required: true
+
+  - type: WRITE_CONFIG_ENTRY
+    name: Write Config Entry
+    description: >
+      Replace the llama-swap config YAML block for one model. The app validates
+      the YAML and writes only that model's block. Applying it needs a model or
+      router restart.
+    params:
+      - name: modelId
+        type: string
+        description: The router model ID
+        required: true
+      - name: entryText
+        type: string
+        description: The full YAML block for that model, indented two spaces
+        required: true

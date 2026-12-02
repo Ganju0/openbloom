@@ -1,0 +1,6 @@
+name: Image Studio
+description: Generate images locally with ComfyUI, set them as wallpaper, or send them to the Album.
+actions:
+  - type: REFRESH
+    description: Reload the image gallery from disk.
+    params: []

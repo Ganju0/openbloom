@@ -11,6 +11,7 @@ import * as os from 'os';
 import { join } from 'path';
 import { generateLogFileName, createLogMiddleware } from './src/lib/logPlugin';
 import { appGeneratorPlugin } from './src/lib/appGeneratorPlugin';
+import { handleServerRequest } from '../server/src/server.mjs';
 
 const LLM_CONFIG_FILE = resolve(os.homedir(), '.openroom', 'config.json');
 const SESSIONS_DIR = resolve(os.homedir(), '.openroom', 'sessions');
@@ -252,6 +253,60 @@ function logServerPlugin(): Plugin {
   };
 }
 
+/** llama-swap control routes, served in-process (no sidecar). */
+function llamaApiPlugin(): Plugin {
+  return {
+    name: 'openroom-llama-api',
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        const pathname = (req.url || '').split('?')[0];
+        const owned =
+          pathname === '/api/health' ||
+          pathname === '/api/llamaswap' ||
+          pathname.startsWith('/api/llamaswap/') ||
+          pathname === '/api/config' ||
+          pathname.startsWith('/api/config/') ||
+          pathname === '/api/model-params';
+        if (!owned) {
+          next();
+          return;
+        }
+        try {
+          const handled = await handleServerRequest(req, res);
+          if (!handled) next();
+        } catch (err) {
+          if (!res.headersSent) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: String(err) }));
+          }
+        }
+      });
+    },
+  };
+}
+
+/**
+ * Re-register the dev API middlewares on `vite preview` so the production
+ * build is also a single process (dist + all /api routes).
+ */
+function previewApiPlugin(apiPlugins: Plugin[]): Plugin {
+  return {
+    name: 'preview-api',
+    configurePreviewServer(server) {
+      for (const plugin of apiPlugins) {
+        const hook = plugin.configureServer;
+        if (!hook) continue;
+        const fn = typeof hook === 'function' ? hook : hook.handler;
+        try {
+          fn.call(plugin, server as never);
+        } catch (err) {
+          console.error('[preview-api] failed to register', plugin.name, err);
+        }
+      }
+    },
+  };
+}
+
 /** LLM API proxy plugin — resolves browser CORS restrictions */
 function llmProxyPlugin(): Plugin {
   return {
@@ -282,10 +337,11 @@ function llmProxyPlugin(): Plugin {
               }
             }
 
+            const method = req.method || 'POST';
             const fetchRes = await fetch(targetUrl, {
-              method: req.method || 'POST',
+              method,
               headers,
-              body,
+              body: method === 'GET' || method === 'HEAD' ? undefined : body,
             });
 
             res.writeHead(fetchRes.status, {
@@ -314,6 +370,68 @@ function llmProxyPlugin(): Plugin {
             res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
           }
         });
+      });
+    },
+  };
+}
+
+/** ComfyUI proxy plugin — forwards /api/comfy to the URL in X-Comfy-Target-URL */
+function comfyProxyPlugin(): Plugin {
+  return {
+    name: 'comfy-proxy',
+    configureServer(server) {
+      server.middlewares.use('/api/comfy', async (req, res) => {
+        const targetUrl = req.headers['x-comfy-target-url'] as string | undefined;
+        if (!targetUrl) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Missing X-Comfy-Target-URL header' }));
+          return;
+        }
+
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(chunk as Buffer);
+        const body = chunks.length > 0 ? Buffer.concat(chunks) : undefined;
+
+        const headers: Record<string, string> = {};
+        const skipKeys = new Set([
+          'host',
+          'connection',
+          'content-length',
+          'x-comfy-target-url',
+          'accept-encoding',
+          // ComfyUI rejects cross-origin POSTs by Origin; forward server-to-server.
+          'origin',
+        ]);
+        for (const [key, val] of Object.entries(req.headers)) {
+          if (typeof val !== 'string' || skipKeys.has(key)) continue;
+          headers[key] = val;
+        }
+
+        try {
+          const upstream = await fetch(targetUrl, {
+            method: req.method || 'GET',
+            headers,
+            body,
+          });
+          res.writeHead(upstream.status, {
+            'Content-Type': upstream.headers.get('content-type') || 'application/json',
+            'Cache-Control': 'no-cache',
+          });
+          if (!upstream.body) {
+            res.end();
+            return;
+          }
+          const reader = upstream.body.getReader();
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            res.write(value);
+          }
+          res.end();
+        } catch (err) {
+          res.writeHead(502, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+        }
       });
     },
   };
@@ -391,13 +509,19 @@ const config = ({ mode }: ConfigEnv): UserConfigExport => {
     return '/';
   };
   const skipLegacy = env.VITE_SKIP_LEGACY === 'true';
-  const plugins: PluginOption[] = [
+  const apiPlugins: Plugin[] = [
+    llamaApiPlugin(),
     llmConfigPlugin(),
     sessionDataPlugin(),
     logServerPlugin(),
     llmProxyPlugin(),
+    comfyProxyPlugin(),
     jsonFilePlugin('characters', '/api/characters', CHARACTERS_FILE),
     jsonFilePlugin('mods', '/api/mods', MODS_FILE),
+  ];
+  const plugins: PluginOption[] = [
+    ...apiPlugins,
+    previewApiPlugin(apiPlugins),
     appGeneratorPlugin({
       llmConfigFile: LLM_CONFIG_FILE,
       projectRoot: resolve(__dirname, '../..'),
@@ -455,9 +579,13 @@ const config = ({ mode }: ConfigEnv): UserConfigExport => {
       },
     },
     base: getBase(),
+    // Keep production builds from poisoning the dev optimize-deps cache.
+    cacheDir: resolve(__dirname, isProd ? 'node_modules/.vite-build' : 'node_modules/.vite'),
     server: {
       host: true,
       port: 3000,
+      allowedHosts: true,
+      proxy: {},
     },
     define: {
       __APP__: JSON.stringify(env.APP_ENVIRONMENT),
