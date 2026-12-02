@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Pencil,
   List,
+  Menu,
   Square,
   Brain,
   Zap,
@@ -80,6 +81,12 @@ import {
   type CanvasPayload,
 } from '@/lib/canvasTools';
 import { SANDBOX_BRIDGE } from '@/lib/sandboxBridge';
+import {
+  createCanvasEntry,
+  deleteCanvasEntry,
+  getCanvasEntries,
+  type CanvasEntry,
+} from '@/lib/canvasStore';
 import { getSandboxApps } from '@/lib/sandboxApps';
 import { getH3EditToolDefinitions, isH3EditTool, executeH3EditTool } from '@/lib/h3EditTools';
 import { useIsMobile } from '@/lib/useIsMobile';
@@ -293,7 +300,7 @@ Rules:
 
 When you receive "[User performed action in ... (appName: xxx)]", the appName is already provided. Read its meta.yaml to understand available actions, then respond accordingly. For games, respond with your own move — think strategically.
 
-When a visual would communicate better than text — a cafe menu, a diagram, a whiteboard sketch, a table, a note — use show_canvas. It appears as a centered sandboxed window over the chat (not an app icon) and can be styled like a chalkboard, menu card, paper, or anything else. Call it again to replace the canvas.
+When a visual would communicate better than text — a cafe menu, a diagram, a whiteboard sketch, a table, a note, a prototype, or an interactive choice screen — use show_canvas. It opens a draggable floating HTML window that stays open; previous versions are saved per character. Interactive elements can call window.openroom.emit("event", payload) and the event comes back to you as a [Canvas interaction] message. Generated image URLs can be embedded with <img src="..."> or CSS background-image. Call show_canvas again with updated HTML to create a new version.
 
 IMPORTANT: You MUST use the respond_to_user tool to send all messages to the user. Do NOT output plain text responses. Include your emotion and 3 suggested replies.${hasImageGen ? '\n\nYou can use generate_image to create images from text prompts. The generated image will be displayed in chat.' : ''}`;
 
@@ -554,8 +561,121 @@ const ChatPanel: React.FC<{
   const [showChatList, setShowChatList] = useState(false);
   const [canvas, setCanvas] = useState<CanvasPayload | null>(null);
   const [canvasOpen, setCanvasOpen] = useState(false);
+  const [canvasHistory, setCanvasHistory] = useState<CanvasEntry[]>(() =>
+    getCanvasEntries(character.id),
+  );
+  const [showCanvasHistory, setShowCanvasHistory] = useState(false);
+  const [canvasPos, setCanvasPos] = useState({ x: 0, y: 0 });
+  const canvasIframeRef = useRef<HTMLIFrameElement>(null);
+  const canvasDragRef = useRef<{ startX: number; startY: number; x: number; y: number } | null>(
+    null,
+  );
   const pendingCanvasRef = useRef<CanvasPayload | null>(null);
   const lastAttachedCanvasRef = useRef<CanvasPayload | null>(null);
+
+  const canvasDimensions = useCallback(() => {
+    const width = Math.min(760, Math.round(window.innerWidth * 0.92));
+    const height = isMobile
+      ? Math.round(window.innerHeight * 0.62)
+      : Math.min(560, Math.round(window.innerHeight * 0.7));
+    return { width, height };
+  }, [isMobile]);
+
+  const centerCanvas = useCallback(() => {
+    const { width, height } = canvasDimensions();
+    const bottomInset = isMobile ? 56 : 0;
+    setCanvasPos({
+      x: Math.max(8, Math.round((window.innerWidth - width) / 2)),
+      y: Math.max(8, Math.round((window.innerHeight - bottomInset - height) / 2)),
+    });
+  }, [canvasDimensions, isMobile]);
+
+  const openCanvas = useCallback(
+    (payload: CanvasPayload) => {
+      setCanvas(payload);
+      setShowCanvasHistory(false);
+      centerCanvas();
+      setCanvasOpen(true);
+    },
+    [centerCanvas],
+  );
+
+  useEffect(() => {
+    setCanvasHistory(getCanvasEntries(character.id));
+    setCanvasOpen(false);
+    setCanvas(null);
+    setShowCanvasHistory(false);
+  }, [character.id]);
+
+  const selectCanvasEntry = useCallback(
+    (entry: CanvasEntry) => {
+      openCanvas(entry);
+    },
+    [openCanvas],
+  );
+
+  const handleDeleteCanvas = useCallback(
+    (id: string) => {
+      const entries = deleteCanvasEntry(character.id, id);
+      setCanvasHistory(entries);
+      if (canvas?.id === id) {
+        const next = entries[0];
+        if (next) setCanvas(next);
+        else {
+          setCanvas(null);
+          setCanvasOpen(false);
+        }
+      }
+    },
+    [character.id, canvas?.id],
+  );
+
+  const downloadCanvas = useCallback(() => {
+    if (!canvas) return;
+    const blob = new Blob([canvas.html], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `${canvas.title.replace(/[^a-z0-9._-]+/gi, '-') || 'canvas'}.html`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  }, [canvas]);
+
+  const handleCanvasDragStart = useCallback(
+    (e: React.PointerEvent) => {
+      if ((e.target as HTMLElement).closest('button')) return;
+      e.preventDefault();
+      canvasDragRef.current = {
+        startX: e.clientX,
+        startY: e.clientY,
+        x: canvasPos.x,
+        y: canvasPos.y,
+      };
+      const { width, height } = canvasDimensions();
+      const onMove = (ev: PointerEvent) => {
+        const drag = canvasDragRef.current;
+        if (!drag) return;
+        const bottomInset = isMobile ? 56 : 0;
+        setCanvasPos({
+          x: Math.max(0, Math.min(window.innerWidth - width, drag.x + ev.clientX - drag.startX)),
+          y: Math.max(
+            0,
+            Math.min(window.innerHeight - bottomInset - height, drag.y + ev.clientY - drag.startY),
+          ),
+        });
+      };
+      const onUp = () => {
+        canvasDragRef.current = null;
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    },
+    [canvasDimensions, canvasPos, isMobile],
+  );
   const [chatImportError, setChatImportError] = useState<string | null>(null);
   const [chatSearch, setChatSearch] = useState('');
   const [swipeState, setSwipeState] = useState<ChatSwipe | null>(null);
@@ -1374,6 +1494,21 @@ const ChatPanel: React.FC<{
     return () => window.removeEventListener('openroom-sandbox-event', handler);
   }, [processActionQueue]);
 
+  // Interactions inside a canvas (buttons/forms) are surfaced to the model.
+  useEffect(() => {
+    const handler = (e: MessageEvent) => {
+      if (e.source !== canvasIframeRef.current?.contentWindow) return;
+      const data = e.data as { type?: string; event?: string; payload?: unknown } | null;
+      if (!data || data.type !== 'openroom:emit' || !data.event) return;
+      actionQueueRef.current.push(
+        `[Canvas interaction] event: ${data.event}, payload: ${JSON.stringify(data.payload ?? {})}`,
+      );
+      processActionQueue();
+    };
+    window.addEventListener('message', handler);
+    return () => window.removeEventListener('message', handler);
+  }, [processActionQueue]);
+
   // Send message
   const handleSend = useCallback(
     async (overrideText?: string) => {
@@ -1873,9 +2008,11 @@ const ChatPanel: React.FC<{
           pendingToolCallsRef.current.push('show_canvas');
           try {
             const payload = parseCanvasArgs(params as Record<string, string>);
-            pendingCanvasRef.current = payload;
-            setCanvas(payload);
-            setCanvasOpen(true);
+            const entry = createCanvasEntry(character.id, payload.title, payload.html);
+            const stored = { ...payload, id: entry.id };
+            setCanvasHistory(getCanvasEntries(character.id));
+            pendingCanvasRef.current = stored;
+            openCanvas(stored);
             currentMessages = [
               ...currentMessages,
               { role: 'tool', content: 'success: canvas shown to the user', tool_call_id: tc.id },
@@ -2199,6 +2336,25 @@ const ChatPanel: React.FC<{
             >
               <List size={16} />
             </button>
+            {canvasHistory.length > 0 && (
+              <button
+                className={styles.iconBtn}
+                onClick={() => {
+                  const latest = canvas ?? canvasHistory[0];
+                  if (!latest) return;
+                  if (!canvas) {
+                    setCanvas(latest);
+                    centerCanvas();
+                  }
+                  setCanvasOpen(true);
+                  setShowCanvasHistory(true);
+                }}
+                title="Canvases"
+                data-testid="canvas-history-toggle"
+              >
+                <Menu size={16} />
+              </button>
+            )}
             <div
               className={styles.headerLeft}
               onClick={() => setShowCharacterPanel(true)}
@@ -2358,20 +2514,6 @@ const ChatPanel: React.FC<{
                 {msg.toolCalls && msg.toolCalls.length > 0 && (
                   <ActionsTaken calls={msg.toolCalls} />
                 )}
-                {msg.role === 'assistant' && msg.canvas && (
-                  <div className={styles.messageActions}>
-                    <button
-                      className={styles.actionBtn}
-                      onClick={() => {
-                        setCanvas(msg.canvas!);
-                        setCanvasOpen(true);
-                      }}
-                      data-testid="message-canvas"
-                    >
-                      Show canvas
-                    </button>
-                  </div>
-                )}
                 {!loading &&
                   (msg.role === 'user' || msg.role === 'assistant') &&
                   editingMessageId !== msg.id && (
@@ -2484,27 +2626,80 @@ const ChatPanel: React.FC<{
       </div>
 
       {canvas && canvasOpen && (
-        <div className={styles.canvasOverlay} onClick={() => setCanvasOpen(false)}>
-          <div className={styles.canvasWindow} onClick={(e) => e.stopPropagation()}>
-            <div className={styles.canvasHeader}>
-              <span className={styles.canvasTitle}>{canvas.title}</span>
-              <button
-                className={styles.canvasClose}
-                onClick={() => setCanvasOpen(false)}
-                title="Close canvas"
-                data-testid="canvas-close"
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <iframe
-              className={styles.canvasFrame}
-              title={canvas.title}
-              srcDoc={SANDBOX_BRIDGE + canvas.html}
-              sandbox="allow-scripts allow-forms allow-modals"
-              data-testid="canvas-frame"
-            />
+        <div
+          className={styles.canvasWindow}
+          style={{
+            left: canvasPos.x,
+            top: canvasPos.y,
+            width: canvasDimensions().width,
+            height: canvasDimensions().height,
+          }}
+          data-testid="canvas-window"
+        >
+          <div className={styles.canvasHeader} onPointerDown={handleCanvasDragStart}>
+            <button
+              className={styles.canvasIconBtn}
+              onClick={() => setShowCanvasHistory((v) => !v)}
+              title="Canvas history"
+              data-testid="canvas-menu"
+            >
+              <Menu size={15} />
+            </button>
+            <span className={styles.canvasTitle}>{canvas.title}</span>
+            <button
+              className={styles.canvasIconBtn}
+              onClick={downloadCanvas}
+              title="Download HTML"
+              data-testid="canvas-download"
+            >
+              <Download size={15} />
+            </button>
+            <button
+              className={styles.canvasClose}
+              onClick={() => setCanvasOpen(false)}
+              title="Close canvas"
+              data-testid="canvas-close"
+            >
+              <X size={16} />
+            </button>
           </div>
+          {showCanvasHistory && (
+            <div className={styles.canvasHistoryList} data-testid="canvas-history">
+              {canvasHistory.length === 0 && (
+                <div className={styles.canvasHistoryEmpty}>No saved canvases</div>
+              )}
+              {canvasHistory.map((entry) => (
+                <div key={entry.id} className={styles.canvasHistoryRow}>
+                  <button
+                    className={`${styles.canvasHistoryItem} ${
+                      entry.id === canvas.id ? styles.canvasHistoryActive : ''
+                    }`}
+                    onClick={() => selectCanvasEntry(entry)}
+                  >
+                    <span className={styles.canvasHistoryTitle}>{entry.title}</span>
+                    <span className={styles.canvasHistoryDate}>
+                      {new Date(entry.updatedAt).toLocaleString()}
+                    </span>
+                  </button>
+                  <button
+                    className={styles.canvasHistoryDelete}
+                    onClick={() => handleDeleteCanvas(entry.id)}
+                    title="Delete canvas"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <iframe
+            ref={canvasIframeRef}
+            className={styles.canvasFrame}
+            title={canvas.title}
+            srcDoc={SANDBOX_BRIDGE + canvas.html}
+            sandbox="allow-scripts allow-forms allow-modals"
+            data-testid="canvas-frame"
+          />
         </div>
       )}
 

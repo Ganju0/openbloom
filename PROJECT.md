@@ -1714,3 +1714,12 @@ reply — no mocks, no page errors.
 - Restored hiding the floating dock whenever a mobile app window is open; it no longer overlays app content.
 - Added an emergency Stop button to the mobile app title bar (`window-stop-<id>`) whenever generation is active. Stop can be pressed while an app is open; it dispatches the same latched hard stop.
 - Verified: dock hidden over Backend while idle and generating; app title Stop visible while generating; pressing it held the request count. Bubble blur and chat blur fixes remain in place.
+
+## 59. Work log — canvas as a floating per-character app
+
+- Replaced the modal canvas overlay with a draggable fixed window (z 150000). Desktop and mobile use the same window; mobile sizing is 92vw × 62vh above the nav, floating rather than full-screen. Dragging is clamped to the viewport.
+- Added per-character canvas persistence in `lib/canvasStore.ts` (`openroom_canvases_<characterId>`). Every `show_canvas` creates a new version, opens it, and adds it to history.
+- Canvas header now has a hamburger history menu with per-entry delete, a Download HTML button, and Close. When closed, a header canvas button reopens the current/latest canvas and its history. Removed the per-message **Show canvas** buttons.
+- Canvas interactions use the existing sandbox bridge: `window.openroom.emit(event, payload)` is caught from the canvas iframe and queued as `[Canvas interaction] ...` for the model, so choosing options/prototypes can drive the next response.
+- Updated the canvas tool/system prompt to describe the persistent draggable window, versions, image URLs, and `window.openroom.emit`.
+- Verified at 390×844 with a mocked model: window 361×525 at x=16/y=133, header drag moved it, an in-canvas button triggered a `[Canvas interaction]` model call, download produced `Canvas-1.html`, history rendered, and no page errors. Tests/lint/build pass.
