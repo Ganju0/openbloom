@@ -1747,3 +1747,9 @@ reply — no mocks, no page errors.
 - **Security:** the endpoint is loopback-only unless `OPENROOM_TERMINAL_ALLOW_REMOTE=1` is explicitly set. This matters because authentication is still deferred; exposing the app publicly with the terminal enabled would be a remote shell.
 - Shell starts in `OPENROOM_TERMINAL_CWD` or `$HOME`, with initial rows/cols from the client. Resizing the window fits the display but does not yet send a PTY resize (known limitation).
 - Verified in Chromium: Terminal app opens, shows `Connected`, `echo terminal_ok` executes, and output appears. Tests/lint/build pass.
+
+## 65. Work log — terminal disabled by default
+
+- The terminal is now **off by default**. `/api/terminal` returns 503 unless `OPENROOM_TERMINAL_ENABLED=1`. Remote clients also require `OPENROOM_TERMINAL_ALLOW_REMOTE=1`; otherwise 403.
+- Terminal UI now shows “Terminal disabled or unavailable on this host” instead of hanging on Connecting when the socket is refused or closes before opening.
+- Added both env flags to the `run.sh` / `run-prod.sh` headers. Remote terminal remains unsafe until authentication exists.

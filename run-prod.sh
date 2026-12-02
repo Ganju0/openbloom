@@ -5,6 +5,8 @@
 #   LLAMA_SWAP_URL     default http://127.0.0.1:8888
 #   LLAMA_SWAP_CONFIG  default /mnt/4TBNVME/AI/LLMs/configs/llama-swap-debian/config.yaml
 #   COMFY_URL          default http://127.0.0.1:8189
+#   OPENROOM_TERMINAL_ENABLED=1        enable the local terminal (off by default)
+#   OPENROOM_TERMINAL_ALLOW_REMOTE=1   allow terminal from LAN/phone (unsafe without auth)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"

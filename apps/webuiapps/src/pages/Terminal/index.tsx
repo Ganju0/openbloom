@@ -56,6 +56,7 @@ const TerminalApp: React.FC = () => {
     let term: any = null;
     let fit: any = null;
     let observer: ResizeObserver | null = null;
+    let connectTimer: ReturnType<typeof setTimeout> | null = null;
 
     const connect = async () => {
       ensureStyles();
@@ -90,9 +91,20 @@ const TerminalApp: React.FC = () => {
       socket = new WebSocket(
         `${protocol}//${window.location.host}/api/terminal?cols=${term.cols}&rows=${term.rows}`,
       );
-      socket.onopen = () => setStatus('Connected');
-      socket.onclose = () => setStatus((prev) => (prev === 'Connected' ? 'Session ended' : prev));
-      socket.onerror = () => setStatus('Terminal unavailable (local access only)');
+      socket.onopen = () => {
+        if (connectTimer) clearTimeout(connectTimer);
+        setStatus('Connected');
+      };
+      socket.onclose = () =>
+        setStatus((prev) =>
+          prev === 'Connected' ? 'Session ended' : 'Terminal disabled or unavailable on this host',
+        );
+      socket.onerror = () => setStatus('Terminal disabled or unavailable on this host');
+      connectTimer = setTimeout(() => {
+        if (socket?.readyState !== WebSocket.OPEN) {
+          setStatus('Terminal disabled or unavailable on this host');
+        }
+      }, 2500);
       socket.onmessage = (event) => {
         try {
           const message = JSON.parse(String(event.data));
@@ -132,6 +144,7 @@ const TerminalApp: React.FC = () => {
 
     return () => {
       disposed = true;
+      if (connectTimer) clearTimeout(connectTimer);
       observer?.disconnect();
       socket?.close();
       term?.dispose();

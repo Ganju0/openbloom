@@ -26,6 +26,11 @@ export function attachTerminalServer(httpServer) {
       return;
     }
     if (pathname !== '/api/terminal') return;
+    if (process.env.OPENROOM_TERMINAL_ENABLED !== '1') {
+      socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
     if (!isLoopback(req) && process.env.OPENROOM_TERMINAL_ALLOW_REMOTE !== '1') {
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       socket.destroy();
