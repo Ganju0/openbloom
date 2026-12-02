@@ -1733,3 +1733,8 @@ reply — no mocks, no page errors.
 
 - Audre's desktop instructions now explicitly say to call `show_canvas` only when the user asks for a visual or the visual content changes; ordinary replies/greetings/acknowledgements must leave the canvas alone. The global canvas prompt/tool description now says the same.
 - Added defaults migration v6 to apply the instruction change to existing Audrey installs.
+
+## 63. Work log — simplify Audrey canvas prompt
+
+- Removed the instruction that told Audrey to redraw/update the canvas after every menu choice. She now creates the interactive menu when asked, reacts to `menu_choice` in chat, and leaves the canvas alone unless the user asks for a changed menu/order view. Added a suggestion to use an HTML app for things that need repeated iteration.
+- Dropped the code-level duplicate-canvas guard; this is a prompt behavior change only. Migration v7 applies the new instruction to existing Audrey installs.

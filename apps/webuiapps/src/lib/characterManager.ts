@@ -208,10 +208,10 @@ export const DEFAULT_COLLECTION: CharacterCollection = {
     [DEFAULT_CHARACTER_ID]: DEFAULT_CHARACTER,
     [DEFAULT_AUDREY.id]: DEFAULT_AUDREY,
   },
-  defaultsVersion: 6,
+  defaultsVersion: 7,
 };
 
-const DEFAULTS_VERSION = 6;
+const DEFAULTS_VERSION = 7;
 
 /**
  * Add bundled defaults that were introduced after a collection was created and
@@ -284,6 +284,14 @@ export function migrateDefaultCharacters(collection: CharacterCollection): Chara
 
   // v6: keep Audrey from redrawing the canvas on every conversational turn.
   if (version < 6 && items.audrey) {
+    items.audrey = {
+      ...items.audrey,
+      desktop_instructions: DEFAULT_AUDREY.desktop_instructions,
+    };
+  }
+
+  // v7: simplify Audrey's canvas prompt; interactions do not force a redraw.
+  if (version < 7 && items.audrey) {
     items.audrey = {
       ...items.audrey,
       desktop_instructions: DEFAULT_AUDREY.desktop_instructions,
