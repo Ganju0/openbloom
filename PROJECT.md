@@ -109,7 +109,8 @@ Section for the user to manually add project notes and change requests.
 | Vibe apps from chat | HTML sandbox implemented; compiled React still dev-time |
 | Runtime app registration/icons | Implemented for HTML sandbox (dynamic icons/windows) |
 | Character card import | Implemented: character + card wallpaper + generated palette |
-| Bundled default characters | Aoi + Audrey (card, generated scene, H3 idle clip) |
+| Bundled default characters | Aoi + Audrey (Audrey active by default; original card wallpaper; no generated clips) |
+| Character canvas | Implemented: `show_canvas` centered sandboxed overlay + per-character desktop/canvas instructions |
 | Built-in codegen loop | Not implemented (HTML tool bypasses it) |
 | One standalone server (no sidecar) | Implemented: one dev process and one production preview process (dist + APIs) |
 | Mobile phone shell | Implemented: full-screen apps; Back/Stop + Home + Chat + Settings + Recents; minimize/restore |
@@ -1407,21 +1408,105 @@ reply — no mocks, no page errors.
 
 ## 39. Work log — bundled Audrey + mobile Stop/Settings/Chat
 
-- Bundled Audrey assets under `apps/webuiapps/public/audrey/`:
+- Bundled Audrey asset under `apps/webuiapps/public/audrey/`:
   - `audrey-card.png` — the real `Audrey_1 (1).png` ST card (492 KB)
-  - `audrey-scene.png` — the generated Krea 2 autumn coffee-shop scene (1280×720)
-  - `audrey-happy.mp4` — the real H3 idle clip (4.46 s, first = last frame)
+  - The generated coffee-shop scene and H3 idle clip were removed: they did not match the card.
 - `lib/audreyCharacter.ts` defines `DEFAULT_AUDREY` from the extracted card persona + generated
-  palette (`bg #411d0a`, accent `#e96723`), card avatar, scene wallpaper, and the happy/default
-  emotion video. `DEFAULT_COLLECTION` now contains Aoi + Audrey (Aoi remains active).
-- One-time migration via `defaultsVersion: 1` adds Audrey to existing collections and persists
-  through `/api/characters`; the marker prevents a deliberately deleted Audrey from reappearing.
+  palette (`bg #411d0a`, accent `#e96723`). The **original card** is the avatar, chat image and
+  wallpaper (`contain`/center); there are no emotion videos. `DEFAULT_COLLECTION` now contains Aoi +
+  Audrey with **Audrey as the active default**.
+- One-time migration `defaultsVersion: 2` adds Audrey to existing collections, refreshes her screen
+  to the original card, removes the generated `emotion_videos`, and switches a default (Aoi/Audrey)
+  selection to Audrey. A custom active character is preserved, and the version marker prevents a
+  deliberately deleted Audrey from reappearing.
 - Mobile bottom nav now contains **Back (or Stop while generating), Home, Chat, Settings, Recents**.
   Stop replaces Back only during generation, so it sits in the same reachable bar as the chat and
   settings shortcuts. Chat toggles the panel; Settings opens the chat settings modal via
   `openroom-open-settings`.
-- Verified: fresh default collection has Aoi + Audrey; old Aoi-only collections migrate once and
-  persist; assets return 200; selecting Audrey applies `#411d0a` and the scene wallpaper; the H3
-  clip is mapped to happy/default; mobile nav shows Stop during generation, stopping works, and
-  Back returns afterward; Chat/Settings buttons work. 161 tests, lint 0 errors, build includes the
-  public Audrey assets.
+- Verified: fresh collection opens as Audrey; a v1 collection migrates to version 2, switches to
+  Audrey, uses `/audrey/audrey-card.png` with `contain`/center, and no longer has `emotion_videos`;
+  the merged collection is POSTed to `/api/characters`; the theme is `#411d0a`; mobile nav shows
+  Stop during generation, stopping works, and Back returns afterward; Chat/Settings buttons work.
+  161 tests, lint 0 errors, build includes only the public Audrey card.
+
+## 40. Character presentation & Studio notes (design; not implemented)
+
+**Naming**
+- **Bottom bar** = the floating quick bar (wallpaper, mode, chat, etc.).
+- The **mobile navigation bar** (Back/Stop, Home, Chat, Settings, Recents) is separate and stays as-is.
+- **Automatic mod** = the LLM-generated scenario/mod (prologue, opening replies, stages) that the
+  current card-upload path creates in addition to the character. It is separate from the character
+  import; the manual-import change removes this automatic LLM step (or moves it behind an explicit
+  "Generate mod" action). Audrey starting with Aoi's line is the default mod's prologue, not her card
+  greeting.
+
+**Manual card import**
+- Upload PNG/CharX. If it is a character card, import the character and open the editor prefilled with
+  name, persona/prompt, first message, alternate greetings, and the card image. The user reviews and
+  saves. No automatic mod generation, wallpaper/idle generation, theme extraction, or animation.
+- If it is just an image, create a blank character with the image as card/avatar and let the user fill
+  the fields manually.
+- Editor actions: **Use card as wallpaper** (card-only presentation); optional generated/alternate
+  images later. The card is the default avatar/base unless replaced.
+- Editor upload slots (with URL fallback): **Card/avatar**, **Desktop wallpaper (landscape)**, and
+  **Idle base (portrait)**. Store assets per character in stable character asset paths.
+
+**Theme**
+- One dropdown: **Auto** (default), built-in presets, and generated/custom.
+- Auto re-derives at startup and whenever the character or its presentation image changes (not just
+  on a button press). Implementation is code-only: the existing canvas extractor in `lib/palette.ts`
+  samples the image and builds the palette; no LLM is involved. Cache by image URL/version so startup
+  does not flicker; if the image is CORS-blocked or fails, fall back to the last palette or a preset.
+- Assumption: Auto uses the current presentation image if one is set (wallpaper, else card/avatar);
+  selecting a preset overrides Auto. A **Generate from avatar** action can force a refresh.
+
+**Greetings**
+- Import `firstMessage` + `alternateGreetings`; make them editable in the character editor.
+- A new chat starts on greeting 0 and can swipe left/right before the first user message, like
+  SillyTavern. Sending a user message locks the choice. Characters without greetings fall back to the
+  active mod's prologue. (Audrey has 1 first message + 2 alternates; the current app wrongly shows
+  Aoi's mod prologue.)
+
+**Presentation modes (per character)**
+1. **Card only** — card as wallpaper, no animations. Cheapest and simplest.
+2. **One idle loop** — a portrait idle video/clip, fixed background, no emotion changes.
+3. **Emotion-reactive clips** — portrait idle clips change with emotion; more GPU/storage cost.
+4. **Alternate base image** — generate/import a different portrait base.
+- Mobile wallpaper: idle clip when available, otherwise the portrait idle base/card.
+- Desktop wallpaper: the landscape wallpaper, with card/base fallback.
+- Animations are produced in **Animation Studio** from the idle base; clips live in the database and
+  are attached/removed from the character later. Import does not auto-create or auto-attach them.
+
+**Mobile presentation**
+- Portrait character wallpaper above; **chat is transparent and occupies the bottom one-third** of
+  the screen. Desktop layout stays as-is. Add a readability scrim behind text.
+- The floating **bottom bar floats above the open chat** so its controls stay reachable.
+- **Immersion** toggle in the bottom bar hides app icons only. Simple on/off, not remembered per
+  character; mobile navigation bar unchanged.
+
+**Live wallpaper**
+- Keep the current toggle/mechanism for now. It may later become a full-bleed idle/video wallpaper;
+  the exact video-source mechanism is intentionally deferred.
+
+**Studio notes**
+- Studio is the asset factory: import/generate idle base variants, produce emotion/idle clips, preview
+  accept/regenerate, and persist the results in the database.
+- The character editor attaches selected clips; no implicit attachment at import.
+- Presentation choice is explicit per character; the same card can run card-only or animated.
+
+## 41. Work log — centered character canvas + desktop instructions
+
+- `lib/canvasTools.ts`: `show_canvas(title, html)` tool with a 200 KB cap. It is not an app: no
+  desktop icon, no app registry entry, and no persistence as a window.
+- ChatPanel renders the canvas as a centered sandboxed iframe over the chat with a close button.
+  Desktop size is 760×560; mobile is 92vw × 62vh centered above the mobile nav. Settings/chat
+  overlays can sit above it; the mobile nav stays on top.
+- `CharacterConfig.desktop_instructions` and an editor textarea; the text is injected into the system
+  prompt as “How {name} should use the desktop, tools, and canvas.” A general prompt line also tells
+  characters when to prefer the canvas (menus, diagrams, whiteboards, notes).
+- Audrey's default instructions tell her to render The Black Cow Cafe menu as a chalkboard-style
+  canvas, with doodles and warm autumn styling.
+- Verified with a mocked model: the tool call shows a sandboxed canvas containing the menu HTML,
+  no app icon is registered, Audrey's instructions appear in the system prompt, and closing removes
+  the canvas. Desktop overlay measured 762×562; mobile overlay 361×525 with the nav still present.
+  Build/tests pass.

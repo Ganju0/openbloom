@@ -107,3 +107,17 @@ Isolated HOME, real llama-swap `Hy4-flash-EXL3` and real ComfyUI `:8189`, no moc
   the card, generated clips are removed, and the merged collection is POSTed.
 - Mobile nav: Stop replaces Back while generating; Stop, Home, Chat, Settings, Recents all in the
   bottom bar; Settings opens the modal; Chat toggles the panel.
+
+## Centered character canvas
+
+- `show_canvas` returns a centered sandboxed iframe, not an app icon.
+- Desktop overlay ~762×562; mobile 361×525 above the 56px nav; close removes it.
+- Per-character `desktop_instructions` appear in the system prompt; Audrey's menu/chalkboard
+  instruction was present.
+
+## Global system instructions
+
+- Settings textarea (`openroom-global-instructions`) is appended to every character's system prompt
+  before per-character `desktop_instructions`.
+- Verified the text reaches the model request and persists across reload.
+- Built-in tool/desktop/canvas guide remains hardcoded and always present.

@@ -168,6 +168,9 @@ const CharacterEditor: React.FC<{
   const [name, setName] = useState(character.character_name);
   const [gender, setGender] = useState(character.character_gender_desc);
   const [desc, setDesc] = useState(character.character_desc);
+  const [desktopInstructions, setDesktopInstructions] = useState(
+    character.desktop_instructions || '',
+  );
   const [imageUrl, setImageUrl] = useState(character.character_meta_info?.base_image_url || '');
   const [theme, setTheme] = useState(character.theme || DEFAULT_THEME_ID);
   const [customPalette, setCustomPalette] = useState<ThemePalette | null>(
@@ -267,6 +270,7 @@ const CharacterEditor: React.FC<{
       character_name: name.trim() || 'Unnamed',
       character_gender_desc: gender.trim(),
       character_desc: desc.trim(),
+      desktop_instructions: desktopInstructions.trim() || undefined,
       character_emotion_list: emotions,
       character_meta_info: {
         ...character.character_meta_info,
@@ -327,6 +331,17 @@ const CharacterEditor: React.FC<{
               onChange={(e) => setDesc(e.target.value)}
               rows={6}
               placeholder="Describe the character's personality, background, speaking style..."
+            />
+          </div>
+
+          <div className={styles.field}>
+            <label className={styles.label}>Desktop & Canvas Instructions</label>
+            <textarea
+              className={styles.textarea}
+              value={desktopInstructions}
+              onChange={(e) => setDesktopInstructions(e.target.value)}
+              rows={4}
+              placeholder="How should this character use apps, tools, and the HTML canvas? e.g. show the cafe menu as a chalkboard."
             />
           </div>
 

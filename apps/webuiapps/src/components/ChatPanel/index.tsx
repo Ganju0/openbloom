@@ -75,6 +75,13 @@ import {
   executeImageGenTool,
 } from '@/lib/imageGenTools';
 import { getHtmlAppToolDefinitions, isHtmlAppTool, executeHtmlAppTool } from '@/lib/htmlAppTools';
+import {
+  getCanvasToolDefinitions,
+  isCanvasTool,
+  parseCanvasArgs,
+  type CanvasPayload,
+} from '@/lib/canvasTools';
+import { SANDBOX_BRIDGE } from '@/lib/sandboxBridge';
 import { getH3EditToolDefinitions, isH3EditTool, executeH3EditTool } from '@/lib/h3EditTools';
 import { loadModelParams, saveModelParams } from '@/lib/backend/modelParams';
 import {
@@ -215,6 +222,20 @@ function buildSystemPrompt(
 ): string {
   let prompt = getCharacterPromptContext(character);
 
+  let globalInstructions = '';
+  try {
+    globalInstructions = localStorage.getItem('openroom-global-instructions') || '';
+  } catch {
+    // storage unavailable
+  }
+  if (globalInstructions.trim()) {
+    prompt += `\n\nGlobal instructions for all characters:\n${globalInstructions.trim()}`;
+  }
+
+  if (character.desktop_instructions?.trim()) {
+    prompt += `\n\nHow ${character.character_name} should use the desktop, tools, and canvas:\n${character.desktop_instructions.trim()}`;
+  }
+
   if (modManager) {
     prompt += '\n' + modManager.buildStageReminder();
   }
@@ -240,6 +261,8 @@ Rules:
 - NAS paths in guide.md like "/articles/xxx.json" map to "apps/{appName}/data/articles/xxx.json". This prefix rule applies to ALL paths — always preserve the full subdirectory structure from guide.md.
 
 When you receive "[User performed action in ... (appName: xxx)]", the appName is already provided. Read its meta.yaml to understand available actions, then respond accordingly. For games, respond with your own move — think strategically.
+
+When a visual would communicate better than text — a cafe menu, a diagram, a whiteboard sketch, a table, a note — use show_canvas. It appears as a centered sandboxed window over the chat (not an app icon) and can be styled like a chalkboard, menu card, paper, or anything else. Call it again to replace the canvas.
 
 IMPORTANT: You MUST use the respond_to_user tool to send all messages to the user. Do NOT output plain text responses. Include your emotion and 3 suggested replies.${hasImageGen ? '\n\nYou can use generate_image to create images from text prompts. The generated image will be displayed in chat.' : ''}`;
 
@@ -479,6 +502,7 @@ const ChatPanel: React.FC<{
   const [chatIndex, setChatIndex] = useState<ChatEntry[]>([]);
   const [activeChatId, setActiveChatId] = useState('');
   const [showChatList, setShowChatList] = useState(false);
+  const [canvas, setCanvas] = useState<CanvasPayload | null>(null);
   const [chatImportError, setChatImportError] = useState<string | null>(null);
   const [chatSearch, setChatSearch] = useState('');
   const [swipeState, setSwipeState] = useState<ChatSwipe | null>(null);
@@ -601,6 +625,7 @@ const ChatPanel: React.FC<{
     const openingReplies = entry.config.opening_rec_replies;
     setSuggestedReplies(openingReplies?.length ? openingReplies.map((r) => r.reply_text) : []);
     setSwipeState(null);
+    setCanvas(null);
     setCurrentEmotion(undefined);
   }, [modCollection]);
 
@@ -610,6 +635,7 @@ const ChatPanel: React.FC<{
     setActiveChatId('');
     setChatIndex([]);
     setSwipeState(null);
+    setCanvas(null);
     (async () => {
       const index = await ensureChatIndex(sessionPath);
       if (cancelled) return;
@@ -1298,6 +1324,7 @@ const ChatPanel: React.FC<{
       ...(hasImageGen ? getImageGenToolDefinitions() : []),
       ...(hasComfy ? getH3EditToolDefinitions() : []),
       ...getHtmlAppToolDefinitions(),
+      ...getCanvasToolDefinitions(),
     ];
 
     const currentMemories = memoriesRef.current;
@@ -1589,6 +1616,29 @@ const ChatPanel: React.FC<{
             currentMessages = [
               ...currentMessages,
               { role: 'tool', content: result, tool_call_id: tc.id },
+            ];
+          } catch (err) {
+            currentMessages = [
+              ...currentMessages,
+              {
+                role: 'tool',
+                content: `error: ${err instanceof Error ? err.message : String(err)}`,
+                tool_call_id: tc.id,
+              },
+            ];
+          }
+          continue;
+        }
+
+        // ---- Centered HTML canvas (not an app) ----
+        if (isCanvasTool(tc.function.name)) {
+          pendingToolCallsRef.current.push('show_canvas');
+          try {
+            const payload = parseCanvasArgs(params as Record<string, string>);
+            setCanvas(payload);
+            currentMessages = [
+              ...currentMessages,
+              { role: 'tool', content: 'success: canvas shown to the user', tool_call_id: tc.id },
             ];
           } catch (err) {
             currentMessages = [
@@ -2149,6 +2199,31 @@ const ChatPanel: React.FC<{
         </div>
       </div>
 
+      {canvas && (
+        <div className={styles.canvasOverlay} onClick={() => setCanvas(null)}>
+          <div className={styles.canvasWindow} onClick={(e) => e.stopPropagation()}>
+            <div className={styles.canvasHeader}>
+              <span className={styles.canvasTitle}>{canvas.title}</span>
+              <button
+                className={styles.canvasClose}
+                onClick={() => setCanvas(null)}
+                title="Close canvas"
+                data-testid="canvas-close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <iframe
+              className={styles.canvasFrame}
+              title={canvas.title}
+              srcDoc={SANDBOX_BRIDGE + canvas.html}
+              sandbox="allow-scripts allow-forms allow-modals"
+              data-testid="canvas-frame"
+            />
+          </div>
+        </div>
+      )}
+
       {showChatList && (
         <div className={styles.chatListOverlay} onClick={() => setShowChatList(false)}>
           <div className={styles.chatListPanel} onClick={(e) => e.stopPropagation()}>
@@ -2295,6 +2370,13 @@ const SettingsModal: React.FC<{
   const [manualModelMode, setManualModelMode] = useState(false);
   const [modelParamsText, setModelParamsText] = useState('{}');
   const [paramsStatus, setParamsStatus] = useState<string | null>(null);
+  const [globalInstructions, setGlobalInstructions] = useState(() => {
+    try {
+      return localStorage.getItem('openroom-global-instructions') || '';
+    } catch {
+      return '';
+    }
+  });
   const [postHistory, setPostHistory] = useState(() => {
     try {
       return localStorage.getItem('openroom-post-history') || '';
@@ -2580,6 +2662,26 @@ const SettingsModal: React.FC<{
               </span>
             )}
           </div>
+        </div>
+
+        <div className={styles.field}>
+          <label className={styles.label}>Global System Instructions (all characters)</label>
+          <textarea
+            className={styles.fieldInput}
+            value={globalInstructions}
+            onChange={(e) => {
+              setGlobalInstructions(e.target.value);
+              try {
+                localStorage.setItem('openroom-global-instructions', e.target.value);
+              } catch {
+                // storage unavailable
+              }
+            }}
+            rows={4}
+            placeholder="Shared writing style, tone, and desktop/canvas conventions. The built-in tool guide is always included; per-character instructions are applied after this."
+            style={{ resize: 'vertical' }}
+            data-testid="global-instructions"
+          />
         </div>
 
         <div className={styles.field}>

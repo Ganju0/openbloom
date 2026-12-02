@@ -43,6 +43,8 @@ export interface CharacterConfig {
   character_name: string;
   character_gender_desc: string;
   character_desc: string;
+  /** Per-character guidance for tools, desktop actions, and the HTML canvas. */
+  desktop_instructions?: string;
   character_emotion_list: readonly string[];
   character_meta_info?: CharacterMetaInfo;
   /** Theme preset id (see lib/themes.ts) or a generated palette id. */

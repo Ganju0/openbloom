@@ -801,3 +801,78 @@
     display: none;
   }
 }
+
+/* ---- Centered character canvas (not an app) ---- */
+.canvasOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 150000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px 16px 72px;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(2px);
+}
+
+.canvasWindow {
+  width: min(760px, 92vw);
+  height: min(560px, 70vh);
+  display: flex;
+  flex-direction: column;
+  background: var(--cc-bg, #1c1d20);
+  border: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.14);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+}
+
+.canvasHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.1);
+  background: var(--cc-bg-2, #121214);
+}
+
+.canvasTitle {
+  flex: 1;
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.85);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvasClose {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.6);
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+}
+
+.canvasFrame {
+  flex: 1;
+  width: 100%;
+  border: none;
+  background: #fff;
+}
+
+@media (max-width: 820px) {
+  .canvasOverlay {
+    padding: 10px 10px 66px;
+  }
+
+  .canvasWindow {
+    width: 92vw;
+    height: 62vh;
+    border-radius: 10px;
+  }
+}
