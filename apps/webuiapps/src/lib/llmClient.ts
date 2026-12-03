@@ -86,10 +86,10 @@ async function isLlamaSwapEndpoint(baseUrl: string): Promise<boolean> {
   }
 }
 
-/** Persist a model selection and let other windows (chat, settings) follow it. */
+/** Persist a llama-swap model selection and let other windows (chat, settings) follow it. */
 export async function updateSelectedModel(model: string): Promise<LLMConfig | null> {
   const current = await loadConfig();
-  if (!current || current.model === model) return current;
+  if (!current || current.provider !== 'llama.cpp' || current.model === model) return current;
   const persisted = await loadPersistedConfig();
   const next: LLMConfig = { ...current, model };
   await saveConfig(next, persisted?.imageGen ?? null);

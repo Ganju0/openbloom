@@ -866,6 +866,14 @@ describe('selected model follows llama-swap', () => {
     expect(posted).toHaveLength(0);
   });
 
+  it('does not rewrite a non-llama.cpp selection', async () => {
+    mockSwap({ running: [], persist: { llm: { ...LLAMASWAP_CONFIG, provider: 'openai' } } });
+
+    const next = await updateSelectedModel('Inkling-2-Mini');
+
+    expect(next?.model).toBe('Gemma-4');
+  });
+
   it('broadcasts an explicit model selection', async () => {
     mockSwap({ running: [] });
     const seen: string[] = [];
