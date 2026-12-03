@@ -18,6 +18,7 @@ import {
   type ToolDef,
 } from '../llmClient';
 import { getDefaultProviderConfig, type LLMConfig } from '../llmModels';
+import { loadModelParams } from '../backend/modelParams';
 
 vi.mock('../backend/modelParams', () => ({
   loadModelParams: vi.fn().mockResolvedValue({}),
@@ -98,6 +99,7 @@ function makeErrorResponse(status: number, bodyText: string) {
 beforeEach(() => {
   localStorage.clear();
   vi.restoreAllMocks();
+  vi.mocked(loadModelParams).mockResolvedValue({});
 });
 
 afterEach(() => {
@@ -399,6 +401,39 @@ describe('chat()', () => {
       expect(body.tools).toBeUndefined();
     });
 
+    it('does not send reasoning_effort to generic OpenAI-compatible servers', async () => {
+      const mockFetch = vi.fn().mockResolvedValueOnce(makeOpenAIResponse('ok'));
+      globalThis.fetch = mockFetch;
+      const tabbyConfig: LLMConfig = {
+        provider: 'openai',
+        apiKey: '',
+        baseUrl: 'http://127.0.0.1:5555/v1',
+        model: 'Inkling-2-Mini-exl3-sc4.10bpw',
+      };
+
+      await chat(MOCK_MESSAGES, [], tabbyConfig, undefined, { disableThinking: true });
+
+      const body = JSON.parse(mockFetch.mock.calls[0][1].body as string);
+      expect(body.reasoning_effort).toBeUndefined();
+    });
+
+    it('honours a per-model reasoning_effort override', async () => {
+      vi.mocked(loadModelParams).mockResolvedValueOnce({ reasoning_effort: 'high' });
+      const mockFetch = vi.fn().mockResolvedValueOnce(makeOpenAIResponse('ok'));
+      globalThis.fetch = mockFetch;
+      const tabbyConfig: LLMConfig = {
+        provider: 'openai',
+        apiKey: '',
+        baseUrl: 'http://127.0.0.1:5555/v1',
+        model: 'Inkling-2-Mini-exl3-sc4.10bpw',
+      };
+
+      await chat(MOCK_MESSAGES, [], tabbyConfig, undefined, { disableThinking: true });
+
+      const body = JSON.parse(mockFetch.mock.calls[0][1].body as string);
+      expect(body.reasoning_effort).toBe('high');
+    });
+
     it('throws with status code when API returns error', async () => {
       globalThis.fetch = vi
         .fn()
@@ -440,6 +475,22 @@ describe('chat()', () => {
       const headers = mockFetch.mock.calls[0][1].headers as Record<string, string>;
       expect(headers['X-LLM-Target-URL']).toContain('deepseek.com');
     });
+
+    it('uses a low reasoning_effort when thinking is disabled', async () => {
+      const deepseekConfig: LLMConfig = {
+        ...MOCK_OPENAI_CONFIG,
+        provider: 'deepseek',
+        baseUrl: 'https://api.deepseek.com/v1',
+        model: 'deepseek-reasoner',
+      };
+      const mockFetch = vi.fn().mockResolvedValueOnce(makeOpenAIResponse('ok'));
+      globalThis.fetch = mockFetch;
+
+      await chat(MOCK_MESSAGES, [], deepseekConfig, undefined, { disableThinking: true });
+
+      const body = JSON.parse(mockFetch.mock.calls[0][1].body as string);
+      expect(body.reasoning_effort).toBe('low');
+    });
   });
 
   describe('llama.cpp provider (OpenAI-compatible)', () => {
@@ -458,12 +509,24 @@ describe('chat()', () => {
     it('strips Qwen-style think tags from assistant content', async () => {
       const mockFetch = vi
         .fn()
-        .mockResolvedValueOnce(makeOpenAIResponse('<think>hidden reasoning</think>Hello there'));
+        .mockResolvedValueOnce(
+          makeOpenAIResponse('\u003cthink\u003ehidden reasoning</think>Hello there'),
+        );
       globalThis.fetch = mockFetch;
 
       const result = await chat(MOCK_MESSAGES, [], MOCK_LLAMACPP_CONFIG);
 
       expect(result.content).toBe('Hello there');
+    });
+
+    it('uses no_think when thinking is disabled', async () => {
+      const mockFetch = vi.fn().mockResolvedValueOnce(makeOpenAIResponse('ok'));
+      globalThis.fetch = mockFetch;
+
+      await chat(MOCK_MESSAGES, [], MOCK_LLAMACPP_CONFIG, undefined, { disableThinking: true });
+
+      const body = JSON.parse(mockFetch.mock.calls[0][1].body as string);
+      expect(body.reasoning_effort).toBe('no_think');
     });
 
     it('extracts Gemma thought-channel reasoning', async () => {

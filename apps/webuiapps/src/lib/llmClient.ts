@@ -3,7 +3,7 @@
  * Supports OpenAI-compatible / Anthropic-compatible formats
  */
 
-import type { LLMConfig } from './llmModels';
+import type { LLMConfig, LLMProvider } from './llmModels';
 import { loadModelParams, mergeModelParams } from './backend/modelParams';
 
 import { logger } from './logger';
@@ -235,6 +235,19 @@ export interface ChatOptions {
   requestOverrides?: Record<string, unknown>;
 }
 
+/**
+ * Value accepted by providers whose chat templates understand llama.cpp-style
+ * effort hints. Other OpenAI-compatible servers (TabbyAPI, vLLM, OpenAI)
+ * reject unknown reasoning_effort values with a 400, so the field is omitted
+ * unless the model's saved params set it explicitly.
+ */
+function defaultReasoningEffort(provider: LLMProvider, modelId: string): string | undefined {
+  if (/glm/.test(modelId)) return undefined;
+  if (provider === 'llama.cpp') return 'no_think';
+  if (provider === 'deepseek') return 'low';
+  return undefined;
+}
+
 export async function chat(
   messages: ChatMessage[],
   tools: ToolDef[],
@@ -352,15 +365,14 @@ async function chatOpenAI(
   const params = await loadModelParams(config.model);
   const body = mergeModelParams<Record<string, unknown>>({ model: config.model, messages }, params);
   if (options.disableThinking) {
-    // A per-model value wins; otherwise use family defaults. DeepSeek/vLLM wants
-    // low/medium/high, hy4/qwen accept no_think, GLM rejects the field.
-    const modelId = config.model.toLowerCase();
+    // A per-model value wins; otherwise only send the family default to
+    // servers whose templates understand it. llama.cpp wants no_think,
+    // DeepSeek wants low/medium/high, GLM rejects the field.
     if (params.reasoning_effort !== undefined) {
       body.reasoning_effort = params.reasoning_effort;
-    } else if (/deepseek/.test(modelId)) {
-      body.reasoning_effort = 'low';
-    } else if (!/glm/.test(modelId)) {
-      body.reasoning_effort = 'no_think';
+    } else {
+      const effort = defaultReasoningEffort(config.provider, config.model.toLowerCase());
+      if (effort !== undefined) body.reasoning_effort = effort;
     }
   }
   if (options.requestOverrides) {
