@@ -2,7 +2,25 @@
 
 All notable changes to this project will be documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
+The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- Bundled Sakura character (cherry blossom wallpaper, assistant persona, built-in app and HTML app
+  instructions), now the default selection.
+
+### Changed
+
+- Character-generated images no longer change the wallpaper by default; show them on the canvas or
+  in an HTML app instead.
+
+### Fixed
+
+- OpenAI-compatible endpoints (TabbyAPI, vLLM, OpenAI) no longer receive the llama.cpp-only
+  `reasoning_effort: no_think` value, which TabbyAPI rejected with HTTP 400.
 
 ## [0.1.0] - 2026-03-03
 

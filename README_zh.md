@@ -1,223 +1,148 @@
 # OpenBloom
 
-**OpenBloom** 是 [MiniMax-AI/OpenRoom](https://github.com/MiniMax-AI/OpenRoom) 的本地模型自托管分支。项目结构、功能与测试记录见 [PROJECT.md](./PROJECT.md)。
+OpenBloom 是一个面向本地模型与角色的自托管桌面环境，是
+[MiniMax-AI/OpenRoom](https://github.com/MiniMax-AI/OpenRoom)（MIT）的分支。项目围绕 llama-swap、llama.cpp、TabbyAPI、vLLM 以及其他 OpenAI 兼容后端构建，而不是依赖云端 API。
 
----
+- 仓库：<https://github.com/Ganju0/openbloom>
+- 上游：<https://github.com/MiniMax-AI/OpenRoom>
+- 设计与功能记录：[PROJECT.md](./PROJECT.md)
+- 变更记录：[CHANGELOG.md](./CHANGELOG.md)
 
-# VibeApps
+## 这个分支做了什么
 
-中文 | [English](./README.md)
-
-> 想象一个运行在浏览器里的桌面系统 —— 而且有个 AI 知道怎么操作上面的每一个应用。
-
-![License](https://img.shields.io/badge/license-MIT-blue.svg)
-
-**[官网](https://www.openroom.ai)** · **[X / Twitter](https://x.com/openroom_ai_)**
-
-
-## 这是什么？
-
-VibeApps 把完整的桌面体验搬进了浏览器 —— 可以拖拽、缩放的窗口，可以并排打开的应用，一切都裹在简洁的类 macOS 界面里。但真正让它不一样的，是内置的那个 **AI Agent**。
-
-不用翻菜单、找按钮，直接告诉它你想做什么：
-
-> *"来点爵士乐"* —— 音乐应用开始播放。
->
-> *"帮我写一篇今天爬山的日记"* —— 日记本打开，新条目已经写好。
->
-> *"下一盘棋吧"* —— 棋盘已经摆好。
-
-Agent 不只是打开应用 —— 它真的在**操作**它们。它读取数据、触发动作、更新状态，所有交互都通过一套结构化的 Action 系统完成。
-
-所有数据都存在浏览器本地。没有后端、不用注册、开箱即用。你的数据留在 IndexedDB 里，完全属于你自己。
-
-## 内置应用
-
-开箱即有一整套应用，随时可以探索：
-
-| 应用 | 说明 |
-|------|------|
-| 🎵 Music | 完整的播放器，支持播放列表、播放控制和专辑封面 |
-| ♟️ Chess | 经典国际象棋，完整规则判定 |
-| ⚫ Gomoku | 五子棋 —— 规则简单，策略深远 |
-| 🃏 FreeCell | 靠实力说话的空当接龙 |
-| 📧 Email | 收件箱、已发送、草稿箱，熟悉的邮件体验 |
-| 📔 Diary | 带心情标记的个人日记，记录你的每一天 |
-| 🐦 Twitter | 一个你能完全掌控的社交信息流 |
-| 📷 Album | 浏览和管理你的照片集 |
-| 📰 CyberNews | 精选新闻聚合，保持信息灵通 |
-
-每个应用都与 AI Agent 深度集成 —— 你可以用自然语言和它们中的任何一个互动。
+- **本地模型优先。** 通过 base
+  URL 接入 llama.cpp/llama-swap、TabbyAPI、vLLM 或任意 OpenAI 兼容端点。模型列表从 `/v1/models`
+  获取；每个模型的请求参数保存在 `~/.openroom/models/{model}.json`。
+- **llama-swap 控制应用。**
+  Backend 应用可以列出模型、加载/卸载/重启、查看日志和进行中的请求、编辑模型请求参数，以及读写 llama-swap 配置条目。Agent 也可以调用同样的动作。
+- **角色驱动聊天。**
+  内置 Sakura、Audrey、Aoi；支持 SillyTavern 角色卡导入、每个角色的壁纸/主题/应用/采样器/剧情模组、开场白、头像模式、记忆、建议回复、消息编辑、原生 Continue、重新生成/切换回复，以及思考内容的捕获与推理开关。
+- **可被模型操作的桌面。**
+  内置应用向 Agent 暴露结构化动作；角色生成的单文件 HTML 应用运行在沙箱中，并通过宿主桥接上报状态和事件。
+- **本地图像与视频。** ComfyUI 图像生成（默认 Krea 2）、Image Studio、Animation Studio（MiniMax
+  H3 图生视频）以及 Album 集成。生成的图片进入 Album 和 Image
+  Studio，可以显示在画布或 HTML 应用中；除非用户明确要求，否则不会改变壁纸。
+- **单进程。** 开发与预览模式下由 Vite 同时提供前端和全部 `/api` 路由，没有独立 sidecar 进程。
+- **单用户密码认证。** 首次设置只允许从宿主机本地完成；也可以通过 `OPENROOM_AUTH_PASSWORD` 配置。
+- **本地终端，默认关闭。**
+  通过 WebSocket 提供真实 PTY；默认只允许 loopback，开启远程访问并配置 IP 白名单后才允许远程连接。
 
 ## 快速开始
 
-### 前置条件
-
-| 工具 | 版本 | 检查 | 安装 |
-|------|------|------|------|
-| **Node.js** | 18+ | `node -v` | [nodejs.org](https://nodejs.org/) |
-| **pnpm** | 9+ | `pnpm -v` | `npm install -g pnpm@9` |
-
-> **国内用户？** 取消 `.npmrc` 中的镜像注释行，通过 npmmirror 加速下载。
-
-### 60 秒跑起来
+需要 Node.js 18+ 和 pnpm 9+。
 
 ```bash
-# 克隆并进入项目
-git clone https://github.com/MiniMax-AI/OpenRoom.git
-cd OpenRoom
-
-# 安装依赖
+git clone https://github.com/Ganju0/openbloom.git
+cd openbloom
 pnpm install
-
-# （可选）配置环境变量
-cp apps/webuiapps/.env.example apps/webuiapps/.env
-
-# 启动
-pnpm dev
+./run.sh
 ```
 
-打开 `http://localhost:3000` —— 你会看到一个带应用图标的桌面。**双击**即可打开任意应用。
+打开 <http://localhost:3000>。首次运行时在宿主机上设置密码，然后在 **Settings**
+中把 LLM 提供商指向你的后端。
 
-### 认识 AI Agent（浏览器内聊天）
-
-点击右下角的**聊天图标**，一个面板会滑出来 —— 这就是你的 Agent。
-
-自然地输入：*"播放下一首歌"*、*"看看我的邮件"*、*"开一局新棋"*。Agent 会自动判断该找哪个应用、执行什么操作，然后帮你搞定。
-
-> **提示：** 需要配置 LLM API Key，在聊天面板的设置中完成。
->
-> 这个聊天面板用来**使用**已有的应用。想要**创建**新应用？请看下方的 [Vibe 工作流](#用一句话创造新应用) —— 那是在 Claude Code CLI 中运行的。
-
-## 用一句话创造新应用
-
-这才是最有意思的部分。通过 **Vibe 工作流**，你只需要描述想要什么，就能生成一个完整的、可以直接使用的应用。不用写模板代码、不用搭脚手架 —— [Claude Code](https://docs.anthropic.com/en/docs/claude-code) 会处理一切。
-
-> **注意区分：** Vibe 工作流运行在 **Claude Code（CLI 终端）** 中，不是浏览器里的聊天面板。浏览器里的聊天面板用来操作已有应用；创建新应用是在你的开发环境中进行的。
-
-### 从零创建
+生产构建与预览：
 
 ```bash
-/vibe WeatherApp 做一个天气仪表盘，展示 5 天天气预报和温度曲线图
+./run-prod.sh
 ```
 
-背后，工作流会依次走过 **6 个阶段** —— 每一步都建立在前一步的基础上：
+`run.sh` 和 `run-prod.sh` 会读取 `.env.local` 并强制正确的 `NODE_ENV`。如果依赖 `/api`
+中间件，请使用这两个脚本，而不是直接运行 `pnpm dev`。
 
-```
-需求分析    →  到底要做什么？
-架构设计    →  组件、数据模型、状态结构
-任务规划    →  拆成可执行的开发任务
-代码生成    →  写出 React + TypeScript 代码
-资源生成    →  生成图标和图片素材
-项目集成    →  注册应用，让它出现在桌面上
-```
+## 后端
 
-完成后，你的新应用就上线了 —— 自带 AI Agent 集成。
+在 **Settings → Global settings** 中选择提供商；模型字段旁的刷新按钮会请求 `/v1/models`。
 
-### 迭代现有应用
+| 后端                                                 | 提供商      | Base URL 示例               |
+| ---------------------------------------------------- | ----------- | --------------------------- |
+| llama-swap                                           | `llama.cpp` | `http://127.0.0.1:8888`     |
+| llama.cpp server                                     | `llama.cpp` | `http://127.0.0.1:8080`     |
+| TabbyAPI                                             | `OpenAI`    | `http://127.0.0.1:5555/v1`  |
+| vLLM                                                 | `OpenAI`    | `http://127.0.0.1:9999/v1`  |
+| OpenAI                                               | `OpenAI`    | `https://api.openai.com/v1` |
+| DeepSeek、Z.ai、Kimi、OpenRouter、Anthropic、MiniMax | 内置提供商  | 提供商默认值                |
 
-已经有了一个应用，想加点东西？描述你的需求就行：
+TabbyAPI 的模型加载模式可以直接使用：设置
+`inline_model_loading: true`，聊天请求会按模型名自动加载。vLLM 和 llama.cpp 只需填写 base URL。
 
-```bash
-/vibe MusicApp 添加一个歌词面板，播放时显示同步歌词
-```
-
-这会触发一个聚焦的 **4 阶段变更工作流**：影响分析 → 任务规划 → 代码实现 → 验证检查。
-
-### 续跑与重跑
-
-```bash
-# 从中断处继续
-/vibe MyApp
-
-# 跳到指定阶段
-/vibe MyApp --from=04-codegen
-```
-
-## 项目架构
-
-### 目录结构
-
-```
-OpenRoom/
-├── apps/webuiapps/              # 桌面主应用
-│   └── src/
-│       ├── components/          # Shell、窗口管理、聊天面板
-│       ├── lib/                 # 核心 SDK — 文件 API、Action、应用注册表
-│       ├── pages/               # 每个应用的所在地
-│       └── routers/             # 路由定义
-├── packages/
-│   └── vibe-container/          # iframe 通信 SDK（开源模式为 stub）
-├── .claude/                     # AI 工作流引擎
-│   ├── commands/vibe.md         # 工作流入口
-│   ├── workflow/                # 阶段定义与规则
-│   └── rules/                   # 代码生成约束
-└── .github/workflows/           # CI 流水线
-```
-
-> **关于 `vibe-container`：** 在开源独立版中，真实的 iframe SDK 被本地 mock（`src/lib/vibeContainerMock.ts`）替代，使用 IndexedDB 存储数据、本地事件总线处理 Agent 通信。`packages/vibe-container/` 下的包提供类型定义和客户端 SDK 接口。详见其 [README](./packages/vibe-container/README.md)。
-
-### 应用的解剖结构
-
-每个应用遵循统一的结构 —— 一致、可预测、容易上手：
-
-```
-pages/MusicApp/
-├── components/         # UI 组件
-├── data/               # 种子数据（JSON）
-├── store/              # 状态管理（Context + Reducer）
-├── actions/            # AI Agent 与这个应用的对话方式
-│   └── constants.ts    # APP_ID + Action 类型定义
-├── i18n/               # 翻译文件（en.ts + zh.ts）
-├── meta/               # Vibe 工作流的元数据
-│   ├── meta_cn/        # guide.md + meta.yaml（中文）
-│   └── meta_en/        # guide.md + meta.yaml（英文）
-├── index.tsx           # 入口
-├── types.ts            # TypeScript 类型定义
-└── index.module.scss   # 局部样式
-```
-
-## 开发
-
-| 命令 | 说明 |
-|------|------|
-| `pnpm dev` | 启动开发服务器 → `http://localhost:3000` |
-| `pnpm build` | 生产构建 |
-| `pnpm run lint` | Lint + 自动修复 |
-| `pnpm run pretty` | Prettier 格式化 |
-| `pnpm clean` | 清除构建产物 |
-
-## 技术栈
-
-| | |
-|---|---|
-| **框架** | React 18 + TypeScript + Vite |
-| **样式** | Tailwind CSS + CSS Modules + Design Tokens |
-| **图标** | Lucide React |
-| **状态管理** | React Context + Reducer |
-| **存储** | IndexedDB（单机）/ Cloud NAS（生产） |
-| **国际化** | i18next + react-i18next |
-| **工程化** | pnpm workspaces + Turborepo |
-| **CI** | GitHub Actions |
+**思考开关。** 聊天头部的模型思考开关默认开启。开启时不发送任何推理提示，由后端/模板决定；关闭时对
+`llama.cpp` 发送 `reasoning_effort: no_think`，对 `deepseek` 发送
+`low`，其他 OpenAI 兼容后端不发送该字段。如果后端需要特定值，请在 **Request Params** 中显式设置。
 
 ## 环境变量
 
-```bash
-cp apps/webuiapps/.env.example apps/webuiapps/.env
+| 变量                             | 默认值                  | 用途                                                                                            |
+| -------------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------- |
+| `LLAMA_SWAP_URL`                 | `http://127.0.0.1:8888` | llama-swap 控制与聊天端点                                                                       |
+| `LLAMA_SWAP_CONFIG`              | 本地配置路径            | Backend 应用编辑的 YAML 文件；请设置为你的 llama-swap 配置                                      |
+| `COMFY_URL`                      | `http://127.0.0.1:8189` | `/api/comfy` 代理使用的 ComfyUI 端点；Settings 中的图像 base URL 默认为 `http://127.0.0.1:8188` |
+| `OPENROOM_AUTH_PASSWORD`         | 未设置                  | 单用户密码；未设置时首次运行从宿主机设置                                                        |
+| `OPENROOM_TERMINAL_ENABLED`      | 关闭                    | 设为 `1` 启用终端应用                                                                           |
+| `OPENROOM_TERMINAL_ALLOW_REMOTE` | 关闭                    | 设为 `1` 允许非 loopback 终端客户端                                                             |
+| `OPENROOM_TERMINAL_ALLOWED_IPS`  | 空                      | 允许使用远程终端的 IP/CIDR，逗号分隔                                                            |
+| `OPENROOM_TERMINAL_CWD`          | `$HOME`                 | 新终端会话的起始目录                                                                            |
+
+把覆盖项写在仓库根目录的 `.env.local`；启动脚本以及认证/终端服务都会读取它。
+
+## 数据
+
+所有持久化数据位于 `~/.openroom`：
+
+- `config.json` — LLM 与图像生成设置
+- `characters.json`、`mods.json` — 角色与剧情模组集合
+- `sessions/{character}/{mod}/` — 聊天记录、记忆、生成文件
+- `models/{model}.json` — 每个模型的请求参数
+- `auth.json`、`terminal.json` — 密码哈希与终端访问设置
+
+聊天记录和生成媒体由开发/预览中间件写入磁盘，因此刷新后仍然存在。重置会话是破坏性操作。
+
+## 角色
+
+- **Sakura**（默认）— 樱花壁纸，简洁的助手人格，包含内置应用与 HTML 应用的详细操作说明。
+- **Audrey** — 内置咖啡店角色卡与场景。
+- **Aoi** — 带 `space_adventure` 剧情模组的演示角色。
+
+支持从 SillyTavern 角色卡导入，并可按角色设置主题、壁纸、隐藏应用、采样器、开场白和剧情模组。Agent 也可以创建单文件 HTML 应用，应用归属于创建它的角色。
+
+## 内置应用
+
+Album、Animation Studio、Backend、Chess、Diary、Email、Evidence Vault、FreeCell、Gomoku、Image
+Studio、Music、Settings、Terminal、Twitter 和 Home。角色生成的 HTML 应用会在运行时出现在桌面上。
+
+上游的 `/vibe`
+工作流仍保留，作为开发期生成编译型 React 应用的方式；角色运行时的应用路径是 HTML 沙箱。
+
+## 架构
+
+```
+apps/webuiapps/            浏览器桌面、聊天、应用与全部 /api 中间件
+  src/lib/                 LLM 客户端、角色、模组、动作、llama-swap 客户端
+  src/pages/               每个内置应用一个目录
+  vite.config.ts           开发/预览模式下所有 /api 路由的中间件
+apps/server/src/server.mjs llama-swap 代理、配置编辑、模型参数（由 Vite 使用）
+packages/vibe-container/   iframe SDK 类型；运行时使用 vibeContainerMock.ts
+e2e/                       Playwright 测试
+.claude/ .pi/              开发期应用生成工作流
 ```
 
-| 变量 | 必须 | 说明 |
-|------|------|------|
-| `CDN_PREFIX` | 否 | 静态资源 CDN 前缀 |
-| `VITE_RUM_SITE` | 否 | RUM 监控端点 |
-| `VITE_RUM_CLIENT_TOKEN` | 否 | RUM 客户端 Token |
+正常运行时没有独立后端：`run.sh` 启动 Vite，服务器模块作为同一进程的中间件挂载。`apps/server`
+仍可单独运行用于开发。
 
-全部可选。不配置也能正常运行。
+## 开发
 
-## 参与贡献
-
-无论是修 bug、做新应用，还是改文档 —— 我们都欢迎。看看 [CONTRIBUTING.md](./CONTRIBUTING.md) 了解如何开始。
+```bash
+pnpm install
+./run.sh                                      # 开发模式 :3000
+./run-prod.sh                                 # 构建 + 预览 :3000
+pnpm build                                    # 仅生产构建
+pnpm --filter @openroom/webuiapps test        # Vitest
+pnpm test:e2e                                 # Playwright
+pnpm lint                                     # ESLint --fix
+pnpm pretty                                   # Prettier
+```
 
 ## 许可证
 
-[MIT](LICENSE) — Copyright (c) 2025 MiniMax
+MIT。OpenBloom 是 [MiniMax-AI/OpenRoom](https://github.com/MiniMax-AI/OpenRoom)
+的分支；上游版权归 MiniMax 所有。

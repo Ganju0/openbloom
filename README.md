@@ -1,228 +1,162 @@
 # OpenBloom
 
-**OpenBloom** is a local-model, self-hosted fork of [MiniMax-AI/OpenRoom](https://github.com/MiniMax-AI/OpenRoom).
-See [PROJECT.md](./PROJECT.md) for the fork's architecture, features, and test notes.
+OpenBloom is a self-hosted desktop environment for local AI models and the characters that run on
+them. It is a fork of [MiniMax-AI/OpenRoom](https://github.com/MiniMax-AI/OpenRoom) (MIT), rebuilt
+around llama-swap, llama.cpp, TabbyAPI, vLLM, and other OpenAI-compatible backends instead of a
+hosted API.
 
----
+- Fork: <https://github.com/Ganju0/openbloom>
+- Upstream: <https://github.com/MiniMax-AI/OpenRoom>
+- Design notes, feature inventory, and test history: [PROJECT.md](./PROJECT.md)
+- Changes: [CHANGELOG.md](./CHANGELOG.md)
 
-# VibeApps
+## What OpenBloom adds
 
-[中文](./README_zh.md) | English
+- **Local-model first.** Configure llama.cpp/llama-swap, TabbyAPI, vLLM, or any OpenAI-compatible
+  endpoint by base URL. Model lists are discovered from `/v1/models`; per-model request params are
+  stored in `~/.openroom/models/{model}.json`.
+- **llama-swap control app.** The Backend app lists models, loads/unloads/restarts them, streams
+  logs and in-flight requests, edits per-model request params, and reads/writes a model's llama-swap
+  config entry. The agent can call the same actions.
+- **Character-driven chat.** Bundled characters (Sakura, Audrey, Aoi), SillyTavern card import,
+  per-character wallpaper/theme/apps/samplers/story mod, greetings, avatar modes, memory, suggested
+  replies, message editing, raw Continue, regenerate/swipe, and thinking capture with an inference
+  toggle.
+- **A desktop the model can operate.** Built-in apps expose structured actions to the agent;
+  character-generated HTML apps run in a sandbox with a host bridge for state and events.
+- **Local image and video.** ComfyUI image generation (Krea 2 by default), Image Studio, Animation
+  Studio (MiniMax H3 image-to-video), and Album integration. Generated images go to the Album and
+  Image Studio and can be shown on the canvas or in an HTML app; they do not change the wallpaper
+  unless the user asks.
+- **Single process.** Vite serves the app and all `/api` routes in dev and preview. There is no
+  separate sidecar process.
+- **Single-user password auth.** First-run setup is host-loopback only; `OPENROOM_AUTH_PASSWORD` can
+  configure it from the environment.
+- **Local terminal, off by default.** A real PTY over WebSocket, loopback-only unless remote access
+  and an IP allowlist are enabled.
 
-> Imagine a desktop that lives in your browser — and an AI that knows how to use every app on it.
+## Quick start
 
-![License](https://img.shields.io/badge/license-MIT-blue.svg)
-
-**[Website](https://www.openroom.ai)** · **[X / Twitter](https://x.com/openroom_ai_)**
-
-https://github.com/user-attachments/assets/adb176a3-02db-41e0-ba71-c9f9cece13d5
-
-## What is VibeApps?
-
-VibeApps brings a full desktop experience into your browser — windows you can drag and resize, apps you can open side by side, all wrapped in a clean macOS-inspired interface. But what makes it different is the **AI Agent** sitting inside.
-
-Instead of clicking through menus, just tell it what you want:
-
-> *"Play some jazz"* — and the Music app starts playing.
->
-> *"Write a diary entry about today's hiking trip"* — Diary opens, a new entry appears.
->
-> *"Let's play chess"* — the board is ready.
-
-The Agent doesn't just launch apps — it **operates** them. It reads data, triggers actions, and updates state, all through a structured Action system that every app speaks.
-
-Everything runs locally in your browser. No backend, no accounts, no setup headaches. Your data stays in IndexedDB, right where it belongs.
-
-## Built-in Apps
-
-Out of the box, you get a suite of apps ready to explore:
-
-| App | Description |
-|-----|-------------|
-| 🎵 Music | Full-featured player with playlists, playback controls, and album art |
-| ♟️ Chess | Classic chess with complete rule enforcement |
-| ⚫ Gomoku | Five-in-a-row — simple rules, deep strategy |
-| 🃏 FreeCell | The solitaire game that's all skill, no luck |
-| 📧 Email | Inbox, sent, drafts — a familiar email experience |
-| 📔 Diary | Journal with mood tracking to capture your days |
-| 🐦 Twitter | A social feed you actually control |
-| 📷 Album | Browse and organize your photo collections |
-| 📰 CyberNews | Stay informed with a curated news aggregator |
-
-Each app is fully integrated with the AI Agent — meaning you can interact with any of them through natural language.
-
-## Getting Started
-
-### Prerequisites
-
-| Tool | Version | Check | Install |
-|------|---------|-------|---------|
-| **Node.js** | 18+ | `node -v` | [nodejs.org](https://nodejs.org/) |
-| **pnpm** | 9+ | `pnpm -v` | `npm install -g pnpm@9` |
-
-> **In China?** Uncomment the mirror lines in `.npmrc` for faster downloads via npmmirror.
-
-### Up and Running in 60 Seconds
+Prerequisites: Node.js 18+ and pnpm 9+.
 
 ```bash
-# Clone & enter the project
-git clone https://github.com/MiniMax-AI/OpenRoom.git
-cd OpenRoom
-
-# Install dependencies
+git clone https://github.com/Ganju0/openbloom.git
+cd openbloom
 pnpm install
-
-# (Optional) Set up environment variables
-cp apps/webuiapps/.env.example apps/webuiapps/.env
-
-# Launch
-pnpm dev
+./run.sh
 ```
 
-Open `http://localhost:3000` — you'll see a desktop with app icons. **Double-click** to open any app.
+Open <http://localhost:3000>. On the first run, create the password from the host machine, then open
+**Settings** and point the LLM provider at your backend.
 
-### Meet the AI Agent (In-App Chat)
-
-Click the **chat icon** in the bottom-right corner. A panel slides open — that's your Agent.
-
-Type naturally: *"play the next song"*, *"show me my emails"*, *"start a new chess game"*. The Agent figures out which app to talk to, what action to take, and makes it happen.
-
-> **Note:** You'll need an LLM API key. Configure it in the Chat Panel settings.
->
-> This chat panel is for **using** existing apps. To **create** new apps, see the [Vibe Workflow](#build-your-own-apps--just-describe-them) section below — that runs in Claude Code CLI.
-
-## Build Your Own Apps — Just Describe Them
-
-This is where it gets interesting. With the **Vibe Workflow**, you can generate a complete, fully-integrated app just by describing what you want. No boilerplate, no scaffolding — [Claude Code](https://docs.anthropic.com/en/docs/claude-code) handles the entire process.
-
-> **Important:** The Vibe Workflow runs in **Claude Code (CLI terminal)**, not in the browser's chat panel. The in-app chat panel is for operating existing apps; creating new apps happens in your development environment.
-
-### Create from Scratch
+Production build and preview:
 
 ```bash
-/vibe WeatherApp Create a weather dashboard with 5-day forecasts and temperature charts
+./run-prod.sh
 ```
 
-Behind the scenes, the workflow runs through **6 stages** — each one building on the last:
+`run.sh` and `run-prod.sh` load `.env.local` when present and force the correct `NODE_ENV`. Use them
+rather than a bare `pnpm dev` if you rely on the `/api` middleware.
+
+## Backends
+
+Select the provider in **Settings → Global settings**; use the refresh button next to the model
+field to fetch `/v1/models`.
+
+| Backend                                              | Provider          | Base URL example            |
+| ---------------------------------------------------- | ----------------- | --------------------------- |
+| llama-swap                                           | `llama.cpp`       | `http://127.0.0.1:8888`     |
+| llama.cpp server                                     | `llama.cpp`       | `http://127.0.0.1:8080`     |
+| TabbyAPI                                             | `OpenAI`          | `http://127.0.0.1:5555/v1`  |
+| vLLM                                                 | `OpenAI`          | `http://127.0.0.1:9999/v1`  |
+| OpenAI                                               | `OpenAI`          | `https://api.openai.com/v1` |
+| DeepSeek, Z.ai, Kimi, OpenRouter, Anthropic, MiniMax | built-in provider | provider default            |
+
+TabbyAPI in model-loader mode works directly: set `inline_model_loading: true` so a chat request
+loads the selected model. vLLM and llama.cpp need no special handling beyond the base URL.
+
+**Thinking toggle.** The chat header's model-thinking switch is on by default. On means OpenBloom
+sends no reasoning hint and lets the backend/template decide. Off sends `reasoning_effort: no_think`
+for `llama.cpp`, `low` for `deepseek`, and nothing for other OpenAI-compatible servers. Set an
+explicit value in **Request Params** if a backend needs one.
+
+## Environment
+
+| Variable                         | Default                 | Purpose                                                                                                  |
+| -------------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------- |
+| `LLAMA_SWAP_URL`                 | `http://127.0.0.1:8888` | llama-swap control and chat endpoint                                                                     |
+| `LLAMA_SWAP_CONFIG`              | local config path       | YAML file the Backend app edits; set this to your llama-swap config                                      |
+| `COMFY_URL`                      | `http://127.0.0.1:8189` | ComfyUI endpoint for the `/api/comfy` proxy; Settings image base URL defaults to `http://127.0.0.1:8188` |
+| `OPENROOM_AUTH_PASSWORD`         | unset                   | Single-user password; otherwise set it from the host on first run                                        |
+| `OPENROOM_TERMINAL_ENABLED`      | off                     | Set to `1` to enable the terminal app                                                                    |
+| `OPENROOM_TERMINAL_ALLOW_REMOTE` | off                     | Set to `1` to allow non-loopback terminal clients                                                        |
+| `OPENROOM_TERMINAL_ALLOWED_IPS`  | empty                   | Comma-separated IPs/CIDRs allowed to use the remote terminal                                             |
+| `OPENROOM_TERMINAL_CWD`          | `$HOME`                 | Starting directory for new terminal sessions                                                             |
+
+Put overrides in `.env.local` at the repo root; the launchers and the auth/terminal servers read it.
+
+## Data
+
+Everything persistent lives in `~/.openroom`:
+
+- `config.json` — LLM and image-generation settings
+- `characters.json`, `mods.json` — character and story-mod collections
+- `sessions/{character}/{mod}/` — chat history, memory, generated files
+- `models/{model}.json` — per-model request params
+- `auth.json`, `terminal.json` — password hash and terminal access settings
+
+Chat history and generated media survive reloads because they are written by the dev/preview
+middleware. Reset session is destructive.
+
+## Characters
+
+- **Sakura** (default) — a cherry blossom wallpaper with a plain assistant persona.
+- **Audrey** — the bundled barista card and cafe scene.
+- **Aoi** — the demo bounty-hunter character with the `space_adventure` story mod.
+
+Characters can be imported from SillyTavern cards, edited in the character panel, and scoped per
+character: theme, wallpaper, hidden apps, samplers, greetings, and story mod. The agent can also
+create single-file HTML apps that are owned by the character that made them.
+
+## Built-in apps
+
+Album, Animation Studio, Backend, Chess, Diary, Email, Evidence Vault, FreeCell, Gomoku, Image
+Studio, Music, Settings, Terminal, Twitter, and Home. Character-generated HTML apps appear on the
+desktop at runtime.
+
+The upstream `/vibe` workflow remains available as a developer-time way to generate compiled React
+apps; the character's runtime app path is the HTML sandbox.
+
+## Architecture
 
 ```
-Requirement Analysis   →  What exactly are we building?
-Architecture Design    →  Components, data models, state shape
-Task Planning          →  Breaking it down into implementable chunks
-Code Generation        →  Writing the actual React + TypeScript code
-Asset Generation       →  Creating icons and images
-Project Integration    →  Registering the app so it shows up on the desktop
+apps/webuiapps/            browser desktop, chat, apps, and all /api middleware
+  src/lib/                 LLM client, characters, mods, actions, llama-swap client
+  src/pages/               one folder per built-in app
+  vite.config.ts           dev/preview middleware for every /api route
+apps/server/src/server.mjs llama-swap proxy, config editor, model params (used by Vite)
+packages/vibe-container/   iframe SDK types; runtime is vibeContainerMock.ts
+e2e/                       Playwright specs
+.claude/ .pi/              developer-time app generation workflow
 ```
 
-When it's done, your new app is live — complete with AI Agent integration.
-
-### Evolve Existing Apps
-
-Already have an app but want more? Describe the change:
-
-```bash
-/vibe MusicApp Add a lyrics panel that shows synced lyrics during playback
-```
-
-This triggers a focused **4-stage change workflow**: Impact Analysis → Planning → Implementation → Verification.
-
-### Resume or Replay
-
-```bash
-# Pick up where you left off
-/vibe MyApp
-
-# Jump to a specific stage
-/vibe MyApp --from=04-codegen
-```
-
-## Under the Hood
-
-### Project Layout
-
-```
-OpenRoom/
-├── apps/webuiapps/              # The main desktop application
-│   └── src/
-│       ├── components/          # Shell, window manager, chat panel
-│       ├── lib/                 # Core SDK — file API, actions, app registry
-│       ├── pages/               # Where each app lives
-│       └── routers/             # Route definitions
-├── packages/
-│   └── vibe-container/          # iframe communication SDK (stub in open-source mode)
-├── .claude/                     # AI workflow engine
-│   ├── commands/vibe.md         # Workflow entry point
-│   ├── workflow/                # Stage definitions & rules
-│   └── rules/                   # Code generation constraints
-└── .github/workflows/           # CI pipeline
-```
-
-> **Note on `vibe-container`:** In the open-source standalone version, the real iframe SDK is replaced by a local mock (`src/lib/vibeContainerMock.ts`) that uses IndexedDB for storage and a local event bus for Agent communication. The package under `packages/vibe-container/` provides type definitions and the client-side SDK interface. See its [README](./packages/vibe-container/README.md) for details.
-
-### Anatomy of an App
-
-Every app follows the same structure — consistent, predictable, easy to navigate:
-
-```
-pages/MusicApp/
-├── components/         # UI building blocks
-├── data/               # Seed data (JSON)
-├── store/              # State management (Context + Reducer)
-├── actions/            # How the AI Agent talks to this app
-│   └── constants.ts    # APP_ID + action type definitions
-├── i18n/               # Translations (en.ts + zh.ts)
-├── meta/               # Metadata for the Vibe workflow
-│   ├── meta_cn/        # guide.md + meta.yaml (Chinese)
-│   └── meta_en/        # guide.md + meta.yaml (English)
-├── index.tsx           # Entry point
-├── types.ts            # TypeScript definitions
-└── index.module.scss   # Scoped styles
-```
+There is no standalone backend in normal operation: `run.sh` starts Vite, and the server module is
+mounted as middleware in the same process. `apps/server` can still run on its own for development.
 
 ## Development
 
-| Command | Description |
-|---------|-------------|
-| `pnpm dev` | Start dev server → `http://localhost:3000` |
-| `pnpm build` | Production build |
-| `pnpm run lint` | Lint + auto-fix |
-| `pnpm run pretty` | Format with Prettier |
-| `pnpm clean` | Clean build artifacts |
-
-## Tech Stack
-
-| | |
-|---|---|
-| **Framework** | React 18 + TypeScript + Vite |
-| **Styling** | Tailwind CSS + CSS Modules + Design Tokens |
-| **Icons** | Lucide React |
-| **State** | React Context + Reducer |
-| **Storage** | IndexedDB (standalone) / Cloud NAS (production) |
-| **i18n** | i18next + react-i18next |
-| **Monorepo** | pnpm workspaces + Turborepo |
-| **CI** | GitHub Actions |
-
-## Environment Variables
-
 ```bash
-cp apps/webuiapps/.env.example apps/webuiapps/.env
+pnpm install
+./run.sh                                      # dev on :3000
+./run-prod.sh                                 # build + preview on :3000
+pnpm build                                    # production build only
+pnpm --filter @openroom/webuiapps test        # Vitest
+pnpm test:e2e                                 # Playwright
+pnpm lint                                     # ESLint --fix
+pnpm pretty                                   # Prettier
 ```
-
-| Variable | Required | Description |
-|----------|----------|-------------|
-| `CDN_PREFIX` | No | CDN prefix for static assets |
-| `VITE_RUM_SITE` | No | RUM monitoring endpoint |
-| `VITE_RUM_CLIENT_TOKEN` | No | RUM client token |
-| `SENTRY_AUTH_TOKEN` | No | Sentry auth token (enables error tracking when set) |
-| `SENTRY_ORG` | No | Sentry organization slug |
-| `SENTRY_PROJECT` | No | Sentry project slug |
-
-All optional. The app runs fine without any of them.
-
-## Contributing
-
-We'd love your help. Whether it's fixing a bug, building a new app, or improving docs — check out [CONTRIBUTING.md](./CONTRIBUTING.md) to get started.
 
 ## License
 
-[MIT](LICENSE) — Copyright (c) 2025 MiniMax
+MIT. OpenBloom is a fork of [MiniMax-AI/OpenRoom](https://github.com/MiniMax-AI/OpenRoom); upstream
+copyright remains with MiniMax.
