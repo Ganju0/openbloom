@@ -8,7 +8,14 @@ import {
   saveCharacterCollection,
   type CharacterCollection,
 } from '@/lib/characterManager';
-import { loadConfig, loadConfigSync, saveConfig, type LLMConfig } from '@/lib/llmClient';
+import {
+  loadConfig,
+  loadConfigSync,
+  saveConfig,
+  syncSelectedModelWithRunning,
+  LLM_CONFIG_CHANGED_EVENT,
+  type LLMConfig,
+} from '@/lib/llmClient';
 import {
   loadImageGenConfig,
   loadImageGenConfigSync,
@@ -38,11 +45,24 @@ const Settings: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    loadConfig().then((next) => next && setConfig(next));
+    loadConfig().then(async (next) => {
+      if (!next) return;
+      const synced = await syncSelectedModelWithRunning(next);
+      setConfig(synced ?? next);
+    });
     loadImageGenConfig().then((next) => next && setImageGenConfig(next));
     loadCharacterCollection()
       .then((next) => next && setCollection(next))
       .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const next = (event as CustomEvent<LLMConfig>).detail;
+      if (next) setConfig(next);
+    };
+    window.addEventListener(LLM_CONFIG_CHANGED_EVENT, handler);
+    return () => window.removeEventListener(LLM_CONFIG_CHANGED_EVENT, handler);
   }, []);
 
   const updateCharacter = useCallback(
@@ -65,6 +85,7 @@ const Settings: React.FC = () => {
     setImageGenConfig(nextImage);
     void saveConfig(next, nextImage);
     if (nextImage) saveImageGenConfig(nextImage);
+    window.dispatchEvent(new CustomEvent(LLM_CONFIG_CHANGED_EVENT, { detail: next }));
   }, []);
 
   const openChats = useCallback(() => {

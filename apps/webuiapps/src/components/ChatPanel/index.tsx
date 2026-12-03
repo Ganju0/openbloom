@@ -22,6 +22,8 @@ import {
   loadConfigSync,
   saveConfig,
   fetchAvailableModels,
+  syncSelectedModelWithRunning,
+  LLM_CONFIG_CHANGED_EVENT,
   type ChatMessage,
 } from '@/lib/llmClient';
 import {
@@ -952,8 +954,10 @@ const ChatPanel: React.FC<{
   // chat config, image-gen config) are loaded inside the effect and written to
   // state — they are not external dependencies that should trigger re-runs.
   useEffect(() => {
-    loadConfig().then((fileConfig) => {
-      if (fileConfig) setConfig(fileConfig);
+    loadConfig().then(async (fileConfig) => {
+      if (!fileConfig) return;
+      const synced = await syncSelectedModelWithRunning(fileConfig);
+      setConfig(synced ?? fileConfig);
     });
     loadImageGenConfig().then((fileConfig) => {
       if (fileConfig) setImageGenConfig(fileConfig);
@@ -964,6 +968,16 @@ const ChatPanel: React.FC<{
     loadModCollection().then((col) => {
       if (col) setModCollection(col);
     });
+  }, []);
+
+  // Follow model selections made in the Backend or Settings apps.
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const next = (event as CustomEvent<LLMConfig>).detail;
+      if (next) setConfig(next);
+    };
+    window.addEventListener(LLM_CONFIG_CHANGED_EVENT, handler);
+    return () => window.removeEventListener(LLM_CONFIG_CHANGED_EVENT, handler);
   }, []);
 
   // Listen for mod collection changes from Shell (e.g. after mod generation)
@@ -2815,6 +2829,7 @@ const ChatPanel: React.FC<{
             setConfig(c);
             setImageGenConfig(igc);
             saveConfig(c, igc);
+            window.dispatchEvent(new CustomEvent(LLM_CONFIG_CHANGED_EVENT, { detail: c }));
           }}
           onClose={() => setShowChatSettings(false)}
         />

@@ -5,11 +5,15 @@
 
 import type { LLMConfig, LLMProvider } from './llmModels';
 import { loadModelParams, mergeModelParams } from './backend/modelParams';
+import { fetchRunning } from './backend/llamaswapClient';
 
 import { logger } from './logger';
 import { loadPersistedConfig, savePersistedConfig } from './configPersistence';
 
 const CONFIG_KEY = 'webuiapps-llm-config';
+
+/** Broadcast when the selected model changes outside the chat settings modal. */
+export const LLM_CONFIG_CHANGED_EVENT = 'openroom-llm-config-changed';
 
 export async function loadConfig(): Promise<LLMConfig | null> {
   try {
@@ -52,6 +56,69 @@ export function loadConfigSync(): LLMConfig | null {
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
+  }
+}
+
+function sameEndpoint(a: string, b: string): boolean {
+  const normalize = (value: string): string => {
+    try {
+      const url = new URL(value);
+      const host = url.hostname === 'localhost' ? '127.0.0.1' : url.hostname;
+      const port = url.port || (url.protocol === 'https:' ? '443' : '80');
+      return `${host}:${port}`;
+    } catch {
+      return '';
+    }
+  };
+  const left = normalize(a);
+  return left !== '' && left === normalize(b);
+}
+
+/** True when the configured llama.cpp base URL is the llama-swap instance the app manages. */
+async function isLlamaSwapEndpoint(baseUrl: string): Promise<boolean> {
+  try {
+    const res = await fetch('/api/health');
+    if (!res.ok) return false;
+    const data = (await res.json()) as { llamaSwapUrl?: unknown };
+    return typeof data.llamaSwapUrl === 'string' && sameEndpoint(data.llamaSwapUrl, baseUrl);
+  } catch {
+    return false;
+  }
+}
+
+/** Persist a model selection and let other windows (chat, settings) follow it. */
+export async function updateSelectedModel(model: string): Promise<LLMConfig | null> {
+  const current = await loadConfig();
+  if (!current || current.model === model) return current;
+  const persisted = await loadPersistedConfig();
+  const next: LLMConfig = { ...current, model };
+  await saveConfig(next, persisted?.imageGen ?? null);
+  try {
+    window.dispatchEvent(new CustomEvent(LLM_CONFIG_CHANGED_EVENT, { detail: next }));
+  } catch {
+    // non-browser context
+  }
+  return next;
+}
+
+/**
+ * On page load the selected model should be the model llama-swap already has
+ * loaded, so the first chat request does not unload it. When nothing is loaded
+ * the saved selection is kept, and llama-swap loads it on the first request.
+ */
+export async function syncSelectedModelWithRunning(
+  current?: LLMConfig | null,
+): Promise<LLMConfig | null> {
+  const config = current ?? (await loadConfig());
+  if (!config || config.provider !== 'llama.cpp') return config;
+  if (!(await isLlamaSwapEndpoint(config.baseUrl))) return config;
+  try {
+    const running = await fetchRunning();
+    const live = running.find((r) => r.state === 'ready') ?? running[0];
+    if (!live || live.model === config.model) return config;
+    return await updateSelectedModel(live.model);
+  } catch {
+    return config;
   }
 }
 

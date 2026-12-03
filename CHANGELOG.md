@@ -21,6 +21,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- On page load the chat model now follows the model llama-swap has loaded, so the first message no
+  longer unloads it. Selecting a different model still sends requests to that model.
 - OpenAI-compatible endpoints (TabbyAPI, vLLM, OpenAI) no longer receive the llama.cpp-only
   `reasoning_effort: no_think` value, which TabbyAPI rejected with HTTP 400.
 

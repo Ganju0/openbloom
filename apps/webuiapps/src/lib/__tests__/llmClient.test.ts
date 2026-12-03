@@ -14,6 +14,9 @@ import {
   saveConfig,
   chat,
   fetchAvailableModels,
+  syncSelectedModelWithRunning,
+  updateSelectedModel,
+  LLM_CONFIG_CHANGED_EVENT,
   type ChatMessage,
   type ToolDef,
 } from '../llmClient';
@@ -773,5 +776,108 @@ describe('chat() cancellation', () => {
     await chat(MOCK_MESSAGES, [], MOCK_OPENAI_CONFIG, controller.signal);
 
     expect(mockFetch.mock.calls[0][1].signal).toBe(controller.signal);
+  });
+});
+
+describe('selected model follows llama-swap', () => {
+  const LLAMASWAP_CONFIG: LLMConfig = {
+    provider: 'llama.cpp',
+    apiKey: '',
+    baseUrl: 'http://127.0.0.1:8888',
+    model: 'Gemma-4',
+  };
+
+  function jsonResponse(body: unknown): Response {
+    return {
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve(body),
+      text: () => Promise.resolve(JSON.stringify(body)),
+    } as unknown as Response;
+  }
+
+  interface PostedConfig {
+    llm: LLMConfig;
+    imageGen?: { model?: string };
+  }
+
+  function mockSwap(options: {
+    running?: Array<{ model: string; state: string }>;
+    persist?: unknown;
+  }): PostedConfig[] {
+    const posted: PostedConfig[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/health') {
+        return jsonResponse({ ok: true, llamaSwapUrl: 'http://127.0.0.1:8888' });
+      }
+      if (url === '/api/llamaswap/running') {
+        return jsonResponse({ running: options.running ?? [] });
+      }
+      if (url === '/api/llm-config') {
+        if (init?.method === 'POST') {
+          posted.push(JSON.parse(String(init.body)) as PostedConfig);
+          return jsonResponse({ ok: true });
+        }
+        return jsonResponse(options.persist ?? { llm: LLAMASWAP_CONFIG });
+      }
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+    return posted;
+  }
+
+  it('selects the ready llama-swap model on load and keeps image-gen settings', async () => {
+    const posted = mockSwap({
+      running: [{ model: 'Inkling-2-Mini', state: 'ready' }],
+      persist: {
+        llm: LLAMASWAP_CONFIG,
+        imageGen: {
+          provider: 'comfyui',
+          apiKey: '',
+          baseUrl: 'http://127.0.0.1:8188',
+          model: 'krea',
+        },
+      },
+    });
+
+    const synced = await syncSelectedModelWithRunning();
+
+    expect(synced?.model).toBe('Inkling-2-Mini');
+    expect(posted).toHaveLength(1);
+    expect(posted[0].llm.model).toBe('Inkling-2-Mini');
+    expect(posted[0].imageGen.model).toBe('krea');
+  });
+
+  it('keeps the saved model when nothing is loaded', async () => {
+    const posted = mockSwap({ running: [] });
+
+    const synced = await syncSelectedModelWithRunning();
+
+    expect(synced?.model).toBe('Gemma-4');
+    expect(posted).toHaveLength(0);
+  });
+
+  it('keeps the saved model when it is already the running model', async () => {
+    const posted = mockSwap({ running: [{ model: 'Gemma-4', state: 'ready' }] });
+
+    const synced = await syncSelectedModelWithRunning();
+
+    expect(synced?.model).toBe('Gemma-4');
+    expect(posted).toHaveLength(0);
+  });
+
+  it('broadcasts an explicit model selection', async () => {
+    mockSwap({ running: [] });
+    const seen: string[] = [];
+    const handler = (event: Event) => {
+      seen.push((event as CustomEvent<LLMConfig>).detail.model);
+    };
+    window.addEventListener(LLM_CONFIG_CHANGED_EVENT, handler);
+
+    const next = await updateSelectedModel('Qwen3.8-27B');
+
+    window.removeEventListener(LLM_CONFIG_CHANGED_EVENT, handler);
+    expect(next?.model).toBe('Qwen3.8-27B');
+    expect(seen).toEqual(['Qwen3.8-27B']);
   });
 });

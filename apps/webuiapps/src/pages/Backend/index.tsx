@@ -22,6 +22,7 @@ import {
   type InflightRequest,
 } from '@/lib/backend/llamaswapClient';
 import { loadModelParams, saveModelParams } from '@/lib/backend/modelParams';
+import { updateSelectedModel } from '@/lib/llmClient';
 import { APP_ID, ActionTypes } from './actions/constants';
 import './i18n';
 import {
@@ -110,6 +111,7 @@ const Backend: React.FC = () => {
         } else {
           reportAction(APP_ID, ActionTypes.LOAD_MODEL, { modelId: id });
           await loadModel(id);
+          await updateSelectedModel(id);
         }
         await refresh();
       } catch (err) {
@@ -128,6 +130,7 @@ const Backend: React.FC = () => {
       try {
         reportAction(APP_ID, ActionTypes.RESTART_MODEL, { modelId: id });
         await restartModel(id);
+        await updateSelectedModel(id);
         await refresh();
       } catch (err) {
         setError(`${t('loadFailed')}: ${String(err)}`);
@@ -292,6 +295,7 @@ const Backend: React.FC = () => {
       case ActionTypes.LOAD_MODEL: {
         if (!params.modelId) return 'error: missing modelId';
         await loadModel(params.modelId);
+        await updateSelectedModel(params.modelId);
         await refresh();
         return `loaded ${params.modelId}`;
       }
@@ -309,6 +313,7 @@ const Backend: React.FC = () => {
       case ActionTypes.RESTART_MODEL: {
         if (!params.modelId) return 'error: missing modelId';
         await restartModel(params.modelId);
+        await updateSelectedModel(params.modelId);
         await refresh();
         return `restarted ${params.modelId}`;
       }
