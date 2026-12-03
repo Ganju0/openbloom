@@ -7,6 +7,7 @@
 
 import { DEFAULT_WALLPAPER } from './appearance';
 import { DEFAULT_AUDREY } from './audreyCharacter';
+import { DEFAULT_SAKURA } from './sakuraCharacter';
 import type { ThemePalette } from './themes';
 
 // ---------------------------------------------------------------------------
@@ -203,15 +204,16 @@ current_state:
 };
 
 export const DEFAULT_COLLECTION: CharacterCollection = {
-  activeId: DEFAULT_AUDREY.id,
+  activeId: DEFAULT_SAKURA.id,
   items: {
     [DEFAULT_CHARACTER_ID]: DEFAULT_CHARACTER,
     [DEFAULT_AUDREY.id]: DEFAULT_AUDREY,
+    [DEFAULT_SAKURA.id]: DEFAULT_SAKURA,
   },
-  defaultsVersion: 7,
+  defaultsVersion: 8,
 };
 
-const DEFAULTS_VERSION = 7;
+const DEFAULTS_VERSION = 8;
 
 /**
  * Add bundled defaults that were introduced after a collection was created and
@@ -298,13 +300,14 @@ export function migrateDefaultCharacters(collection: CharacterCollection): Chara
     };
   }
 
-  // Audrey becomes the default when the current selection is still a bundled default.
+  // Sakura is the default whenever the current selection is a bundled default.
+  const bundledDefaults = [DEFAULT_CHARACTER_ID, DEFAULT_AUDREY.id, DEFAULT_SAKURA.id];
   const activeId =
-    collection.activeId === DEFAULT_CHARACTER_ID ||
-    collection.activeId === DEFAULT_AUDREY.id ||
-    !items[collection.activeId]
-      ? DEFAULT_AUDREY.id
-      : collection.activeId;
+    bundledDefaults.includes(collection.activeId) && items[DEFAULT_SAKURA.id]
+      ? DEFAULT_SAKURA.id
+      : items[collection.activeId]
+        ? collection.activeId
+        : DEFAULT_SAKURA.id;
 
   return { ...collection, activeId, items, defaultsVersion: DEFAULTS_VERSION };
 }
@@ -394,7 +397,7 @@ export async function saveCharacterCollection(collection: CharacterCollection): 
 
 export function getActiveCharacter(collection: CharacterCollection): CharacterConfig {
   return (
-    collection.items[collection.activeId] ?? Object.values(collection.items)[0] ?? DEFAULT_CHARACTER
+    collection.items[collection.activeId] ?? Object.values(collection.items)[0] ?? DEFAULT_SAKURA
   );
 }
 
@@ -420,12 +423,10 @@ export function removeCharacter(collection: CharacterCollection, id: string): Ch
   const items = { ...collection.items };
   delete items[id];
   const activeId =
-    collection.activeId === id
-      ? (Object.keys(items)[0] ?? DEFAULT_CHARACTER_ID)
-      : collection.activeId;
+    collection.activeId === id ? (Object.keys(items)[0] ?? DEFAULT_SAKURA.id) : collection.activeId;
   if (Object.keys(items).length === 0) {
-    items[DEFAULT_CHARACTER_ID] = DEFAULT_CHARACTER;
-    return { activeId: DEFAULT_CHARACTER_ID, items };
+    items[DEFAULT_SAKURA.id] = DEFAULT_SAKURA;
+    return { activeId: DEFAULT_SAKURA.id, items };
   }
   return { activeId, items };
 }
