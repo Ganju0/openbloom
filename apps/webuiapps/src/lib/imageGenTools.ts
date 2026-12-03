@@ -62,7 +62,7 @@ export function getImageGenToolDefinitions(): Array<{
       function: {
         name: TOOL_NAME,
         description:
-          'Generate an image from a text prompt. The image is saved to the Album and Image Studio galleries (not shown inline in chat). Returns a url. Use the url to change the scene wallpaper or share it.',
+          'Generate an image from a text prompt. The image is saved to the Album and Image Studio galleries (not shown inline in chat). Returns a url. Show it to the user on the canvas or in an HTML app when useful. Do not change the wallpaper unless the user explicitly asks.',
         parameters: {
           type: 'object',
           properties: {
