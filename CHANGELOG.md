@@ -11,6 +11,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - Bundled Sakura character (cherry blossom wallpaper, assistant persona, built-in app and HTML app
   instructions), now the default selection.
+- Chat text size slider in the character Appearance settings (11–20 px, applied to messages and the
+  input box).
 
 ### Changed
 

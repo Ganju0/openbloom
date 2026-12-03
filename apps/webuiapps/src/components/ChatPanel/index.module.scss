@@ -181,7 +181,7 @@
   max-width: 90%;
   padding: 8px 12px;
   border-radius: 12px;
-  font-size: 13px;
+  font-size: var(--chat-font-size, 13px);
   line-height: 1.5;
   word-break: break-word;
   white-space: pre-wrap;
@@ -311,7 +311,7 @@
   border-radius: 8px;
   padding: 8px 12px;
   color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.9);
-  font-size: 13px;
+  font-size: var(--chat-font-size, 13px);
   outline: none;
   resize: none;
   font-family: inherit;
@@ -800,7 +800,7 @@
   }
 
   .input {
-    font-size: 16px; /* avoid iOS zoom-on-focus */
+    font-size: max(16px, var(--chat-font-size, 13px)); /* avoid iOS zoom-on-focus */
   }
 
   .chatListPanel {

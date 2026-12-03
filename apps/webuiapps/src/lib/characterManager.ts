@@ -54,6 +54,8 @@ export interface CharacterConfig {
   chat_transparency?: number;
   /** Mobile chat backdrop blur in pixels. */
   chat_blur?: number;
+  /** Main chat message and input font size in pixels. */
+  chat_font_size?: number;
   /** Message bubble opacity (0–100) and blur in pixels. */
   bubble_opacity?: number;
   bubble_blur?: number;

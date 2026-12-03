@@ -2300,6 +2300,7 @@ const ChatPanel: React.FC<{
   const chatScrim = (1 - chatTransparency / 100) * 0.94;
   const bubbleOpacity = Math.max(0, Math.min(100, character.bubble_opacity ?? 100));
   const bubbleBlur = Math.max(0, Math.min(30, character.bubble_blur ?? 0));
+  const chatFontSize = Math.max(11, Math.min(20, character.chat_font_size ?? 13));
   // Backdrop blur is only visible through a translucent surface. As blur rises,
   // cap the effective bubble opacity so the frosted effect is actually visible.
   const effectiveBubbleOpacity =
@@ -2405,6 +2406,7 @@ const ChatPanel: React.FC<{
             '--chat-blur': `${Math.max(0, Math.min(20, character.chat_blur ?? 10))}px`,
             '--bubble-opacity': `${effectiveBubbleOpacity}%`,
             '--bubble-blur': `${bubbleBlur}px`,
+            '--chat-font-size': `${chatFontSize}px`,
           } as React.CSSProperties
         }
         onMouseDown={onFocus}
@@ -2913,6 +2915,7 @@ const ChatSettingsModal: React.FC<{
   const [tab, setTab] = useState<'chat' | 'samplers' | 'appearance' | 'apps' | 'global'>('chat');
   const [bgTransparency, setBgTransparency] = useState(character.chat_transparency ?? 0);
   const [bgBlur, setBgBlur] = useState(character.chat_blur ?? 10);
+  const chatFontSize = Math.max(11, Math.min(20, character.chat_font_size ?? 13));
   const bgTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -3063,6 +3066,19 @@ const ChatSettingsModal: React.FC<{
 
       {tab === 'appearance' && (
         <>
+          <div className={styles.field}>
+            <label className={styles.label}>Chat text size: {chatFontSize}px</label>
+            <input
+              className={styles.rangeInput}
+              type="range"
+              min={11}
+              max={20}
+              step={1}
+              value={chatFontSize}
+              onChange={(e) => onUpdate({ chat_font_size: Number(e.target.value) })}
+              data-testid="chat-font-size"
+            />
+          </div>
           <div className={styles.field}>
             <label className={styles.label}>Chat background transparency: {bgTransparency}%</label>
             <input
