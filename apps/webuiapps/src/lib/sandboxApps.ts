@@ -146,6 +146,20 @@ export function createSandboxApp(title: string, html: string, characterId?: stri
   return app;
 }
 
+export function updateSandboxApp(
+  appId: number,
+  patch: { title?: string; html?: string },
+): SandboxApp | undefined {
+  const apps = getSandboxApps();
+  const index = apps.findIndex((a) => a.appId === appId);
+  if (index < 0) return undefined;
+  const updated: SandboxApp = { ...apps[index], ...patch };
+  cache = [...apps.slice(0, index), updated, ...apps.slice(index + 1)];
+  persist();
+  notify();
+  return updated;
+}
+
 export function deleteSandboxApp(appId: number): void {
   const apps = getSandboxApps();
   cache = apps.filter((a) => a.appId !== appId);

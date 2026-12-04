@@ -2062,9 +2062,13 @@ const ChatPanel: React.FC<{
 
         // ---- HTML sandbox apps ----
         if (isHtmlAppTool(tc.function.name)) {
-          pendingToolCallsRef.current.push('create_html_app');
+          pendingToolCallsRef.current.push(tc.function.name);
           try {
-            const result = await executeHtmlAppTool(params as Record<string, string>, character.id);
+            const result = await executeHtmlAppTool(
+              tc.function.name,
+              params as Record<string, string>,
+              character.id,
+            );
             currentMessages = [
               ...currentMessages,
               { role: 'tool', content: result, tool_call_id: tc.id },

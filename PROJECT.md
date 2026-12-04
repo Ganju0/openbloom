@@ -1815,4 +1815,11 @@ reply — no mocks, no page errors.
 - Added **Upload** buttons for the default avatar and scene wallpaper. Uploads are saved under `_characters/assets/apps/character-assets/` through `/api/session-data` and fill the URL field with the host URL. Pasting any image URL still works; uploaded and card images are host files, not embedded in `characters.json`.
 - Verified: Gender absent from the editor/search; preview computed `object-fit: contain`; avatar and wallpaper uploads produced `/api/session-data?path=.../character-assets/...` URLs and saved with the character. Tests/lint/build pass.
 
+## 74. Work log — HTML app list/read/update tools
+
+- Added `list_html_apps`, `read_html_app({app_id})`, and `update_html_app({app_id, title?, html?})` alongside `create_html_app`. The assistant can now find existing sandbox apps by appId, read their source, rename them, or replace their HTML without recreating them.
+- Renaming updates the desktop icon and any open window title through `renameWindow`; replacing HTML refreshes an open sandbox iframe. `list_html_apps` reports appId, title, size, and owner.
+- Updated Sakura's desktop instructions to use `list_html_apps` → optional `read_html_app` → `update_html_app` for renames/edits.
+- Verified: created appId 1000, listed it, renamed it (window title changed), read the source, replaced the HTML (iframe showed v2). Tests/lint/build pass.
+
 The chat-jobs/streaming experiment remains on local branch `wip/chat-jobs-streaming` and is not part of `main`.

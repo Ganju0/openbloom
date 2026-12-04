@@ -85,6 +85,14 @@ export function closeWindow(appId: number): void {
   notify();
 }
 
+export function renameWindow(appId: number, title: string): void {
+  const win = windows.find((w) => w.appId === appId);
+  if (!win || win.title === title) return;
+  win.title = title;
+  windows = [...windows];
+  notify();
+}
+
 export function closeAllWindows(): void {
   windows = [];
   notify();
