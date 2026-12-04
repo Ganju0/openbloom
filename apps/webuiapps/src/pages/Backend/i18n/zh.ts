@@ -2,6 +2,7 @@ export default {
   title: '后端',
   routerUp: '路由器在线',
   routerDown: '路由器离线',
+  routerLoading: '模型加载中',
   refresh: '刷新',
   filter: '筛选模型',
   models: '模型',

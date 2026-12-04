@@ -2,6 +2,7 @@ export default {
   title: 'Backend',
   routerUp: 'router up',
   routerDown: 'router down',
+  routerLoading: 'model loading',
   refresh: 'Refresh',
   filter: 'Filter models',
   models: 'Models',

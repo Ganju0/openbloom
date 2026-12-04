@@ -162,23 +162,6 @@ const Backend: React.FC = () => {
     }
   }, []);
 
-  const handleSaveConfig = useCallback(async () => {
-    if (!selectedId) return;
-    setBusy(selectedId);
-    setError(null);
-    try {
-      reportAction(APP_ID, ActionTypes.WRITE_CONFIG_ENTRY, {
-        modelId: selectedId,
-        entryText: configEntry,
-      });
-      await saveConfigModel(selectedId, configEntry);
-    } catch (err) {
-      setError(`${t('saveFailed')}: ${String(err)}`);
-    } finally {
-      setBusy(null);
-    }
-  }, [configEntry, selectedId, t]);
-
   const handleSaveParams = useCallback(async () => {
     if (!selectedId) return;
     setBusy(selectedId);
@@ -371,22 +354,13 @@ const Backend: React.FC = () => {
   }, [filter, models]);
 
   const loadedCount = running.length;
+  const loadingModel = running.some((r) => r.state === 'starting');
+  const routerState = health !== 'OK' ? 'down' : loadingModel ? 'loading' : 'up';
   const modelInflight = inflight.filter((r) => r.model === selectedId);
 
   return (
     <div className={styles.backend} data-testid="backend-app">
       <header className={styles.header}>
-        <div className={styles.title}>
-          <Server size={16} />
-          {t('title')}
-        </div>
-        <div className={`${styles.status} ${health === 'OK' ? styles.up : styles.down}`}>
-          <span className={styles.dot} />
-          {health === 'OK' ? t('routerUp') : t('routerDown')}
-        </div>
-        <div className={styles.counts}>
-          {t('loaded')} {loadedCount} / {t('total')} {models.length}
-        </div>
         <button
           type="button"
           className={styles.iconBtn}
@@ -396,6 +370,21 @@ const Backend: React.FC = () => {
         >
           <List size={14} />
         </button>
+        <div className={styles.title}>
+          <Server size={16} />
+          {t('title')}
+        </div>
+        <div className={`${styles.status} ${styles[routerState]}`}>
+          <span className={styles.dot} />
+          {routerState === 'up'
+            ? t('routerUp')
+            : routerState === 'down'
+              ? t('routerDown')
+              : t('routerLoading')}
+        </div>
+        <div className={styles.counts}>
+          {t('loaded')} {loadedCount} / {t('total')} {models.length}
+        </div>
         <button
           type="button"
           className={styles.iconBtn}
@@ -476,7 +465,10 @@ const Backend: React.FC = () => {
                     key={tab.id}
                     type="button"
                     className={`${styles.tab} ${activeTab === tab.id ? styles.active : ''}`}
-                    onClick={() => setActiveTab(tab.id)}
+                    onClick={() => {
+                      setActiveTab(tab.id);
+                      if (tab.id === 'logs' || tab.id === 'activity') setListOpen(false);
+                    }}
                   >
                     {tab.icon}
                     {t(tab.id)}
@@ -544,20 +536,9 @@ const Backend: React.FC = () => {
                 {activeTab === 'config' && (
                   <>
                     <div className={styles.path}>{configPath}</div>
-                    <textarea
-                      className={styles.textarea}
-                      value={configEntry}
-                      onChange={(e) => setConfigEntry(e.target.value)}
-                      spellCheck={false}
-                    />
-                    <button
-                      type="button"
-                      className={styles.btn}
-                      disabled={busy === selectedId}
-                      onClick={() => void handleSaveConfig()}
-                    >
-                      {t('save')}
-                    </button>
+                    <pre className={styles.configView} data-testid="backend-config-view">
+                      {configEntry || t('empty')}
+                    </pre>
                   </>
                 )}
 

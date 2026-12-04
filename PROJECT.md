@@ -1840,4 +1840,12 @@ reply — no mocks, no page errors.
 - Removed the stop icon from the chat header while generating. The send button already becomes Stop, so the header icon was redundant and too easy to hit by mistake. The image-generation status bar keeps its Cancel action.
 - Verified: header actions are thinking, model thinking, export, minimize; sending turns the send button into Stop with no header stop present.
 
+## 78. Work log — Backend app layout and config view
+
+- Moved the model-list toggle (hamburger) to the far left of the Backend header.
+- Selecting the Logs or Activity tab now closes the model list/drawer.
+- Router status is green when up, red when down, and yellow (“model loading”) while any running model reports `starting`.
+- The Config tab is now read-only: the path and full config entry are shown in a scrollable `<pre>`. The broken textarea editor and Save button were removed.
+- Verified: toggle at the header’s left edge, Logs/Activity hide the list, mocked `starting` turns the dot yellow, and Config shows content with no textarea or Save button. Tests/lint/build pass.
+
 The chat-jobs/streaming experiment remains on local branch `wip/chat-jobs-streaming` and is not part of `main`.
