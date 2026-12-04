@@ -1811,7 +1811,7 @@ reply — no mocks, no page errors.
 ## 73. Work log — gender removal, image preview, and uploads
 
 - Removed the `character_gender_desc` field from the character type, bundled defaults, card import, editor, list, search, prompt, and AI update/create actions. Existing JSON fields are ignored.
-- The editor avatar preview now uses `object-fit: contain` and center positioning, so card images are no longer cropped/zoomed by default.
+- The editor avatar preview now uses a 360px square viewport with `object-fit: contain` and center positioning, so card images are no longer cropped/zoomed by default.
 - Added **Upload** buttons for the default avatar and scene wallpaper. Uploads are saved under `_characters/assets/apps/character-assets/` through `/api/session-data` and fill the URL field with the host URL. Pasting any image URL still works; uploaded and card images are host files, not embedded in `characters.json`.
 - Verified: Gender absent from the editor/search; preview computed `object-fit: contain`; avatar and wallpaper uploads produced `/api/session-data?path=.../character-assets/...` URLs and saved with the character. Tests/lint/build pass.
 

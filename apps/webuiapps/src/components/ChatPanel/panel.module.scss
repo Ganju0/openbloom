@@ -146,10 +146,11 @@
 
 .avatarPreview {
   width: 100%;
-  height: 160px;
+  max-width: 360px;
+  aspect-ratio: 1 / 1;
+  margin: 0 auto 16px;
   border-radius: 8px;
   overflow: hidden;
-  margin-bottom: 16px;
   background: var(--cc-bg-2, #121214);
 }
 
