@@ -1835,4 +1835,9 @@ reply — no mocks, no page errors.
 - On desktop, the Open windows menu is now a fixed popover anchored 8 px above the recents button and horizontally centered on it, clamped to the viewport. Clicking outside still closes it; the mobile bottom sheet is unchanged.
 - Verified: panel `position: fixed`, 8 px gap above the button, centered within 1 px, transparent overlay, outside click closes.
 
+## 77. Work log — remove the redundant chat header stop
+
+- Removed the stop icon from the chat header while generating. The send button already becomes Stop, so the header icon was redundant and too easy to hit by mistake. The image-generation status bar keeps its Cancel action.
+- Verified: header actions are thinking, model thinking, export, minimize; sending turns the send button into Stop with no header stop present.
+
 The chat-jobs/streaming experiment remains on local branch `wip/chat-jobs-streaming` and is not part of `main`.

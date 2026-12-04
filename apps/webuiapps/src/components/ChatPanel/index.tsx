@@ -7,7 +7,6 @@ import {
   Pencil,
   List,
   Menu,
-  Square,
   Brain,
   Zap,
   Download,
@@ -2477,16 +2476,6 @@ const ChatPanel: React.FC<{
               </div>
             )}
             <div className={styles.headerActions}>
-              {loading && (
-                <button
-                  className={styles.iconBtn}
-                  onClick={handleStop}
-                  title="Stop generating"
-                  data-testid="hard-stop"
-                >
-                  <Square size={14} />
-                </button>
-              )}
               <button
                 className={styles.iconBtn}
                 onClick={() => setShowThinking((v) => !v)}
