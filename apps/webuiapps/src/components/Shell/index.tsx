@@ -200,6 +200,10 @@ const Shell: React.FC = () => {
   );
 
   const themeVars = useMemo(() => themeToCssVars(activeTheme), [activeTheme]);
+  const appIconById = useMemo(
+    () => new Map(desktopApps.map((app) => [app.appId, app.IconComp])),
+    [desktopApps],
+  );
   const bgWallpaper = isVideoUrl(wallpaper) ? DEFAULT_WALLPAPER : wallpaper;
   const showVideo = liveWallpaper && isVideoUrl(wallpaper);
 
@@ -511,21 +515,25 @@ const Shell: React.FC = () => {
               {windows.length === 0 && <div className={styles.recentsEmpty}>No open apps</div>}
               {[...windows]
                 .sort((a, b) => b.zIndex - a.zIndex)
-                .map((win) => (
-                  <button
-                    key={win.appId}
-                    className={styles.recentsItem}
-                    onClick={() => {
-                      openWindow(win.appId);
-                      setShowRecents(false);
-                    }}
-                  >
-                    <span className={styles.recentsTitle}>{win.title}</span>
-                    <span className={styles.recentsState}>
-                      {win.minimized ? 'Minimized' : 'Open'}
-                    </span>
-                  </button>
-                ))}
+                .map((win) => {
+                  const Icon = appIconById.get(win.appId) || Circle;
+                  return (
+                    <button
+                      key={win.appId}
+                      className={styles.recentsItem}
+                      onClick={() => {
+                        openWindow(win.appId);
+                        setShowRecents(false);
+                      }}
+                    >
+                      <Icon size={16} className={styles.recentsIcon} />
+                      <span className={styles.recentsTitle}>{win.title}</span>
+                      <span className={styles.recentsState}>
+                        {win.minimized ? 'Minimized' : 'Open'}
+                      </span>
+                    </button>
+                  );
+                })}
             </div>
             {isMobile && (
               <div className={styles.recentsFooter}>
@@ -542,14 +550,11 @@ const Shell: React.FC = () => {
         <nav className={styles.mobileNav} data-testid="mobile-nav">
           <button
             className={styles.mobileNavBtn}
-            onClick={() => {
-              setShowRecents(false);
-              openWindow(SETTINGS_APP_ID);
-            }}
-            title="Settings"
-            data-testid="mobile-settings"
+            onClick={() => setShowRecents((v) => !v)}
+            title="Recent apps"
+            data-testid="mobile-recents"
           >
-            <Settings size={20} />
+            <LayoutGrid size={22} />
           </button>
           <button
             className={`${styles.mobileNavBtn} ${styles.mobileHomeBtn}`}
@@ -557,7 +562,7 @@ const Shell: React.FC = () => {
             title="Home"
             data-testid="mobile-home"
           >
-            <Home size={22} />
+            <Home size={24} />
           </button>
           <button
             className={styles.mobileNavBtn}
@@ -571,15 +576,18 @@ const Shell: React.FC = () => {
             title={chatOpen ? 'Close chat' : 'Open chat'}
             data-testid="mobile-chat"
           >
-            <MessageCircle size={20} />
+            <MessageCircle size={22} />
           </button>
           <button
             className={styles.mobileNavBtn}
-            onClick={() => setShowRecents((v) => !v)}
-            title="Recent apps"
-            data-testid="mobile-recents"
+            onClick={() => {
+              setShowRecents(false);
+              openWindow(SETTINGS_APP_ID);
+            }}
+            title="Settings"
+            data-testid="mobile-settings"
           >
-            <LayoutGrid size={20} />
+            <Settings size={22} />
           </button>
         </nav>
       )}

@@ -590,7 +590,7 @@
 
   .bottomBar.chatOpen {
     display: flex;
-    bottom: calc(56px + var(--mobile-chat-h, 34dvh) + 10px);
+    bottom: calc(64px + var(--mobile-chat-h, 34dvh) + 10px);
     transform: translateX(-50%);
   }
 }
@@ -605,7 +605,7 @@
   bottom: 0;
   z-index: 200000;
   display: flex;
-  height: 56px;
+  height: 64px;
   align-items: center;
   padding: 0 8px;
   background: rgba(10, 10, 12, 0.94);
@@ -615,7 +615,7 @@
 
 .mobileNavBtn {
   flex: 1;
-  height: 44px;
+  height: 50px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -639,7 +639,7 @@
   left: 0;
   right: 0;
   top: 0;
-  bottom: 56px;
+  bottom: 64px;
   z-index: 199999;
   display: flex;
   align-items: flex-end;
@@ -704,8 +704,15 @@
   background: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.16);
 }
 
+.recentsIcon {
+  flex-shrink: 0;
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.7);
+}
+
 .recentsTitle {
+  flex: 1;
   overflow: hidden;
+  text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
