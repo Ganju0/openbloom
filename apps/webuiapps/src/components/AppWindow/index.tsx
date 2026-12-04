@@ -244,20 +244,6 @@ const AppWindow: React.FC<Props> = ({ win }) => {
     >
       <div className={styles.titleBar} onMouseDown={handleMouseDown}>
         <div className={styles.titleLeft}>
-          {sandboxApp && (
-            <button
-              className={styles.menuBtn}
-              onMouseDown={(e) => e.stopPropagation()}
-              onClick={() => void toggleHistory()}
-              title="Version history"
-              data-testid={`html-app-history-${win.appId}`}
-            >
-              <Menu size={14} />
-            </button>
-          )}
-          <span className={styles.title}>{win.title}</span>
-        </div>
-        <div className={styles.actions}>
           {isMobile && generating && (
             <button
               className={`${styles.actionBtn} ${styles.stopBtn}`}
@@ -270,6 +256,15 @@ const AppWindow: React.FC<Props> = ({ win }) => {
           )}
           {sandboxApp && (
             <>
+              <button
+                className={styles.menuBtn}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={() => void toggleHistory()}
+                title="Version history"
+                data-testid={`html-app-history-${win.appId}`}
+              >
+                <Menu size={14} />
+              </button>
               <button
                 className={styles.actionBtn}
                 onClick={downloadApp}
@@ -290,6 +285,9 @@ const AppWindow: React.FC<Props> = ({ win }) => {
               </button>
             </>
           )}
+          <span className={styles.title}>{win.title}</span>
+        </div>
+        <div className={styles.actions}>
           <button
             className={styles.actionBtn}
             onClick={() => minimizeWindow(win.appId)}

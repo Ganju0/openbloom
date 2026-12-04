@@ -1826,7 +1826,7 @@ reply — no mocks, no page errors.
 
 - HTML apps keep up to 20 snapshots per app in `~/.openroom/html-app-history.json`, recorded on create, AI/update, restore, and import. The local cache is merged with the host so a just-made edit is visible immediately.
 - A hamburger button in the **top-left** of a sandbox app title bar opens the version list with timestamps, source, size, and Restore. Restoring updates the title and HTML and reloads the iframe.
-- The title bar now has **Download HTML** (saves the current source as `<title>.html`) and **Delete** (two-click confirmation, removes the app and its history).
+- The title bar now has **Download HTML** (saves the current source as `<title>.html`) and **Delete** (two-click confirmation, removes the app and its history) on the left; the right side keeps only Minimize and Close.
 - The desktop has an **Import HTML** icon. It accepts a local `.html` file, validates it like `create_html_app`, creates a sandbox app with the filename as its title, and opens it. Invalid files show a short error toast.
 - Verified: imported `import-test.html`, downloaded it (correct filename/content), restored versions, and deleted it (app/window/history gone). Tests/lint/build pass.
 
