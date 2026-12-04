@@ -1830,4 +1830,9 @@ reply — no mocks, no page errors.
 - The desktop has an **Import HTML** icon. It accepts a local `.html` file, validates it like `create_html_app`, creates a sandbox app with the filename as its title, and opens it. Invalid files show a short error toast.
 - Verified: imported `import-test.html`, downloaded it (correct filename/content), restored versions, and deleted it (app/window/history gone). Tests/lint/build pass.
 
+## 76. Work log — desktop recents popover
+
+- On desktop, the Open windows menu is now a fixed popover anchored 8 px above the recents button and horizontally centered on it, clamped to the viewport. Clicking outside still closes it; the mobile bottom sheet is unchanged.
+- Verified: panel `position: fixed`, 8 px gap above the button, centered within 1 px, transparent overlay, outside click closes.
+
 The chat-jobs/streaming experiment remains on local branch `wip/chat-jobs-streaming` and is not part of `main`.

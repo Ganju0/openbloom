@@ -142,6 +142,10 @@ const Shell: React.FC = () => {
     return !window.matchMedia('(max-width: 820px)').matches;
   });
   const [showRecents, setShowRecents] = useState(false);
+  const [recentsPosition, setRecentsPosition] = useState<{ left: number; bottom: number } | null>(
+    null,
+  );
+  const recentsButtonRef = useRef<HTMLButtonElement>(null);
   const [immersion, setImmersion] = useState(false);
   const [activeCharacter, setActiveCharacter] = useState<CharacterConfig>(() =>
     getActiveCharacter(loadCharacterCollectionSync() ?? DEFAULT_COLLECTION),
@@ -172,6 +176,29 @@ const Shell: React.FC = () => {
     setChatOpen(false);
     setShowRecents(false);
   }, []);
+
+  const positionRecents = useCallback(() => {
+    const rect = recentsButtonRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const width = Math.min(340, window.innerWidth - 16);
+    const left = Math.min(
+      Math.max(8, rect.left + rect.width / 2 - width / 2),
+      window.innerWidth - width - 8,
+    );
+    setRecentsPosition({ left, bottom: window.innerHeight - rect.top + 8 });
+  }, []);
+
+  const toggleRecents = useCallback(() => {
+    if (!showRecents) positionRecents();
+    setShowRecents((value) => !value);
+  }, [positionRecents, showRecents]);
+
+  useEffect(() => {
+    if (!showRecents) return undefined;
+    const onResize = () => positionRecents();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [positionRecents, showRecents]);
 
   const bringChatToFront = useCallback(() => {
     setShowRecents(false);
@@ -547,8 +574,9 @@ const Shell: React.FC = () => {
         </button>
 
         <button
+          ref={recentsButtonRef}
           className={`${styles.barBtn} ${styles.recentsBarBtn}`}
-          onClick={() => setShowRecents((v) => !v)}
+          onClick={toggleRecents}
           title="Open windows"
           data-testid="recents-toggle"
         >
@@ -585,7 +613,15 @@ const Shell: React.FC = () => {
 
       {showRecents && (
         <div className={styles.recentsOverlay} onClick={() => setShowRecents(false)}>
-          <div className={styles.recentsPanel} onClick={(e) => e.stopPropagation()}>
+          <div
+            className={styles.recentsPanel}
+            style={
+              !isMobile && recentsPosition
+                ? { left: recentsPosition.left, bottom: recentsPosition.bottom }
+                : undefined
+            }
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className={styles.recentsHeader}>
               <span>Open windows</span>
               <button className={styles.recentsClose} onClick={() => setShowRecents(false)}>
