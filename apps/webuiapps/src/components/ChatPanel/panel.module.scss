@@ -63,6 +63,7 @@
 
 .panelFooter {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   justify-content: flex-end;
   padding: 16px 20px;
@@ -639,4 +640,29 @@
 
 .miniDotCurrent {
   background: #faea5f;
+}
+
+.overlayEmbedded {
+  position: absolute;
+  inset: 0;
+  background: transparent;
+  z-index: auto;
+}
+
+.panelEmbedded {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  border: none;
+  border-radius: 0;
+}
+
+.importError {
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(239, 68, 68, 0.12);
+  color: #fca5a5;
+  font-size: 12px;
 }

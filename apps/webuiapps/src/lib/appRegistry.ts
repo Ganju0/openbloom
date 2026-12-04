@@ -179,6 +179,16 @@ const APP_STATIC_REGISTRY: AppStaticDef[] = [
     defaultSize: { width: 520, height: 720 },
   },
   {
+    appId: 21,
+    appName: 'characters',
+    route: '/characters',
+    displayName: 'Characters',
+    sourceDir: 'Characters',
+    icon: 'Users',
+    color: '#f59e0b',
+    defaultSize: { width: 760, height: 720 },
+  },
+  {
     appId: 17,
     appName: 'animationstudio',
     route: '/animationstudio',

@@ -24,15 +24,12 @@ import {
   PanelTop,
   Terminal,
   VideoOff,
-  Plus,
   X,
-  Upload,
-  FileImage,
-  FileArchive,
   RotateCcw,
   Globe,
   Home,
   Settings,
+  Users,
   Square,
   Eye,
   EyeOff,
@@ -50,7 +47,7 @@ import {
 import { useIsMobile } from '@/lib/useIsMobile';
 import { getDesktopApps } from '@/lib/appRegistry';
 import { reportUserOsAction, onOSEvent } from '@/lib/vibeContainerMock';
-import { setReportUserActions, extractCard } from '@/lib';
+import { setReportUserActions } from '@/lib';
 import {
   loadChatMode,
   saveChatMode,
@@ -60,35 +57,18 @@ import {
   chatModeShortLabel,
   type ChatMode,
 } from '@/lib/chatMode';
-import type { ExtractResult, Manifest } from '@/lib';
-import { buildModPrompt } from './modPrompt';
-import { chat, loadConfig } from '@/lib/llmClient';
-import {
-  generateModId,
-  addMod,
-  setActiveMod,
-  saveModCollection,
-  loadModCollectionSync,
-  DEFAULT_MOD_COLLECTION,
-} from '@/lib/modManager';
-import type { ModConfig } from '@/lib/modManager';
 import { seedMetaFiles } from '@/lib/seedMeta';
 import * as idb from '@/lib/diskStorage';
-import { logger } from '@/lib/logger';
 import { DEFAULT_WALLPAPER } from '@/lib/appearance';
-import { getTheme, themeFromPalette, themeToCssVars, type ThemePalette } from '@/lib/themes';
+import { getTheme, themeFromPalette, themeToCssVars } from '@/lib/themes';
 import {
-  CHARACTER_EMOTION_LIST,
   DEFAULT_COLLECTION,
-  generateCharacterId,
   getActiveCharacter,
   loadCharacterCollection,
   loadCharacterCollectionSync,
-  saveCharacterCollection,
   type CharacterCollection,
   type CharacterConfig,
 } from '@/lib/characterManager';
-import { extractPaletteFromImage } from '@/lib/palette';
 import { getSandboxApps, subscribeSandboxApps } from '@/lib/sandboxApps';
 import styles from './index.module.scss';
 
@@ -113,44 +93,17 @@ const ICON_MAP: Record<string, LucideIcon> = {
   MessageCircle,
   Video,
   Terminal,
+  Users,
 };
 
 const SETTINGS_APP_ID = 18;
 const CANVAS_APP_ID = 19;
+const CHARACTERS_APP_ID = 21;
 
 const DESKTOP_APPS = getDesktopApps().map((app) => ({
   ...app,
   IconComp: ICON_MAP[app.icon] || Circle,
 }));
-
-function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = String(reader.result || '');
-      resolve(result.includes(',') ? result.slice(result.indexOf(',') + 1) : result);
-    };
-    reader.onerror = () => reject(reader.error || new Error('Could not read file'));
-    reader.readAsDataURL(file);
-  });
-}
-
-/** Persist the uploaded card under a stable character asset path. */
-async function saveCardImage(file: File): Promise<string> {
-  const base64 = await fileToBase64(file);
-  const mime = file.type || 'image/png';
-  const ext = mime.includes('jpeg') ? 'jpg' : mime.includes('webp') ? 'webp' : 'png';
-  const name = `card-${Date.now()}.${ext}`;
-  const stablePath = `_characters/assets/apps/uploaded-cards/${name}`;
-  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-  const res = await fetch(`/api/session-data?path=${encodeURIComponent(stablePath)}`, {
-    method: 'POST',
-    headers: { 'Content-Type': mime },
-    body: bytes,
-  });
-  if (!res.ok) throw new Error(`card save failed (${res.status})`);
-  return `/api/session-data?path=${encodeURIComponent(stablePath)}`;
-}
 
 function parseWallpaperPosition(pos?: string): { x: number; y: number } {
   switch (pos) {
@@ -189,178 +142,6 @@ const Shell: React.FC = () => {
   const isMobile = useIsMobile();
   const [reportEnabled, setReportEnabled] = useState(true);
   const [liveWallpaper, setLiveWallpaper] = useState(false);
-  const [uploadOpen, setUploadOpen] = useState(false);
-  const [uploadedFile, setUploadedFile] = useState<File | null>(null);
-  const [extractResult, setExtractResult] = useState<ExtractResult | null>(null);
-  const [extracting, setExtracting] = useState(false);
-  const [modGenerating, setModGenerating] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const handleFileChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setUploadedFile(file);
-      setExtractResult(null);
-    }
-    if (fileInputRef.current) fileInputRef.current.value = '';
-  }, []);
-
-  const handleRemoveFile = useCallback(() => {
-    setUploadedFile(null);
-    setExtractResult(null);
-  }, []);
-
-  const generateMod = useCallback(async (character: Manifest['character']): Promise<string> => {
-    const llmConfig = await loadConfig();
-    if (!llmConfig) {
-      throw new Error(
-        'No LLM configuration found. Please open Settings (gear icon) and configure your LLM API key first.',
-      );
-    }
-
-    const prompt = buildModPrompt([], JSON.stringify({ character, apps: [] }));
-    logger.info('Shell', 'Mod generation prompt built, length:', prompt.length);
-
-    setModGenerating(true);
-    try {
-      const response = await chat([{ role: 'user', content: prompt }], [], llmConfig);
-      logger.info('Shell', 'Mod generation LLM response length:', response.content.length);
-
-      let jsonStr = response.content.trim();
-      const fenceMatch = jsonStr.match(/```(?:json)?\s*([\s\S]*?)```/);
-      if (fenceMatch) jsonStr = fenceMatch[1].trim();
-
-      let modJson: Record<string, unknown>;
-      try {
-        modJson = JSON.parse(jsonStr);
-      } catch {
-        throw new Error('LLM returned invalid JSON. Try again or use a different model.');
-      }
-
-      const modId = generateModId();
-      const modConfig: ModConfig = {
-        id: modId,
-        mod_name: (modJson.name as string) || (modJson.identifier as string) || 'Generated Mod',
-        mod_name_en: (modJson.name as string) || (modJson.identifier as string) || 'Generated Mod',
-        mod_description: (modJson.description as string) || '',
-        display_desc: (modJson.display_desc as string) || '',
-        prologue: (modJson.prologue as string) || '',
-        opening_rec_replies: Array.isArray(modJson.opening_rec_replies)
-          ? (modJson.opening_rec_replies as string[]).map((r) => ({ reply_text: r }))
-          : [],
-        stage_count: Array.isArray(modJson.stages) ? modJson.stages.length : 0,
-        stages: Array.isArray(modJson.stages)
-          ? Object.fromEntries(
-              (
-                modJson.stages as Array<{
-                  name: string;
-                  description: string;
-                  targets: Array<{ id: number; description: string }>;
-                }>
-              ).map((s, i) => [
-                i,
-                {
-                  stage_index: i,
-                  stage_name: s.name || `Stage ${i + 1}`,
-                  stage_description: s.description || '',
-                  stage_targets: Object.fromEntries(
-                    (s.targets || []).map((t) => [t.id, t.description]),
-                  ),
-                },
-              ]),
-            )
-          : {},
-      };
-
-      const collection = loadModCollectionSync() ?? DEFAULT_MOD_COLLECTION;
-      const updated = setActiveMod(addMod(collection, modConfig), modId);
-      await saveModCollection(updated);
-      logger.info('Shell', 'Mod saved successfully:', modId, modConfig.mod_name);
-      return modId;
-    } catch (err) {
-      logger.error('Shell', 'Mod generation failed:', err);
-      throw err;
-    } finally {
-      setModGenerating(false);
-    }
-  }, []);
-
-  const [modGenError, setModGenError] = useState<string | null>(null);
-
-  const handleUploadSubmit = useCallback(async () => {
-    if (!uploadedFile) return;
-    const file = uploadedFile;
-    setExtracting(true);
-    setExtractResult(null);
-    setModGenError(null);
-    try {
-      const result = await extractCard(file);
-      setExtractResult(result);
-      if (result.status === 'success') {
-        logger.info('Shell', 'Card extracted:', result.manifest);
-        setUploadedFile(null);
-        setUploadOpen(false);
-        setExtractResult(null);
-
-        // Import the card as a character: card image becomes the scene wallpaper,
-        // and a palette is derived for the chat theme.
-        try {
-          const cardUrl = await saveCardImage(file);
-          let palette: ThemePalette | undefined;
-          try {
-            const dataUrl = `data:${file.type || 'image/png'};base64,${await fileToBase64(file)}`;
-            palette = await extractPaletteFromImage(dataUrl);
-          } catch (paletteErr) {
-            logger.warn('Shell', 'Card palette extraction failed:', paletteErr);
-          }
-          const id = generateCharacterId();
-          const info = result.manifest.character;
-          const description = [info.description, info.personality, info.scenario]
-            .filter((s) => s?.trim())
-            .join('\n\n');
-          const imported: CharacterConfig = {
-            id,
-            character_name: info.name?.trim() || 'Imported Character',
-            character_gender_desc: '',
-            character_desc: description || info.firstMessage || '',
-            greetings: [info.firstMessage, ...(info.alternateGreetings ?? [])]
-              .map((g) => g?.trim())
-              .filter((g): g is string => !!g),
-            avatar_mode: 'card',
-            character_emotion_list: [...CHARACTER_EMOTION_LIST],
-            character_meta_info: {
-              base_image_url: cardUrl,
-              avatar_img_url: cardUrl,
-              chat_pic_url: cardUrl,
-            },
-            theme: palette ? `custom-${id}` : undefined,
-            themePalette: palette,
-            wallpaper: cardUrl,
-            wallpaperFit: 'contain',
-            wallpaperPosition: 'center',
-          };
-          const current = loadCharacterCollectionSync() ?? DEFAULT_COLLECTION;
-          const updated: CharacterCollection = {
-            activeId: id,
-            items: { ...current.items, [id]: imported },
-          };
-          await saveCharacterCollection(updated);
-          window.dispatchEvent(new CustomEvent('openroom-character-changed', { detail: updated }));
-        } catch (importErr) {
-          logger.warn('Shell', 'Character import from card failed:', importErr);
-        }
-
-        // extracting will be cleared in finally; generateMod shows its own modGenerating overlay
-        const modId = await generateMod(result.manifest.character);
-        window.dispatchEvent(new CustomEvent('open-mod-editor', { detail: { modId } }));
-      }
-    } catch (err) {
-      logger.error('Shell', 'Upload submit error:', err);
-      setModGenError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setExtracting(false);
-    }
-  }, [uploadedFile, generateMod]);
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const [wallpaper, setWallpaper] = useState(DEFAULT_WALLPAPER);
   const [characterWallpaper, setCharacterWallpaper] = useState(DEFAULT_WALLPAPER);
@@ -474,12 +255,12 @@ const Shell: React.FC = () => {
     setChatMode(next);
   }, [chatMode]);
 
-  // Pause user action reporting while upload/mod generation runs, and in Quiet mode.
+  // Pause user action reporting in Quiet mode.
   useEffect(() => {
-    const shouldListen = !uploadOpen && !modGenerating && chatMode !== 'low';
+    const shouldListen = chatMode !== 'low';
     setReportUserActions(shouldListen);
     setReportEnabled(shouldListen);
-  }, [uploadOpen, modGenerating, chatMode]);
+  }, [chatMode]);
 
   // Listen for OS events (e.g. wallpaper changes from agent)
   useEffect(() => {
@@ -630,93 +411,14 @@ const Shell: React.FC = () => {
         onFocus={() => setChatZIndex(claimZIndex())}
       />
 
-      {/* Upload Modal */}
-      {uploadOpen && (
-        <div className={styles.uploadOverlay} onClick={() => setUploadOpen(false)}>
-          <div className={styles.uploadModal} onClick={(e) => e.stopPropagation()}>
-            <div className={styles.uploadHeader}>
-              <span>Upload File</span>
-              <button className={styles.uploadClose} onClick={() => setUploadOpen(false)}>
-                <X size={16} />
-              </button>
-            </div>
-            {uploadedFile ? (
-              <div className={styles.uploadedFileCenter}>
-                {uploadedFile.name.endsWith('.zip') ? (
-                  <FileArchive size={36} />
-                ) : (
-                  <FileImage size={36} />
-                )}
-                <span className={styles.uploadFileName}>{uploadedFile.name}</span>
-                <button
-                  className={styles.uploadRemoveBtn}
-                  onClick={handleRemoveFile}
-                  title="Remove"
-                >
-                  <X size={14} />
-                </button>
-              </div>
-            ) : (
-              <div className={styles.uploadDropZone} onClick={() => fileInputRef.current?.click()}>
-                <Upload size={32} />
-                <p>Click to select a file</p>
-                <p className={styles.uploadHint}>PNG image or ZIP archive</p>
-              </div>
-            )}
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".png,.zip"
-              onChange={handleFileChange}
-              style={{ display: 'none' }}
-            />
-            {extractResult?.status === 'error' && (
-              <p className={styles.uploadError}>{extractResult.message}</p>
-            )}
-            <button
-              className={`${styles.uploadSubmitBtn} ${uploadedFile ? styles.active : ''}`}
-              disabled={!uploadedFile || extracting}
-              onClick={handleUploadSubmit}
-            >
-              {extracting ? 'Parsing...' : 'Confirm'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Mod generating overlay */}
-      {modGenerating && (
-        <div className={styles.uploadOverlay}>
-          <div className={styles.analyzingCard}>
-            <div className={styles.analyzingSpinner} />
-            <span>Generating mod...</span>
-          </div>
-        </div>
-      )}
-
-      {/* Mod generation error toast */}
-      {modGenError && !modGenerating && (
-        <div className={styles.uploadOverlay} onClick={() => setModGenError(null)}>
-          <div className={styles.uploadModal} onClick={(e) => e.stopPropagation()}>
-            <p className={styles.uploadError}>{modGenError}</p>
-            <button
-              className={`${styles.uploadSubmitBtn} ${styles.active}`}
-              onClick={() => setModGenError(null)}
-            >
-              OK
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Floating add button */}
+      {/* Characters shortcut */}
       <button
         className={`${styles.addBtn} ${chatOpen ? styles.chatOpen : ''}`}
-        onClick={() => setUploadOpen(true)}
-        title="Upload files"
-        data-testid="upload-toggle"
+        onClick={() => openWindow(CHARACTERS_APP_ID)}
+        title="Characters"
+        data-testid="characters-toggle"
       >
-        <Plus size={20} />
+        <Users size={20} />
       </button>
 
       <div

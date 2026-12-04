@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { X, Plus, Trash2, Check } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { X, Plus, Trash2, Check, Upload } from 'lucide-react';
 import {
   type CharacterConfig,
   type CharacterCollection,
@@ -7,6 +7,7 @@ import {
   generateCharacterId,
   getCharacterList,
 } from '@/lib/characterManager';
+import { importCharacterCard } from '@/lib/characterImport';
 import { DEFAULT_THEME_ID, getThemeList, type ThemePalette } from '@/lib/themes';
 import { DEFAULT_WALLPAPER } from '@/lib/appearance';
 import { extractPaletteFromImage } from '@/lib/palette';
@@ -16,11 +17,24 @@ interface CharacterPanelProps {
   collection: CharacterCollection;
   onSave: (collection: CharacterCollection) => void;
   onClose: () => void;
+  embedded?: boolean;
 }
 
-const CharacterPanel: React.FC<CharacterPanelProps> = ({ collection, onSave, onClose }) => {
+const CharacterPanel: React.FC<CharacterPanelProps> = ({
+  collection,
+  onSave,
+  onClose,
+  embedded = false,
+}) => {
   const [col, setCol] = useState<CharacterCollection>(() => ({ ...collection }));
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setCol(collection);
+  }, [collection]);
 
   const characters = getCharacterList(col);
   const activeId = col.activeId;
@@ -28,6 +42,20 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({ collection, onSave, onC
 
   const handleSelect = (id: string) => {
     setCol({ ...col, activeId: id });
+  };
+
+  const handleImport = async (file: File) => {
+    setImporting(true);
+    setImportError(null);
+    try {
+      const imported = await importCharacterCard(file);
+      setCol(imported.collection);
+      setEditingId(imported.character.id);
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setImporting(false);
+    }
   };
 
   const handleDelete = (id: string) => {
@@ -66,6 +94,7 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({ collection, onSave, onC
     return (
       <CharacterEditor
         character={editing}
+        embedded={embedded}
         onSave={(updated) => {
           setCol({ ...col, items: { ...col.items, [updated.id]: updated } });
           setEditingId(null);
@@ -76,8 +105,14 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({ collection, onSave, onC
   }
 
   return (
-    <div className={styles.overlay} onClick={onClose}>
-      <div className={styles.panel} onClick={(e) => e.stopPropagation()}>
+    <div
+      className={`${styles.overlay} ${embedded ? styles.overlayEmbedded : ''}`}
+      onClick={onClose}
+    >
+      <div
+        className={`${styles.panel} ${embedded ? styles.panelEmbedded : ''}`}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className={styles.panelHeader}>
           <span className={styles.panelTitle}>Characters</span>
           <button className={styles.closeBtn} onClick={onClose}>
@@ -86,6 +121,7 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({ collection, onSave, onC
         </div>
 
         <div className={styles.panelBody}>
+          {importError && <div className={styles.importError}>{importError}</div>}
           <div className={styles.listView}>
             {characters.map((char) => (
               <div
@@ -144,9 +180,27 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({ collection, onSave, onC
           <button className={styles.addBtn} onClick={handleAdd}>
             <Plus size={14} /> New Character
           </button>
+          <button
+            className={styles.addBtn}
+            onClick={() => fileInputRef.current?.click()}
+            disabled={importing}
+          >
+            <Upload size={14} /> {importing ? 'Importing…' : 'Import Card'}
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".png,.zip"
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) void handleImport(file);
+              e.target.value = '';
+            }}
+          />
           <div style={{ flex: 1 }} />
           <button className={styles.cancelBtn} onClick={onClose}>
-            Cancel
+            {embedded ? 'Close' : 'Cancel'}
           </button>
           <button className={styles.saveBtn} onClick={handleSave}>
             Save
@@ -165,7 +219,8 @@ const CharacterEditor: React.FC<{
   character: CharacterConfig;
   onSave: (config: CharacterConfig) => void;
   onClose: () => void;
-}> = ({ character, onSave, onClose }) => {
+  embedded?: boolean;
+}> = ({ character, onSave, onClose, embedded = false }) => {
   const [name, setName] = useState(character.character_name);
   const [gender, setGender] = useState(character.character_gender_desc);
   const [desc, setDesc] = useState(character.character_desc);
@@ -297,8 +352,14 @@ const CharacterEditor: React.FC<{
   };
 
   return (
-    <div className={styles.overlay} onClick={onClose}>
-      <div className={styles.panel} onClick={(e) => e.stopPropagation()}>
+    <div
+      className={`${styles.overlay} ${embedded ? styles.overlayEmbedded : ''}`}
+      onClick={onClose}
+    >
+      <div
+        className={`${styles.panel} ${embedded ? styles.panelEmbedded : ''}`}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className={styles.panelHeader}>
           <span className={styles.panelTitle}>Edit Character</span>
           <button className={styles.closeBtn} onClick={onClose}>
