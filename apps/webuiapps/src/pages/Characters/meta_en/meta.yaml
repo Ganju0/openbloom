@@ -33,10 +33,6 @@ actions:
         type: string
         description: Persona description (personality, background, speaking style).
         required: false
-      - name: gender
-        type: string
-        description: Gender description.
-        required: false
       - name: tags
         type: string
         description: Comma-separated tags, or a JSON array of strings.
@@ -65,10 +61,6 @@ actions:
       - name: description
         type: string
         description: Persona description.
-        required: false
-      - name: gender
-        type: string
-        description: Gender description.
         required: false
       - name: tags
         type: string

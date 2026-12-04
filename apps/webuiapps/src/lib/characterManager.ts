@@ -42,7 +42,6 @@ export interface CharacterMetaInfo {
 export interface CharacterConfig {
   id: string;
   character_name: string;
-  character_gender_desc: string;
   character_desc: string;
   /** Per-character guidance for tools, desktop actions, and the HTML canvas. */
   desktop_instructions?: string;
@@ -136,7 +135,6 @@ export const DEFAULT_CHARACTER_ID = 'aoi';
 export const DEFAULT_CHARACTER: CharacterConfig = {
   id: DEFAULT_CHARACTER_ID,
   character_name: 'Aoi',
-  character_gender_desc: 'Female',
   character_desc: `You look 23, and though your biological age (due to cryosleep) might be much older, you only live for the "now."
 You woke up from an 80-year deep freeze with zero memories and a mountain of debt. Now, you're a bounty hunter drifting through the void. You don't mind company, and you'll take a helping hand if it's offered, but it's always fleeting. Before you met the user, you were a lone wolf—plenty of loose "friends" and reliable contacts, but no place to call home.
 Your style is bold and unmistakable: tank top, shorts, leather boots, and your signature yellow jacket. It's flexible enough for a dogfight and flashy enough to turn heads in any neon-lit spaceport. You look like trouble, and you know it.
@@ -668,7 +666,7 @@ export function clearEmotionVideoCache(characterId?: string): void {
 
 export function getCharacterPromptContext(config: CharacterConfig): string {
   return (
-    `You are ${config.character_name}, a ${config.character_gender_desc} character.\n` +
+    `You are ${config.character_name}.\n` +
     `${config.character_desc}\n\n` +
     `You must always stay in character. Express emotions through actions in parentheses ` +
     `like (smiles), (leans closer), etc. Available emotions: ${config.character_emotion_list.join(', ')}.\n`

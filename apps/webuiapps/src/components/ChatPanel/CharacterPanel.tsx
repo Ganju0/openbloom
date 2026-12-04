@@ -10,7 +10,7 @@ import {
   getCharacterList,
   loadCharacterHistory,
 } from '@/lib/characterManager';
-import { importCharacterCard } from '@/lib/characterImport';
+import { importCharacterCard, saveCharacterImage } from '@/lib/characterImport';
 import { DEFAULT_THEME_ID, getThemeList, type ThemePalette } from '@/lib/themes';
 import { DEFAULT_WALLPAPER } from '@/lib/appearance';
 import { extractPaletteFromImage } from '@/lib/palette';
@@ -72,7 +72,7 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
   const query = search.trim().toLowerCase();
   const filteredCharacters = query
     ? visibleCharacters.filter((char) =>
-        [char.character_name, char.character_gender_desc, char.character_desc, ...(char.tags ?? [])]
+        [char.character_name, char.character_desc, ...(char.tags ?? [])]
           .join(' ')
           .toLowerCase()
           .includes(query),
@@ -165,7 +165,6 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
     const newChar: CharacterConfig = {
       id,
       character_name: 'New Character',
-      character_gender_desc: '',
       character_desc: '',
       character_emotion_list: [...CHARACTER_EMOTION_LIST],
       character_meta_info: { base_image_url: '' },
@@ -253,9 +252,6 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
                     </div>
                     <div className={styles.listItemInfo}>
                       <div className={styles.listItemName}>{char.character_name}</div>
-                      <div className={styles.listItemDesc}>
-                        {char.character_gender_desc || 'No gender set'}
-                      </div>
                     </div>
                     <button className={styles.listItemBtn} onClick={() => handleRestore(char.id)}>
                       Restore
@@ -346,9 +342,6 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
                 </div>
                 <div className={styles.listItemInfo}>
                   <div className={styles.listItemName}>{char.character_name}</div>
-                  <div className={styles.listItemDesc}>
-                    {char.character_gender_desc || 'No gender set'}
-                  </div>
                   {char.tags && char.tags.length > 0 && (
                     <div className={styles.tagRow}>
                       {char.tags.slice(0, 4).map((tag) => (
@@ -469,7 +462,6 @@ const CharacterEditor: React.FC<{
   embedded?: boolean;
 }> = ({ character, onSave, onClose, embedded = false }) => {
   const [name, setName] = useState(character.character_name);
-  const [gender, setGender] = useState(character.character_gender_desc);
   const [tagsText, setTagsText] = useState((character.tags ?? []).join(', '));
   const [appAccess, setAppAccess] = useState(character.character_app_access === true);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -484,6 +476,10 @@ const CharacterEditor: React.FC<{
     character.avatar_mode ?? (character.character_meta_info?.emotion_videos ? 'animated' : 'card'),
   );
   const [imageUrl, setImageUrl] = useState(character.character_meta_info?.base_image_url || '');
+  const [imageUploading, setImageUploading] = useState<'avatar' | 'wallpaper' | null>(null);
+  const [imageUploadError, setImageUploadError] = useState<string | null>(null);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+  const wallpaperInputRef = useRef<HTMLInputElement>(null);
   const [theme, setTheme] = useState(character.theme || DEFAULT_THEME_ID);
   const [customPalette, setCustomPalette] = useState<ThemePalette | null>(
     character.themePalette ?? null,
@@ -566,6 +562,24 @@ const CharacterEditor: React.FC<{
     }
   };
 
+  const handleUploadImage = async (file: File, kind: 'avatar' | 'wallpaper') => {
+    setImageUploading(kind);
+    setImageUploadError(null);
+    try {
+      const url = await saveCharacterImage(file, 'character-assets', kind);
+      if (kind === 'avatar') {
+        setImageUrl(url);
+        if (!wallpaper.trim()) setWallpaper(url);
+      } else {
+        setWallpaper(url);
+      }
+    } catch (err) {
+      setImageUploadError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setImageUploading(null);
+    }
+  };
+
   const openHistory = async () => {
     setHistoryOpen(true);
     setHistoryLoading(true);
@@ -591,7 +605,6 @@ const CharacterEditor: React.FC<{
     onSave({
       id: character.id,
       character_name: name.trim() || 'Unnamed',
-      character_gender_desc: gender.trim(),
       character_desc: desc.trim(),
       tags: Array.from(
         new Set(
@@ -655,16 +668,6 @@ const CharacterEditor: React.FC<{
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Character name"
-            />
-          </div>
-
-          <div className={styles.field}>
-            <label className={styles.label}>Gender</label>
-            <input
-              className={styles.input}
-              value={gender}
-              onChange={(e) => setGender(e.target.value)}
-              placeholder="female / male / non-binary / ..."
             />
           </div>
 
@@ -746,12 +749,37 @@ const CharacterEditor: React.FC<{
 
           <div className={styles.field}>
             <label className={styles.label}>Default Avatar (base image)</label>
-            <input
-              className={styles.input}
-              value={imageUrl}
-              onChange={(e) => setImageUrl(e.target.value)}
-              placeholder="https://..."
-            />
+            <div className={styles.uploadRow}>
+              <input
+                className={styles.input}
+                value={imageUrl}
+                onChange={(e) => setImageUrl(e.target.value)}
+                placeholder="https://..."
+              />
+              <button
+                className={styles.addBtn}
+                onClick={() => avatarInputRef.current?.click()}
+                disabled={imageUploading !== null}
+              >
+                <Upload size={14} /> {imageUploading === 'avatar' ? 'Uploading…' : 'Upload'}
+              </button>
+              <input
+                ref={avatarInputRef}
+                data-testid="character-avatar-upload"
+                type="file"
+                accept="image/*"
+                hidden
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void handleUploadImage(file, 'avatar');
+                  e.target.value = '';
+                }}
+              />
+            </div>
+            <p className={styles.hint}>
+              Upload saves the image on the host, or paste any image URL.
+            </p>
+            {imageUploadError && <p className={styles.uploadError}>{imageUploadError}</p>}
           </div>
 
           <div className={styles.field}>
@@ -791,12 +819,33 @@ const CharacterEditor: React.FC<{
 
           <div className={styles.field}>
             <label className={styles.label}>Scene Wallpaper</label>
-            <input
-              className={styles.input}
-              value={wallpaper}
-              onChange={(e) => setWallpaper(e.target.value)}
-              placeholder="https://... (blank = default)"
-            />
+            <div className={styles.uploadRow}>
+              <input
+                className={styles.input}
+                value={wallpaper}
+                onChange={(e) => setWallpaper(e.target.value)}
+                placeholder="https://... (blank = default)"
+              />
+              <button
+                className={styles.addBtn}
+                onClick={() => wallpaperInputRef.current?.click()}
+                disabled={imageUploading !== null}
+              >
+                <Upload size={14} /> {imageUploading === 'wallpaper' ? 'Uploading…' : 'Upload'}
+              </button>
+              <input
+                ref={wallpaperInputRef}
+                data-testid="character-wallpaper-upload"
+                type="file"
+                accept="image/*"
+                hidden
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void handleUploadImage(file, 'wallpaper');
+                  e.target.value = '';
+                }}
+              />
+            </div>
             <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
               <select
                 className={styles.input}

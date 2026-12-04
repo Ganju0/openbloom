@@ -1780,7 +1780,7 @@ reply — no mocks, no page errors.
 - Added **Characters** as app 21 (`/characters`, source `Characters`) with a desktop/mobile icon. The app embeds the existing `CharacterPanel`; the floating `+` now opens this app, and the old Shell upload modal was removed.
 - Card import moved to `lib/characterImport.ts`: PNG/CharX cards create a character, save the card image, derive a palette, and dispatch `openroom-character-changed`.
 - If the card-image upload fails, the character still imports without an image and the app shows a warning with the server status/body. Extraction failures remain hard errors.
-- Character cards now import `data.tags` (array or comma string). The editor has a **Tags** field; the list shows clickable tag chips and a search box matching name, gender, description, and tags.
+- Character cards now import `data.tags` (array or comma string). The editor has a **Tags** field; the list shows clickable tag chips and a search box matching name, description, and tags.
 - The shared panel styles use `--cc-*` theme variables, so Characters and Mod panels follow the active theme. Removed the duplicate inner close button; the app window is the only close. List action is **Select** (saves and closes); editor action is **Save** (persists) with **Back** to discard.
 - Verified: imported `audrey-card.png` and a tagged test card; tag search and chips; Catppuccin Latte panel colors; Select closed the app and changed the active character. Tests/lint/build pass.
 
@@ -1807,5 +1807,12 @@ reply — no mocks, no page errors.
 - **New Character** now opens a draft; nothing is added to the collection until the editor's **Save**. **Back** discards it.
 - List actions no longer rely on **Select** to persist. Select only persists the active-character choice and closes the app. Field edits still save from the editor; imports still persist on import.
 - Verified: favorite moved Sakura to the top and persisted; trashing a non-active row hid it and persisted; active trash switched active; restore worked; two-step empty removed the row from storage; New → Back added nothing; New → Save added the character; Select changed active and closed. Tests/lint/build pass.
+
+## 73. Work log — gender removal, image preview, and uploads
+
+- Removed the `character_gender_desc` field from the character type, bundled defaults, card import, editor, list, search, prompt, and AI update/create actions. Existing JSON fields are ignored.
+- The editor avatar preview now uses `object-fit: contain` and center positioning, so card images are no longer cropped/zoomed by default.
+- Added **Upload** buttons for the default avatar and scene wallpaper. Uploads are saved under `_characters/assets/apps/character-assets/` through `/api/session-data` and fill the URL field with the host URL. Pasting any image URL still works; uploaded and card images are host files, not embedded in `characters.json`.
+- Verified: Gender absent from the editor/search; preview computed `object-fit: contain`; avatar and wallpaper uploads produced `/api/session-data?path=.../character-assets/...` URLs and saved with the character. Tests/lint/build pass.
 
 The chat-jobs/streaming experiment remains on local branch `wip/chat-jobs-streaming` and is not part of `main`.

@@ -28,12 +28,16 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
-async function saveCardImage(file: File): Promise<string> {
+export async function saveCharacterImage(
+  file: File,
+  folder = 'uploads',
+  prefix = 'image',
+): Promise<string> {
   const base64 = await fileToBase64(file);
   const mime = file.type || 'image/png';
   const ext = mime.includes('jpeg') ? 'jpg' : mime.includes('webp') ? 'webp' : 'png';
-  const name = `card-${Date.now()}.${ext}`;
-  const stablePath = `_characters/assets/apps/uploaded-cards/${name}`;
+  const name = `${prefix}-${Date.now()}.${ext}`;
+  const stablePath = `_characters/assets/apps/${folder}/${name}`;
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
   const res = await fetch(`/api/session-data?path=${encodeURIComponent(stablePath)}`, {
     method: 'POST',
@@ -47,9 +51,13 @@ async function saveCardImage(file: File): Promise<string> {
     } catch {
       // ignore response body errors
     }
-    throw new Error(`card image save failed (${res.status}${detail ? `: ${detail}` : ''})`);
+    throw new Error(`image save failed (${res.status}${detail ? `: ${detail}` : ''})`);
   }
   return `/api/session-data?path=${encodeURIComponent(stablePath)}`;
+}
+
+async function saveCardImage(file: File): Promise<string> {
+  return saveCharacterImage(file, 'uploaded-cards', 'card');
 }
 
 export interface ImportedCharacter {
@@ -91,7 +99,6 @@ export async function importCharacterCard(file: File): Promise<ImportedCharacter
   const character: CharacterConfig = {
     id,
     character_name: info.name?.trim() || 'Imported Character',
-    character_gender_desc: '',
     character_desc: description || info.firstMessage || '',
     greetings: [info.firstMessage, ...(info.alternateGreetings ?? [])]
       .map((g) => g?.trim())

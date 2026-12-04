@@ -154,10 +154,11 @@
 }
 
 .avatarImg {
+  display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  object-position: top center;
+  object-fit: contain;
+  object-position: center;
 }
 
 /* Emotion tags */
@@ -817,6 +818,24 @@
   font-size: 11px;
   line-height: 1.4;
   color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.45);
+}
+
+.uploadRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+
+  > input:not([type='file']) {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.uploadError {
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--cc-danger, #ff3f4d);
 }
 
 .historyOverlay {

@@ -125,7 +125,6 @@ const Characters: React.FC = () => {
         updated.character_name = params.name.trim() || target.character_name;
       }
       if (params.description !== undefined) updated.character_desc = params.description;
-      if (params.gender !== undefined) updated.character_gender_desc = params.gender.trim();
       if (params.tags !== undefined) updated.tags = parseList(params.tags);
       if (params.greetings !== undefined) updated.greetings = parseGreetings(params.greetings);
       if (params.desktop_instructions !== undefined) {
@@ -143,7 +142,6 @@ const Characters: React.FC = () => {
       const character: CharacterConfig = {
         id,
         character_name: name,
-        character_gender_desc: params.gender?.trim() || '',
         character_desc: params.description?.trim() || '',
         desktop_instructions: params.desktop_instructions?.trim() || undefined,
         greetings: parseGreetings(params.greetings),
