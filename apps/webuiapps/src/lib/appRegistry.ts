@@ -189,6 +189,16 @@ const APP_STATIC_REGISTRY: AppStaticDef[] = [
     defaultSize: { width: 760, height: 720 },
   },
   {
+    appId: 22,
+    appName: 'files',
+    route: '/files',
+    displayName: 'Files',
+    sourceDir: 'FileManager',
+    icon: 'Folder',
+    color: '#38bdf8',
+    defaultSize: { width: 920, height: 620 },
+  },
+  {
     appId: 17,
     appName: 'animationstudio',
     route: '/animationstudio',

@@ -1848,4 +1848,10 @@ reply — no mocks, no page errors.
 - The Config tab is now read-only: the path and full config entry are shown in a scrollable `<pre>`. The broken textarea editor and Save button were removed.
 - Verified: toggle at the header’s left edge, Logs/Activity hide the list, mocked `starting` turns the dot yellow, and Config shows content with no textarea or Save button. Tests/lint/build pass.
 
+## 79. Work log — Files app
+
+- Added a **Files** app (appId 22) rooted at `OpenRoom/files/`, an empty, gitignored workspace created on startup. The app cannot see or modify the OpenRoom application files. The `/api/files` API supports list, read, download, write, mkdir, rename, delete, and raw upload. Every path is resolved against the root, and `..` plus symlink escapes are rejected.
+- The UI has a breadcrumb, folder/file list, text editor with Save, download, multi-file upload, new folder/file, inline rename, and delete with confirmation. Text reads are capped at 1 MB and uploads at 50 MB; binary/large files offer download instead of editing.
+- Verified: created a folder/file, edited and saved, uploaded, renamed, downloaded, and deleted a folder; traversal attempts returned 403. Tests/lint/build pass.
+
 The chat-jobs/streaming experiment remains on local branch `wip/chat-jobs-streaming` and is not part of `main`.

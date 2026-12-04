@@ -2,13 +2,12 @@ import { UserConfigExport, ConfigEnv, loadEnv } from 'vite';
 import type { PluginOption, Plugin } from 'vite';
 import legacy from '@vitejs/plugin-legacy';
 import react from '@vitejs/plugin-react-swc';
-import { resolve } from 'path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import { visualizer } from 'rollup-plugin-visualizer';
 import autoprefixer from 'autoprefixer';
 import { sentryVitePlugin } from '@sentry/vite-plugin';
 import * as fs from 'fs';
 import * as os from 'os';
-import { join } from 'path';
 import { generateLogFileName, createLogMiddleware } from './src/lib/logPlugin';
 import { appGeneratorPlugin } from './src/lib/appGeneratorPlugin';
 import { handleServerRequest } from '../server/src/server.mjs';
@@ -285,6 +284,267 @@ function llamaApiPlugin(): Plugin {
             res.writeHead(500, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ error: String(err) }));
           }
+        }
+      });
+    },
+  };
+}
+
+/** Read a request body with a hard size limit. */
+function readRequestBuffer(req: import('http').IncomingMessage, limit: number): Promise<Buffer> {
+  return new Promise((resolveBody, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(new Error(`body too large (max ${limit} bytes)`));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolveBody(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+/**
+ * File manager API, rooted at the repository directory. Every path is
+ * resolved and checked so it cannot escape the root through `..` or symlinks.
+ */
+function fileManagerPlugin(): Plugin {
+  const root = resolve(__dirname, '../..', 'files');
+  fs.mkdirSync(root, { recursive: true });
+  const rootReal = fs.realpathSync(root);
+  const MAX_READ = 1_000_000;
+  const MAX_JSON = 2_000_000;
+  const MAX_UPLOAD = 50_000_000;
+
+  const inside = (target: string, base = rootReal) => {
+    const rel = relative(base, target);
+    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  };
+
+  const lexical = (rel: string): string => {
+    const cleaned = (rel || '').replace(/\\/g, '/').replace(/^\/+/, '');
+    const target = resolve(root, cleaned);
+    if (!inside(target, root)) throw new Error('path outside root');
+    return target;
+  };
+
+  const existing = (rel: string): string => {
+    const target = lexical(rel);
+    if (!fs.existsSync(target)) throw new Error('not found');
+    const real = fs.realpathSync(target);
+    if (!inside(real)) throw new Error('path outside root');
+    return real;
+  };
+
+  const parentReal = (target: string): string => {
+    const parent = dirname(target);
+    if (!fs.existsSync(parent)) throw new Error('parent directory not found');
+    const real = fs.realpathSync(parent);
+    if (!inside(real)) throw new Error('path outside root');
+    return real;
+  };
+
+  const missing = (rel: string): string => {
+    const target = lexical(rel);
+    if (target === root) throw new Error('cannot modify the root');
+    if (fs.existsSync(target)) throw new Error('already exists');
+    parentReal(target);
+    return target;
+  };
+
+  const writable = (target: string) => {
+    if (target === root) throw new Error('cannot modify the root');
+    let stat: fs.Stats | null = null;
+    try {
+      stat = fs.lstatSync(target);
+    } catch {
+      stat = null;
+    }
+    if (!stat) {
+      parentReal(target);
+      return;
+    }
+    if (stat.isSymbolicLink()) {
+      let real: string;
+      try {
+        real = fs.realpathSync(target);
+      } catch {
+        throw new Error('cannot write through a dangling symlink');
+      }
+      if (!inside(real)) throw new Error('path outside root');
+      if (fs.statSync(real).isDirectory()) throw new Error('target is a directory');
+      return;
+    }
+    if (stat.isDirectory()) throw new Error('target is a directory');
+  };
+
+  const relPath = (target: string) => relative(root, target).split(sep).join('/');
+  const sendJson = (res: import('http').ServerResponse, status: number, data: unknown) => {
+    res.writeHead(status, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(data));
+  };
+  const sendError = (res: import('http').ServerResponse, err: unknown) => {
+    const message = err instanceof Error ? err.message : String(err);
+    const status = message === 'not found' ? 404 : message.includes('outside root') ? 403 : 400;
+    if (!res.headersSent) sendJson(res, status, { error: message });
+  };
+  const readJson = async (req: import('http').IncomingMessage) => {
+    const body = await readRequestBuffer(req, MAX_JSON);
+    return JSON.parse(body.toString('utf-8') || '{}') as Record<string, unknown>;
+  };
+  const safeName = (name: unknown): string => {
+    const value = String(name ?? '').trim();
+    if (!value || value === '.' || value === '..' || /[\\/\0]/.test(value)) {
+      throw new Error('invalid name');
+    }
+    return value;
+  };
+
+  return {
+    name: 'file-manager',
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        const url = new URL(req.url || '/', 'http://localhost');
+        if (!url.pathname.startsWith('/api/files')) {
+          next();
+          return;
+        }
+        const route = url.pathname.slice('/api/files'.length) || '/';
+        try {
+          if (req.method === 'GET' && route === '/list') {
+            const dir = existing(url.searchParams.get('path') || '');
+            const stat = fs.statSync(dir);
+            if (!stat.isDirectory()) throw new Error('not a directory');
+            const entries = fs.readdirSync(dir, { withFileTypes: true }).map((entry) => {
+              const full = join(dir, entry.name);
+              let targetStat: fs.Stats | null = null;
+              let linkStat: fs.Stats | null = null;
+              try {
+                targetStat = fs.statSync(full);
+              } catch {
+                targetStat = null;
+              }
+              try {
+                linkStat = fs.lstatSync(full);
+              } catch {
+                linkStat = null;
+              }
+              return {
+                name: entry.name,
+                path: relPath(full),
+                type: targetStat?.isDirectory() ? 'dir' : 'file',
+                size: targetStat?.size ?? 0,
+                mtime: targetStat?.mtimeMs ?? 0,
+                symlink: !!linkStat?.isSymbolicLink(),
+              };
+            });
+            entries.sort((a, b) =>
+              a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1,
+            );
+            sendJson(res, 200, {
+              root: basename(root),
+              path: relPath(dir),
+              entries,
+            });
+            return;
+          }
+
+          if (req.method === 'GET' && route === '/read') {
+            const file = existing(url.searchParams.get('path') || '');
+            const stat = fs.statSync(file);
+            if (!stat.isFile()) throw new Error('not a file');
+            if (stat.size > MAX_READ) throw new Error(`file too large (max ${MAX_READ} bytes)`);
+            const buffer = fs.readFileSync(file);
+            if (buffer.subarray(0, 8192).includes(0)) {
+              sendJson(res, 415, { error: 'binary file' });
+              return;
+            }
+            sendJson(res, 200, {
+              path: relPath(file),
+              content: buffer.toString('utf-8'),
+              size: stat.size,
+              mtime: stat.mtimeMs,
+            });
+            return;
+          }
+
+          if (req.method === 'GET' && route === '/download') {
+            const file = existing(url.searchParams.get('path') || '');
+            const stat = fs.statSync(file);
+            if (!stat.isFile()) throw new Error('not a file');
+            res.writeHead(200, {
+              'Content-Type': 'application/octet-stream',
+              'Content-Length': String(stat.size),
+              'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(basename(file))}`,
+            });
+            fs.createReadStream(file).pipe(res);
+            return;
+          }
+
+          if (req.method === 'POST' && route === '/write') {
+            const body = await readJson(req);
+            const target = lexical(String(body.path ?? ''));
+            writable(target);
+            fs.writeFileSync(target, String(body.content ?? ''), 'utf-8');
+            sendJson(res, 200, { ok: true, path: relPath(target) });
+            return;
+          }
+
+          if (req.method === 'POST' && route === '/mkdir') {
+            const body = await readJson(req);
+            const target = missing(String(body.path ?? ''));
+            fs.mkdirSync(target);
+            sendJson(res, 200, { ok: true, path: relPath(target) });
+            return;
+          }
+
+          if (req.method === 'POST' && route === '/rename') {
+            const body = await readJson(req);
+            const source = lexical(String(body.path ?? ''));
+            if (source === root) throw new Error('cannot modify the root');
+            if (!fs.existsSync(source)) throw new Error('not found');
+            parentReal(source);
+            const name = safeName(body.newName);
+            const target = join(dirname(source), name);
+            if (!inside(target, root)) throw new Error('path outside root');
+            if (fs.existsSync(target)) throw new Error('already exists');
+            fs.renameSync(source, target);
+            sendJson(res, 200, { ok: true, path: relPath(target) });
+            return;
+          }
+
+          if (req.method === 'POST' && route === '/delete') {
+            const body = await readJson(req);
+            const target = lexical(String(body.path ?? ''));
+            if (target === root) throw new Error('cannot modify the root');
+            if (!fs.existsSync(target)) throw new Error('not found');
+            parentReal(target);
+            fs.rmSync(target, { recursive: true, force: false });
+            sendJson(res, 200, { ok: true });
+            return;
+          }
+
+          if (req.method === 'POST' && route === '/upload') {
+            const dir = existing(url.searchParams.get('path') || '');
+            if (!fs.statSync(dir).isDirectory()) throw new Error('not a directory');
+            const name = safeName(url.searchParams.get('name'));
+            const target = join(dir, name);
+            if (!inside(target, root)) throw new Error('path outside root');
+            writable(target);
+            const body = await readRequestBuffer(req, MAX_UPLOAD);
+            fs.writeFileSync(target, body);
+            sendJson(res, 200, { ok: true, path: relPath(target) });
+            return;
+          }
+
+          sendJson(res, 404, { error: 'unknown files endpoint' });
+        } catch (err) {
+          sendError(res, err);
         }
       });
     },
@@ -609,6 +869,7 @@ const config = ({ mode }: ConfigEnv): UserConfigExport => {
     comfyProxyPlugin(),
     jsonFilePlugin('characters', '/api/characters', CHARACTERS_FILE),
     jsonFilePlugin('character-history', '/api/character-history', CHARACTER_HISTORY_FILE),
+    fileManagerPlugin(),
     jsonFilePlugin('html-apps', '/api/html-apps', HTML_APPS_FILE),
     jsonFilePlugin('html-app-history', '/api/html-app-history', HTML_APP_HISTORY_FILE),
     jsonFilePlugin('mods', '/api/mods', MODS_FILE),
