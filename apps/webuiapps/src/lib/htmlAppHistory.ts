@@ -85,6 +85,15 @@ async function saveHtmlAppHistory(history: HtmlAppHistory): Promise<void> {
   }
 }
 
+export async function deleteHtmlAppVersion(appId: number, versionId: string): Promise<void> {
+  const history = loadHtmlAppHistorySync();
+  const versions = history[String(appId)];
+  if (!versions) return;
+  history[String(appId)] = versions.filter((version) => version.id !== versionId);
+  if (history[String(appId)].length === 0) delete history[String(appId)];
+  await saveHtmlAppHistory(history);
+}
+
 export async function deleteHtmlAppHistory(appId: number): Promise<void> {
   const history = loadHtmlAppHistorySync();
   delete history[String(appId)];

@@ -26,6 +26,7 @@ import {
 } from '@/lib/sandboxApps';
 import {
   deleteHtmlAppHistory,
+  deleteHtmlAppVersion,
   loadHtmlAppHistory,
   type HtmlAppVersion,
 } from '@/lib/htmlAppHistory';
@@ -61,8 +62,7 @@ const AppWindow: React.FC<Props> = ({ win }) => {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [history, setHistory] = useState<HtmlAppVersion[]>([]);
-  const [deleteArmed, setDeleteArmed] = useState(false);
-  const deleteTimerRef = useRef<number | null>(null);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   const toggleHistory = useCallback(async () => {
     if (historyOpen) {
@@ -85,40 +85,44 @@ const AppWindow: React.FC<Props> = ({ win }) => {
     [win.appId],
   );
 
-  const downloadApp = useCallback(() => {
-    if (!sandboxApp) return;
-    const blob = new Blob([sandboxApp.html], { type: 'text/html' });
+  const saveHtml = useCallback((title: string, html: string, suffix = '') => {
+    const blob = new Blob([html], { type: 'text/html' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
-    anchor.download = `${(sandboxApp.title || 'app').replace(/[^\w.-]+/g, '_')}.html`;
+    anchor.download = `${(title || 'app').replace(/[^\w.-]+/g, '_')}${suffix}.html`;
     anchor.style.display = 'none';
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }, [sandboxApp]);
+  }, []);
 
-  const deleteApp = useCallback(() => {
-    if (!sandboxApp) return;
-    if (!deleteArmed) {
-      setDeleteArmed(true);
-      if (deleteTimerRef.current) window.clearTimeout(deleteTimerRef.current);
-      deleteTimerRef.current = window.setTimeout(() => setDeleteArmed(false), 3000);
-      return;
-    }
-    if (deleteTimerRef.current) window.clearTimeout(deleteTimerRef.current);
+  const downloadApp = useCallback(() => {
+    if (sandboxApp) saveHtml(sandboxApp.title, sandboxApp.html);
+  }, [sandboxApp, saveHtml]);
+
+  const downloadVersion = useCallback(
+    (version: HtmlAppVersion) => {
+      const stamp = new Date(version.timestamp).toISOString().slice(0, 19).replace(/[:T]/g, '-');
+      saveHtml(version.title, version.html, `-${stamp}`);
+    },
+    [saveHtml],
+  );
+
+  const deleteVersion = useCallback(
+    async (version: HtmlAppVersion) => {
+      await deleteHtmlAppVersion(win.appId, version.id);
+      setHistory((prev) => prev.filter((item) => item.id !== version.id));
+    },
+    [win.appId],
+  );
+
+  const confirmDeleteApp = useCallback(() => {
     deleteSandboxApp(win.appId);
     void deleteHtmlAppHistory(win.appId);
     closeWindow(win.appId);
-  }, [deleteArmed, sandboxApp, win.appId]);
-
-  useEffect(
-    () => () => {
-      if (deleteTimerRef.current) window.clearTimeout(deleteTimerRef.current);
-    },
-    [],
-  );
+  }, [win.appId]);
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -273,16 +277,6 @@ const AppWindow: React.FC<Props> = ({ win }) => {
               >
                 <Download size={12} />
               </button>
-              <button
-                className={`${styles.actionBtn} ${styles.deleteBtn} ${
-                  deleteArmed ? styles.deleteArmed : ''
-                }`}
-                onClick={deleteApp}
-                title={deleteArmed ? 'Click again to delete' : 'Delete app'}
-                data-testid={`html-app-delete-${win.appId}`}
-              >
-                <Trash2 size={12} />
-              </button>
             </>
           )}
           <span className={styles.title}>{win.title}</span>
@@ -330,13 +324,23 @@ const AppWindow: React.FC<Props> = ({ win }) => {
         <div className={styles.historyPanel}>
           <div className={styles.historyHeader}>
             <span>Versions</span>
-            <button
-              className={styles.historyClose}
-              onClick={() => setHistoryOpen(false)}
-              title="Close"
-            >
-              <X size={12} />
-            </button>
+            <div className={styles.historyHeaderActions}>
+              <button
+                className={styles.historyDeleteApp}
+                onClick={() => setConfirmDeleteOpen(true)}
+                title="Delete app"
+                data-testid={`html-app-delete-${win.appId}`}
+              >
+                <Trash2 size={13} />
+              </button>
+              <button
+                className={styles.historyClose}
+                onClick={() => setHistoryOpen(false)}
+                title="Close"
+              >
+                <X size={12} />
+              </button>
+            </div>
           </div>
           <div className={styles.historyList}>
             {historyLoading ? (
@@ -359,16 +363,63 @@ const AppWindow: React.FC<Props> = ({ win }) => {
                       {Math.max(1, Math.round(version.html.length / 1024))} KB
                     </div>
                   </div>
-                  <button
-                    className={styles.historyRestore}
-                    disabled={index === 0}
-                    onClick={() => restoreVersion(version)}
-                  >
-                    Restore
-                  </button>
+                  <div className={styles.historyActions}>
+                    <button
+                      className={styles.versionBtn}
+                      onClick={() => downloadVersion(version)}
+                      title="Download this version"
+                      data-testid={`html-app-version-download-${win.appId}-${version.id}`}
+                    >
+                      <Download size={12} />
+                    </button>
+                    <button
+                      className={`${styles.versionBtn} ${styles.versionDelete}`}
+                      disabled={index === 0}
+                      onClick={() => void deleteVersion(version)}
+                      title={
+                        index === 0 ? 'Current version cannot be deleted' : 'Delete this version'
+                      }
+                      data-testid={`html-app-version-delete-${win.appId}-${version.id}`}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                    <button
+                      className={styles.historyRestore}
+                      disabled={index === 0}
+                      onClick={() => restoreVersion(version)}
+                    >
+                      Restore
+                    </button>
+                  </div>
                 </div>
               ))
             )}
+          </div>
+        </div>
+      )}
+      {confirmDeleteOpen && sandboxApp && (
+        <div className={styles.confirmOverlay} data-testid="html-app-delete-confirm">
+          <div className={styles.confirmCard}>
+            <div className={styles.confirmTitle}>Delete “{sandboxApp.title}”?</div>
+            <div className={styles.confirmText}>
+              This removes the app and all of its versions. This cannot be undone.
+            </div>
+            <div className={styles.confirmActions}>
+              <button
+                className={styles.confirmCancel}
+                onClick={() => setConfirmDeleteOpen(false)}
+                data-testid="html-app-delete-cancel"
+              >
+                Cancel
+              </button>
+              <button
+                className={styles.confirmDelete}
+                onClick={confirmDeleteApp}
+                data-testid="html-app-delete-confirm-yes"
+              >
+                Delete app
+              </button>
+            </div>
           </div>
         </div>
       )}
