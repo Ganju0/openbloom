@@ -19,6 +19,7 @@ const LLM_CONFIG_FILE = resolve(os.homedir(), '.openroom', 'config.json');
 const SESSIONS_DIR = resolve(os.homedir(), '.openroom', 'sessions');
 const CHARACTERS_FILE = resolve(os.homedir(), '.openroom', 'characters.json');
 const CHARACTER_HISTORY_FILE = resolve(os.homedir(), '.openroom', 'character-history.json');
+const HTML_APPS_FILE = resolve(os.homedir(), '.openroom', 'html-apps.json');
 const MODS_FILE = resolve(os.homedir(), '.openroom', 'mods.json');
 const TERMINAL_CONFIG_FILE = resolve(os.homedir(), '.openroom', 'terminal.json');
 
@@ -607,6 +608,7 @@ const config = ({ mode }: ConfigEnv): UserConfigExport => {
     comfyProxyPlugin(),
     jsonFilePlugin('characters', '/api/characters', CHARACTERS_FILE),
     jsonFilePlugin('character-history', '/api/character-history', CHARACTER_HISTORY_FILE),
+    jsonFilePlugin('html-apps', '/api/html-apps', HTML_APPS_FILE),
     jsonFilePlugin('mods', '/api/mods', MODS_FILE),
   ];
   const plugins: PluginOption[] = [

@@ -1774,3 +1774,29 @@ reply — no mocks, no page errors.
 - `authMiddleware` now protects document routes, all non-auth APIs, and terminal WebSockets. Unauthenticated HTML requests redirect to `/login`; APIs return 401. Login page supports setup and normal sign-in.
 - Terminal WebSocket handshake now requires a valid session cookie. Remote terminal still requires `ALLOW_REMOTE=1` plus a non-empty IP allowlist match; empty allowlist now fails closed.
 - Verified with temp HOME: unauth `/` → 302 `/login`, `/login` renders, host setup sets cookie, authenticated `/` 200, unauth API 401, terminal WS without cookie 401, browser login → Shell → Terminal `Connected`. Tests/lint/build pass.
+
+## 69. Work log — Characters app, card import, tags, and search
+
+- Added **Characters** as app 21 (`/characters`, source `Characters`) with a desktop/mobile icon. The app embeds the existing `CharacterPanel`; the floating `+` now opens this app, and the old Shell upload modal was removed.
+- Card import moved to `lib/characterImport.ts`: PNG/CharX cards create a character, save the card image, derive a palette, and dispatch `openroom-character-changed`.
+- Character cards now import `data.tags` (array or comma string). The editor has a **Tags** field; the list shows clickable tag chips and a search box matching name, gender, description, and tags.
+- The shared panel styles use `--cc-*` theme variables, so Characters and Mod panels follow the active theme. Removed the duplicate inner close button; the app window is the only close. List action is **Select** (saves and closes); editor action is **Save** (persists) with **Back** to discard.
+- Verified: imported `audrey-card.png` and a tagged test card; tag search and chips; Catppuccin Latte panel colors; Select closed the app and changed the active character. Tests/lint/build pass.
+
+## 70. Work log — character versioning and approval-gated AI edits
+
+- Added version history at `~/.openroom/character-history.json` (`/api/character-history`). Saves record the new state; same-day edits increment points (`1.0 → 1.1 → 1.2`), a new local day starts the next major (`2.0`), capped at 40 versions per character. The editor's **History** dialog restores any version; restoring creates a new version.
+- Added a per-character **“Let this character see and edit the Characters app”** toggle, default off. Opening/selecting characters reports `OPENED`/`SELECTED` only when enabled; these still respect Quiet/Balanced/Reactive chat modes.
+- The AI cannot open or close the Characters app (`USER_ONLY_APP_IDS` in `vibeContainerMock`). It can only act while the user has the app open. `UPDATE_CHARACTER` and `CREATE_CHARACTER` are documented in `Characters/meta_en/meta.yaml`.
+- AI edits are **staged drafts**, not saves. The action fills the editor and returns “staged”; nothing is written until the user presses **Save**. **Back** discards the draft. AI-created characters do not enter the list until saved.
+- Verified: baseline `1.0` → edit `1.1` → restore `1.2`; simulated previous-day history → `2.0`; AI update staged and unchanged in storage until Save; AI create staged then saved; Back discarded; AI open/edit while closed rejected; `OPENED`/`SELECTED` events emitted. Tests/lint/build pass.
+
+## 71. Work log — mobile nav, recent-app icons, shared HTML apps, Manage chats
+
+- Mobile nav order is now Recent apps, Home, Chat, Settings; the bar is 64px tall with 50px buttons. Recent apps list shows each window's app icon. The chat button toggles open/closed; a `+` beside the chat-list button starts a new chat.
+- HTML apps were only in `localStorage` (`openroom_html_apps`), so a game created on the phone did not appear on desktop. They now persist to `~/.openroom/html-apps.json` through `/api/html-apps`, with localStorage as a cache. Startup merges the host list with local apps (migrating existing browser apps); focus/visibility refresh pulls host changes. App-id collisions are renumbered during merge.
+- Settings → **Manage chats** now opens the chat panel and chat list instead of doing nothing when the chat was closed.
+- Host-local: added `192.168.1.157` to the terminal allowlist in `~/.openroom/terminal.json` (not a repo change).
+- Verified: mobile nav order/size, recents icon, chat toggle, new-chat button; created an HTML app, confirmed `/api/html-apps`, cleared localStorage and reloaded to see it return from the host; delete removed it from host/cache/icons; Manage chats opened the list. Tests/lint/build pass.
+
+The chat-jobs/streaming experiment remains on local branch `wip/chat-jobs-streaming` and is not part of `main`.

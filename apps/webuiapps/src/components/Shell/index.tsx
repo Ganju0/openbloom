@@ -69,7 +69,7 @@ import {
   type CharacterCollection,
   type CharacterConfig,
 } from '@/lib/characterManager';
-import { getSandboxApps, subscribeSandboxApps } from '@/lib/sandboxApps';
+import { getSandboxApps, loadSandboxApps, subscribeSandboxApps } from '@/lib/sandboxApps';
 import styles from './index.module.scss';
 
 function useWindows() {
@@ -284,6 +284,20 @@ const Shell: React.FC = () => {
     };
     window.addEventListener('openroom-open-chat-list', handler);
     return () => window.removeEventListener('openroom-open-chat-list', handler);
+  }, []);
+
+  // HTML apps are shared through the host, not just this browser's localStorage.
+  useEffect(() => {
+    void loadSandboxApps();
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void loadSandboxApps();
+    };
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
   }, []);
 
   // Restore the persisted wallpaper. SET_WALLPAPER writes /wallpaper/state.json,
