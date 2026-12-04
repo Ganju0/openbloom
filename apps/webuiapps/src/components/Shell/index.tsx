@@ -561,8 +561,14 @@ const Shell: React.FC = () => {
           </button>
           <button
             className={styles.mobileNavBtn}
-            onClick={bringChatToFront}
-            title="Open chat"
+            onClick={() => {
+              if (chatOpen) {
+                setChatOpen(false);
+              } else {
+                bringChatToFront();
+              }
+            }}
+            title={chatOpen ? 'Close chat' : 'Open chat'}
             data-testid="mobile-chat"
           >
             <MessageCircle size={20} />

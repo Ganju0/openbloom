@@ -134,7 +134,6 @@ import {
   loadModCollectionSync,
   saveModCollection,
 } from '@/lib/modManager';
-import CharacterPanel from './CharacterPanel';
 import ModPanel from './ModPanel';
 import styles from './index.module.scss';
 
@@ -737,7 +736,6 @@ const ChatPanel: React.FC<{
 
   // Suggested replies from latest assistant message
   const [suggestedReplies, setSuggestedReplies] = useState<string[]>([]);
-  const [showCharacterPanel, setShowCharacterPanel] = useState(false);
   const [showModPanel, setShowModPanel] = useState(false);
   const [initialEditModId, setInitialEditModId] = useState<string | undefined>();
   const [currentEmotion, setCurrentEmotion] = useState<string | undefined>();
@@ -2449,11 +2447,15 @@ const ChatPanel: React.FC<{
             >
               <List size={16} />
             </button>
-            <div
-              className={styles.headerLeft}
-              onClick={() => setShowCharacterPanel(true)}
-              style={{ cursor: 'pointer' }}
+            <button
+              className={styles.iconBtn}
+              onClick={() => void handleNewChat()}
+              title="New chat"
+              data-testid="new-chat-header"
             >
+              <Plus size={16} />
+            </button>
+            <div className={styles.headerLeft}>
               <span className={styles.characterName}>{character.character_name}</span>
               <span className={styles.promptStats} title="Approximate prompt size (characters / 4)">
                 ~
@@ -2462,7 +2464,6 @@ const ChatPanel: React.FC<{
                 ).toLocaleString()}{' '}
                 tok
               </span>
-              <ChevronRight size={14} style={{ color: 'rgba(255,255,255,0.4)' }} />
             </div>
             {modManager && (
               <div className={styles.stageCenter}>
@@ -2847,19 +2848,6 @@ const ChatPanel: React.FC<{
             setShowSettings(false);
           }}
           onClose={() => setShowSettings(false)}
-        />
-      )}
-
-      {showCharacterPanel && (
-        <CharacterPanel
-          collection={charCollection}
-          onSave={(col) => {
-            if (loading) return;
-            setCharCollection(col);
-            saveCharacterCollection(col);
-            setShowCharacterPanel(false);
-          }}
-          onClose={() => setShowCharacterPanel(false)}
         />
       )}
 

@@ -11,8 +11,8 @@
 }
 
 .panel {
-  background: #1c1d20;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--cc-bg, #1c1d20);
+  border: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.1);
   border-radius: 12px;
   width: 420px;
   max-width: 90vw;
@@ -29,29 +29,29 @@
   display: flex;
   align-items: center;
   padding: 16px 20px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  border-bottom: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.06);
   gap: 12px;
 }
 
 .panelTitle {
   font-size: 16px;
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.9);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.9);
 }
 
 .closeBtn {
   margin-left: auto;
   background: none;
   border: none;
-  color: rgba(255, 255, 255, 0.5);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.5);
   cursor: pointer;
   padding: 4px;
   border-radius: 4px;
   display: flex;
 
   &:hover {
-    color: rgba(255, 255, 255, 0.9);
-    background: rgba(255, 255, 255, 0.06);
+    color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.9);
+    background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.06);
   }
 }
 
@@ -67,7 +67,7 @@
   gap: 8px;
   justify-content: flex-end;
   padding: 16px 20px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-top: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.06);
 }
 
 /* Tabs */
@@ -75,7 +75,7 @@
 .tabs {
   display: flex;
   gap: 2px;
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.04);
   border-radius: 6px;
   padding: 2px;
 }
@@ -83,20 +83,20 @@
 .tab {
   background: none;
   border: none;
-  color: rgba(255, 255, 255, 0.5);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.5);
   font-size: 12px;
   padding: 4px 12px;
   border-radius: 4px;
   cursor: pointer;
 
   &:hover {
-    color: rgba(255, 255, 255, 0.75);
+    color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.75);
   }
 }
 
 .tabActive {
-  background: rgba(255, 255, 255, 0.1);
-  color: rgba(255, 255, 255, 0.9);
+  background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.1);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.9);
 }
 
 /* Form fields */
@@ -110,27 +110,27 @@
   align-items: center;
   justify-content: space-between;
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.6);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.6);
   margin-bottom: 6px;
 }
 
 .input {
   width: 100%;
-  background: #282a2a;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--cc-surface, #282a2a);
+  border: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.1);
   border-radius: 6px;
   padding: 8px 10px;
-  color: rgba(255, 255, 255, 0.9);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.9);
   font-size: 13px;
   outline: none;
   box-sizing: border-box;
 
   &:focus {
-    border-color: rgba(250, 234, 95, 0.4);
+    border-color: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.4);
   }
 
   &::placeholder {
-    color: rgba(255, 255, 255, 0.3);
+    color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.3);
   }
 }
 
@@ -149,7 +149,7 @@
   border-radius: 8px;
   overflow: hidden;
   margin-bottom: 16px;
-  background: #121214;
+  background: var(--cc-bg-2, #121214);
 }
 
 .avatarImg {
@@ -172,25 +172,25 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.06);
+  border: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.1);
   border-radius: 12px;
   padding: 3px 10px;
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.75);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.75);
 }
 
 .emotionRemove {
   background: none;
   border: none;
-  color: rgba(255, 255, 255, 0.35);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.35);
   cursor: pointer;
   padding: 0;
   display: flex;
   align-items: center;
 
   &:hover {
-    color: #ff3f4d;
+    color: var(--cc-danger, #ff3f4d);
   }
 }
 
@@ -220,7 +220,7 @@
   height: 28px;
   border-radius: 4px;
   object-fit: cover;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.1);
 }
 
 .emotionAdd {
@@ -231,21 +231,21 @@
 .resetLink {
   background: none;
   border: none;
-  color: rgba(250, 234, 95, 0.7);
+  color: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.7);
   font-size: 11px;
   cursor: pointer;
   padding: 0;
 
   &:hover {
-    color: #faea5f;
+    color: var(--cc-accent, #faea5f);
   }
 }
 
 /* Buttons */
 
 .cancelBtn {
-  background: #282a2a;
-  color: rgba(255, 255, 255, 0.75);
+  background: var(--cc-surface, #282a2a);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.75);
   border: none;
   border-radius: 6px;
   padding: 8px 16px;
@@ -254,8 +254,8 @@
 }
 
 .saveBtn {
-  background: #faea5f;
-  color: #121214;
+  background: var(--cc-accent, #faea5f);
+  color: var(--cc-bg-2, #121214);
   border: none;
   border-radius: 6px;
   padding: 8px 16px;
@@ -269,7 +269,7 @@
   align-items: center;
   gap: 4px;
   background: rgba(255, 63, 77, 0.1);
-  color: #ff3f4d;
+  color: var(--cc-danger, #ff3f4d);
   border: 1px solid rgba(255, 63, 77, 0.2);
   border-radius: 6px;
   padding: 8px 12px;
@@ -281,9 +281,9 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  background: rgba(250, 234, 95, 0.1);
-  color: #faea5f;
-  border: 1px solid rgba(250, 234, 95, 0.2);
+  background: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.1);
+  color: var(--cc-accent, #faea5f);
+  border: 1px solid rgba(var(--cc-accent-rgb, 250, 234, 95), 0.2);
   border-radius: 6px;
   padding: 6px 10px;
   cursor: pointer;
@@ -294,13 +294,13 @@
 .removeBtn {
   background: none;
   border: none;
-  color: rgba(255, 255, 255, 0.3);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.3);
   cursor: pointer;
   padding: 4px;
   display: flex;
 
   &:hover {
-    color: #ff3f4d;
+    color: var(--cc-danger, #ff3f4d);
   }
 }
 
@@ -315,12 +315,12 @@
 .modTitle {
   font-size: 18px;
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.9);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.9);
 }
 
 .modDesc {
   font-size: 13px;
-  color: rgba(255, 255, 255, 0.6);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.6);
   line-height: 1.5;
 }
 
@@ -331,15 +331,15 @@
 }
 
 .stageCard {
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.03);
+  border: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.06);
   border-radius: 8px;
   padding: 12px 16px;
 }
 
 .stageCardCurrent {
-  border-color: rgba(250, 234, 95, 0.3);
-  background: rgba(250, 234, 95, 0.04);
+  border-color: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.3);
+  background: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.04);
 }
 
 .stageCardCompleted {
@@ -360,22 +360,22 @@
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.08);
   font-size: 11px;
-  color: rgba(255, 255, 255, 0.6);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.6);
   flex-shrink: 0;
 }
 
 .stageCardName {
   font-size: 14px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.9);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.9);
 }
 
 .stageCardBadge {
   font-size: 10px;
-  background: rgba(250, 234, 95, 0.15);
-  color: #faea5f;
+  background: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.15);
+  color: var(--cc-accent, #faea5f);
   padding: 2px 8px;
   border-radius: 10px;
   margin-left: auto;
@@ -383,7 +383,7 @@
 
 .stageCardDesc {
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.5);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.5);
   margin-bottom: 8px;
   line-height: 1.4;
 }
@@ -399,7 +399,7 @@
   align-items: flex-start;
   gap: 6px;
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.6);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.6);
   line-height: 1.4;
 }
 
@@ -414,16 +414,16 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #faea5f;
+  color: var(--cc-accent, #faea5f);
 }
 
 .finishedBanner {
   text-align: center;
   padding: 12px;
-  background: rgba(250, 234, 95, 0.08);
-  border: 1px solid rgba(250, 234, 95, 0.2);
+  background: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.08);
+  border: 1px solid rgba(var(--cc-accent-rgb, 250, 234, 95), 0.2);
   border-radius: 8px;
-  color: #faea5f;
+  color: var(--cc-accent, #faea5f);
   font-size: 14px;
   font-weight: 500;
 }
@@ -442,14 +442,14 @@
   justify-content: space-between;
   font-size: 13px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.75);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.75);
   margin-top: 8px;
   margin-bottom: 8px;
 }
 
 .stageEditCard {
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.03);
+  border: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.06);
   border-radius: 8px;
   padding: 12px;
   margin-bottom: 8px;
@@ -467,7 +467,7 @@
 .stageEditIndex {
   font-size: 12px;
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.6);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.6);
 }
 
 .targetsSection {
@@ -479,7 +479,7 @@
 
 .targetsLabel {
   font-size: 11px;
-  color: rgba(255, 255, 255, 0.45);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.45);
 }
 
 .targetEditRow {
@@ -493,17 +493,17 @@
   align-items: center;
   gap: 3px;
   background: none;
-  border: 1px dashed rgba(255, 255, 255, 0.1);
+  border: 1px dashed rgba(var(--cc-text-rgb, 255, 255, 255), 0.1);
   border-radius: 4px;
-  color: rgba(255, 255, 255, 0.4);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.4);
   font-size: 11px;
   padding: 4px 8px;
   cursor: pointer;
   align-self: flex-start;
 
   &:hover {
-    color: rgba(255, 255, 255, 0.7);
-    border-color: rgba(255, 255, 255, 0.2);
+    color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.7);
+    border-color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.2);
   }
 }
 
@@ -521,22 +521,22 @@
   gap: 12px;
   padding: 10px 12px;
   border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.06);
+  background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.02);
   cursor: pointer;
   transition:
     background 0.15s,
     border-color 0.15s;
 
   &:hover {
-    background: rgba(255, 255, 255, 0.05);
-    border-color: rgba(255, 255, 255, 0.1);
+    background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.05);
+    border-color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.1);
   }
 }
 
 .listItemActive {
-  border-color: rgba(250, 234, 95, 0.3);
-  background: rgba(250, 234, 95, 0.04);
+  border-color: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.3);
+  background: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.04);
 }
 
 .listItemAvatar {
@@ -544,14 +544,14 @@
   height: 40px;
   border-radius: 50%;
   overflow: hidden;
-  background: #282a2a;
+  background: var(--cc-surface, #282a2a);
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
   font-size: 16px;
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.6);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.6);
 
   img {
     width: 100%;
@@ -568,7 +568,7 @@
 .listItemName {
   font-size: 14px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.9);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.9);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -576,7 +576,7 @@
 
 .listItemDesc {
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.45);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.45);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -592,9 +592,9 @@
 
 .listItemBtn {
   background: none;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.1);
   border-radius: 4px;
-  color: rgba(255, 255, 255, 0.5);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.5);
   font-size: 12px;
   padding: 3px 8px;
   cursor: pointer;
@@ -603,8 +603,8 @@
   gap: 3px;
 
   &:hover {
-    color: rgba(255, 255, 255, 0.8);
-    border-color: rgba(255, 255, 255, 0.2);
+    color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.8);
+    border-color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.2);
   }
 }
 
@@ -615,8 +615,8 @@
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: rgba(250, 234, 95, 0.15);
-  color: #faea5f;
+  background: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.15);
+  color: var(--cc-accent, #faea5f);
 }
 
 /* Mini progress bar for mod list */
@@ -631,15 +631,15 @@
   width: 8px;
   height: 3px;
   border-radius: 1.5px;
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.1);
 }
 
 .miniDotDone {
-  background: rgba(250, 234, 95, 0.5);
+  background: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.5);
 }
 
 .miniDotCurrent {
-  background: #faea5f;
+  background: var(--cc-accent, #faea5f);
 }
 
 .overlayEmbedded {
