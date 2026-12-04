@@ -123,12 +123,14 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
         className={`${styles.panel} ${embedded ? styles.panelEmbedded : ''}`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className={styles.panelHeader}>
-          <span className={styles.panelTitle}>Characters</span>
-          <button className={styles.closeBtn} onClick={onClose}>
-            <X size={18} />
-          </button>
-        </div>
+        {!embedded && (
+          <div className={styles.panelHeader}>
+            <span className={styles.panelTitle}>Characters</span>
+            <button className={styles.closeBtn} onClick={onClose}>
+              <X size={18} />
+            </button>
+          </div>
+        )}
 
         <div className={styles.panelBody}>
           {importError && <div className={styles.importError}>{importError}</div>}
@@ -414,9 +416,11 @@ const CharacterEditor: React.FC<{
       >
         <div className={styles.panelHeader}>
           <span className={styles.panelTitle}>Edit Character</span>
-          <button className={styles.closeBtn} onClick={onClose}>
-            <X size={18} />
-          </button>
+          {!embedded && (
+            <button className={styles.closeBtn} onClick={onClose}>
+              <X size={18} />
+            </button>
+          )}
         </div>
 
         <div className={styles.panelBody}>
