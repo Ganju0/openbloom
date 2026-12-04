@@ -101,8 +101,9 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
     await onSave(next);
   };
 
-  const handleSave = () => {
-    void persist(col);
+  const handleSave = async () => {
+    await persist(col);
+    onClose();
   };
 
   if (editing) {
