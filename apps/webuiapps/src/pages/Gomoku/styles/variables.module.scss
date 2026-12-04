@@ -2,45 +2,45 @@
 // Based on design-tokens.md mandated palette
 
 // ============ Background ============
-$bg-1: #121214;
-$bg-2: #1c1d20;
-$bg-3: #282a2a;
+$bg-1: var(--cc-bg, #121214);
+$bg-2: var(--cc-bg-2, #1c1d20);
+$bg-3: var(--cc-surface, #282a2a);
 
 // ============ Grouped ============
-$grouped-1: #121214;
-$grouped-2: #1c1d20;
-$grouped-3: #282a2a;
-$grouped-4: #333333;
-$grouped-5: #404040;
+$grouped-1: var(--cc-bg, #121214);
+$grouped-2: var(--cc-bg-2, #1c1d20);
+$grouped-3: var(--cc-surface, #282a2a);
+$grouped-4: var(--cc-border, #333333);
+$grouped-5: var(--cc-border, #404040);
 
 // ============ Colorful ============
-$color-blue: #6083ff;
-$color-yellow: #faea5f;
-$color-yellow-10: rgba(250, 234, 95, 0.1);
-$color-red: #ff3f4d;
-$color-cyan: #2ea7ff;
-$color-purple: #7660ff;
-$color-yellow-light: #fffdbb;
+$color-blue: var(--cc-accent, #6083ff);
+$color-yellow: var(--cc-accent, #faea5f);
+$color-yellow-10: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.1);
+$color-red: var(--cc-danger, #ff3f4d);
+$color-cyan: var(--cc-accent, #2ea7ff);
+$color-purple: var(--cc-accent, #7660ff);
+$color-yellow-light: var(--cc-text, #fffdbb);
 
 // ============ Fill ============
-$fill-white-20: rgba(255, 255, 255, 0.2);
-$fill-white-15: rgba(255, 255, 255, 0.15);
-$fill-white-10: rgba(255, 255, 255, 0.1);
-$fill-white-6: rgba(255, 255, 255, 0.06);
-$fill-white-4: rgba(255, 255, 255, 0.04);
-$fill-white-2: rgba(255, 255, 255, 0.02);
+$fill-white-20: rgba(var(--cc-text-rgb, 255, 255, 255), 0.2);
+$fill-white-15: rgba(var(--cc-text-rgb, 255, 255, 255), 0.15);
+$fill-white-10: rgba(var(--cc-text-rgb, 255, 255, 255), 0.1);
+$fill-white-6: rgba(var(--cc-text-rgb, 255, 255, 255), 0.06);
+$fill-white-4: rgba(var(--cc-text-rgb, 255, 255, 255), 0.04);
+$fill-white-2: rgba(var(--cc-text-rgb, 255, 255, 255), 0.02);
 $fill-black-10: rgba(0, 0, 0, 0.1);
 $fill-black-15: rgba(0, 0, 0, 0.15);
 
 // ============ Text ============
-$text-primary: rgba(255, 255, 255, 0.9);
-$text-secondary: rgba(255, 255, 255, 0.75);
-$text-tertiary: rgba(255, 255, 255, 0.6);
-$text-quaternary: rgba(255, 255, 255, 0.5);
-$text-placeholder: rgba(255, 255, 255, 0.35);
-$text-accent: #faea5f;
-$text-btn-primary: #121214;
-$text-btn-secondary: rgba(18, 18, 20, 0.6);
+$text-primary: var(--cc-text, rgba(255, 255, 255, 0.9));
+$text-secondary: var(--cc-text, rgba(255, 255, 255, 0.75));
+$text-tertiary: var(--cc-text-muted, rgba(255, 255, 255, 0.6));
+$text-quaternary: var(--cc-text-muted, rgba(255, 255, 255, 0.5));
+$text-placeholder: rgba(var(--cc-text-rgb, 255, 255, 255), 0.35);
+$text-accent: var(--cc-accent, #faea5f);
+$text-btn-primary: var(--cc-bg, #121214);
+$text-btn-secondary: rgba(var(--cc-bg-rgb, 18, 18, 20), 0.6);
 
 // ============ Mask ============
 $mask-heavy: rgba(0, 0, 0, 0.7);

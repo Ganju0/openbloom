@@ -3,15 +3,15 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: #0e1116;
-  color: #e6edf3;
+  background: var(--cc-bg, #0e1116);
+  color: var(--cc-text, #e6edf3);
   font-size: 13px;
   overflow: hidden;
 }
 
 .header {
   padding: 10px 14px;
-  border-bottom: 1px solid #1f2630;
+  border-bottom: 1px solid var(--cc-border, #1f2630);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -23,14 +23,14 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  color: #f472b6;
+  color: var(--cc-accent, #f472b6);
 }
 
 .title {
   margin: 0;
   font-size: 15px;
   font-weight: 600;
-  color: #e6edf3;
+  color: var(--cc-text, #e6edf3);
 }
 
 .tabs {
@@ -42,9 +42,9 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: #161b22;
-  color: #9aa4b2;
-  border: 1px solid #263041;
+  background: var(--cc-bg-2, #161b22);
+  color: var(--cc-text-muted, #9aa4b2);
+  border: 1px solid var(--cc-border, #263041);
   border-radius: 6px;
   padding: 5px 10px;
   cursor: pointer;
@@ -52,9 +52,9 @@
 }
 
 .tabActive {
-  color: #fff;
-  border-color: #f472b6;
-  background: #241a24;
+  color: var(--cc-text, #fff);
+  border-color: var(--cc-accent, #f472b6);
+  background: rgba(var(--cc-accent-rgb, 244, 114, 182), 0.12);
 }
 
 .panel {
@@ -70,9 +70,9 @@
   width: 100%;
   box-sizing: border-box;
   resize: vertical;
-  background: #0b0f14;
-  color: #e6edf3;
-  border: 1px solid #263041;
+  background: var(--cc-bg-2, #0b0f14);
+  color: var(--cc-text, #e6edf3);
+  border: 1px solid var(--cc-border, #263041);
   border-radius: 6px;
   padding: 10px;
   font-family: inherit;
@@ -89,8 +89,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: #f472b6;
-  color: #1a0d14;
+  background: var(--cc-accent, #f472b6);
+  color: var(--cc-bg, #1a0d14);
   border: none;
   border-radius: 6px;
   padding: 7px 12px;
@@ -104,16 +104,16 @@
 }
 
 .hint {
-  color: #8b949e;
+  color: var(--cc-text-muted, #8b949e);
   font-size: 12px;
 }
 
 .error {
   margin: 0 14px;
   padding: 8px 10px;
-  background: #3a1418;
-  color: #ff9aa2;
-  border: 1px solid #5c1f26;
+  background: rgba(var(--cc-danger-rgb, 248, 81, 73), 0.12);
+  color: var(--cc-danger, #ff9aa2);
+  border: 1px solid var(--cc-danger, #5c1f26);
   border-radius: 6px;
   font-size: 12px;
   white-space: pre-wrap;
@@ -121,7 +121,7 @@
 
 .status {
   margin: 0 14px;
-  color: #7ee787;
+  color: var(--cc-success, #7ee787);
   font-size: 12px;
 }
 
@@ -132,14 +132,14 @@
 }
 
 .empty {
-  color: #6e7681;
+  color: var(--cc-text-muted, #6e7681);
   font-size: 12px;
 }
 
 .card {
   margin: 0;
-  background: #12171f;
-  border: 1px solid #1f2630;
+  background: var(--cc-bg-2, #12171f);
+  border: 1px solid var(--cc-border, #1f2630);
   border-radius: 8px;
   overflow: hidden;
   display: flex;
@@ -151,7 +151,7 @@
   aspect-ratio: 1 / 1;
   object-fit: cover;
   display: block;
-  background: #0b0f14;
+  background: var(--cc-bg-2, #0b0f14);
 }
 
 .meta {
@@ -162,7 +162,7 @@
 }
 
 .promptText {
-  color: #c9d1d9;
+  color: var(--cc-text, #c9d1d9);
   font-size: 11px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -178,21 +178,21 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: #1b2330;
-  color: #c9d1d9;
-  border: 1px solid #263041;
+  background: var(--cc-surface, #1b2330);
+  color: var(--cc-text, #c9d1d9);
+  border: 1px solid var(--cc-border, #263041);
   border-radius: 5px;
   padding: 4px 6px;
   cursor: pointer;
 }
 
 .cardActions button:hover {
-  border-color: #f472b6;
-  color: #fff;
+  border-color: var(--cc-accent, #f472b6);
+  color: var(--cc-text, #fff);
 }
 
 .note {
-  color: #6e7681;
+  color: var(--cc-text-muted, #6e7681);
   font-size: 11px;
   margin: 4px 0 0;
 }
@@ -202,12 +202,12 @@
   align-items: center;
   gap: 8px;
   align-self: flex-start;
-  background: #161b22;
+  background: var(--cc-bg-2, #161b22);
   border: 1px dashed #334155;
   border-radius: 6px;
   padding: 8px 12px;
   cursor: pointer;
-  color: #c9d1d9;
+  color: var(--cc-text, #c9d1d9);
 }
 
 .upload input {
@@ -218,7 +218,7 @@
   max-width: 220px;
   max-height: 220px;
   border-radius: 8px;
-  border: 1px solid #263041;
+  border: 1px solid var(--cc-border, #263041);
   object-fit: cover;
 }
 

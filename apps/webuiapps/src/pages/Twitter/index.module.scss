@@ -2,25 +2,25 @@
 // Twitter/X dark theme - dark background, blue accent
 
 // Color scheme - Twitter dark theme
-$twitter-blue: #1d9bf0;
-$twitter-blue-hover: #1a8cd8;
-$twitter-blue-light: rgba(29, 155, 240, 0.12);
+$twitter-blue: var(--cc-accent, #1d9bf0);
+$twitter-blue-hover: var(--cc-accent, #1a8cd8);
+$twitter-blue-light: rgba(var(--cc-accent-rgb, 29, 155, 240), 0.12);
 
-$bg-primary: #0d1117;
-$bg-secondary: #161b22;
-$bg-hover: rgba(255, 255, 255, 0.06);
+$bg-primary: var(--cc-bg, #0d1117);
+$bg-secondary: var(--cc-bg-2, #161b22);
+$bg-hover: rgba(var(--cc-text-rgb, 255, 255, 255), 0.06);
 
-$border-color: #30363d;
-$border-dark: #21262d;
+$border-color: var(--cc-border, #30363d);
+$border-dark: var(--cc-border, #21262d);
 
-$text-primary: #e6edf3;
-$text-secondary: #8b949e;
-$text-muted: #6e7681;
+$text-primary: var(--cc-text, #e6edf3);
+$text-secondary: var(--cc-text-muted, #8b949e);
+$text-muted: var(--cc-text-muted, #6e7681);
 
 $like-color: #f91880;
 $like-bg: rgba(249, 24, 128, 0.15);
-$retweet-color: #00ba7c;
-$retweet-bg: rgba(0, 186, 124, 0.15);
+$retweet-color: var(--cc-success, #00ba7c);
+$retweet-bg: rgba(var(--cc-success-rgb, 0, 186, 124), 0.15);
 
 // Global container
 :global(html),
@@ -104,8 +104,8 @@ $retweet-bg: rgba(0, 186, 124, 0.15);
 }
 
 .submitBtn {
-  background: #ffffff;
-  color: #000000;
+  background: $twitter-blue;
+  color: var(--cc-bg, #000000);
   border: none;
   padding: 0 16px;
   height: 36px;

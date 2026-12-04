@@ -2,29 +2,29 @@
 // Aoi-Dark dark theme + EvidenceVault style reference
 
 // ========== Aoi-Dark Tokens ==========
-$bg-1: #121214;
-$bg-2: #1c1d20;
-$bg-3: #282a2a;
-$grouped-4: #333333;
-$grouped-5: #404040;
+$bg-1: var(--cc-bg, #121214);
+$bg-2: var(--cc-bg-2, #1c1d20);
+$bg-3: var(--cc-surface, #282a2a);
+$grouped-4: var(--cc-border, #333333);
+$grouped-5: var(--cc-border, #404040);
 
-$fill-white-20: rgba(255, 255, 255, 0.2);
-$fill-white-15: rgba(255, 255, 255, 0.15);
-$fill-white-10: rgba(255, 255, 255, 0.1);
-$fill-white-6: rgba(255, 255, 255, 0.06);
-$fill-white-4: rgba(255, 255, 255, 0.04);
-$fill-white-2: rgba(255, 255, 255, 0.02);
+$fill-white-20: rgba(var(--cc-text-rgb, 255, 255, 255), 0.2);
+$fill-white-15: rgba(var(--cc-text-rgb, 255, 255, 255), 0.15);
+$fill-white-10: rgba(var(--cc-text-rgb, 255, 255, 255), 0.1);
+$fill-white-6: rgba(var(--cc-text-rgb, 255, 255, 255), 0.06);
+$fill-white-4: rgba(var(--cc-text-rgb, 255, 255, 255), 0.04);
+$fill-white-2: rgba(var(--cc-text-rgb, 255, 255, 255), 0.02);
 
-$text-primary: rgba(255, 255, 255, 0.9);
-$text-secondary: rgba(255, 255, 255, 0.75);
-$text-tertiary: rgba(255, 255, 255, 0.6);
-$text-quaternary: rgba(255, 255, 255, 0.5);
-$text-disabled: rgba(255, 255, 255, 0.35);
+$text-primary: var(--cc-text, rgba(255, 255, 255, 0.9));
+$text-secondary: var(--cc-text, rgba(255, 255, 255, 0.75));
+$text-tertiary: var(--cc-text-muted, rgba(255, 255, 255, 0.6));
+$text-quaternary: var(--cc-text-muted, rgba(255, 255, 255, 0.5));
+$text-disabled: rgba(var(--cc-text-rgb, 255, 255, 255), 0.35);
 
-$yellow: #faea5f;
-$cyan: #2ea7ff;
-$red: #ff3f4d;
-$purple: #7660ff;
+$yellow: var(--cc-accent, #faea5f);
+$cyan: var(--cc-accent, #2ea7ff);
+$red: var(--cc-danger, #ff3f4d);
+$purple: var(--cc-accent, #7660ff);
 
 $mask-heavy: rgba(0, 0, 0, 0.7);
 
@@ -144,7 +144,7 @@ $font-ui:
 .statusDot {
   width: 8px;
   height: 8px;
-  background: #22c55e;
+  background: var(--cc-success, #22c55e);
   border-radius: 50%;
   box-shadow: 0 0 8px rgba(34, 197, 94, 0.5);
 }
@@ -585,10 +585,10 @@ $font-ui:
   font-size: 13px;
 
   .impactPositive & {
-    color: #22c55e;
+    color: var(--cc-success, #22c55e);
   }
   .impactNegative & {
-    color: #ff3f4d;
+    color: var(--cc-danger, #ff3f4d);
   }
 }
 

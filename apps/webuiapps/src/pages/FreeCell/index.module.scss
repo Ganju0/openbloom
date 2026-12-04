@@ -10,10 +10,10 @@ $card-red: #c0392b;
 $card-black: #2c3e50;
 $slot-bg: rgba(255, 255, 255, 0.08);
 $slot-border: rgba(255, 255, 255, 0.2);
-$sel-border: #3498db;
-$sel-glow: rgba(52, 152, 219, 0.6);
-$tgt-border: #2ecc71;
-$tgt-glow: rgba(46, 204, 113, 0.4);
+$sel-border: var(--cc-accent, #3498db);
+$sel-glow: rgba(var(--cc-accent-rgb, 52, 152, 219), 0.6);
+$tgt-border: var(--cc-success, #2ecc71);
+$tgt-glow: rgba(var(--cc-success-rgb, 46, 204, 113), 0.4);
 $text-light: rgba(255, 255, 255, 0.9);
 
 // ============ Root Container ============
@@ -23,6 +23,7 @@ $text-light: rgba(255, 255, 255, 0.9);
   display: flex;
   flex-direction: column;
   background: $felt;
+  color: rgba(255, 255, 255, 0.9);
   font-family:
     -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei',
     sans-serif;

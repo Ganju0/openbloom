@@ -4,9 +4,9 @@
 @import url('https://fonts.googleapis.com/css2?family=Caveat:wght@400;500;600;700&display=swap');
 
 // ========== Color Scheme - Warm Paper ==========
-$accent: #8b4513;
-$accent-hover: #6d3611;
-$accent-light: rgba(139, 69, 19, 0.08);
+$accent: var(--cc-accent, #8b4513);
+$accent-hover: var(--cc-accent, #6d3611);
+$accent-light: rgba(var(--cc-accent-rgb, 139, 69, 19), 0.08);
 
 $bg-primary: #f0e6d2;
 $bg-sidebar: rgba(255, 255, 255, 0.4);
@@ -23,8 +23,8 @@ $text-secondary: #5d4037;
 $text-muted: #a1887f;
 $text-placeholder: #c4a882;
 
-$danger: #ef4444;
-$danger-bg: rgba(239, 68, 68, 0.08);
+$danger: var(--cc-danger, #ef4444);
+$danger-bg: rgba(var(--cc-danger-rgb, 239, 68, 68), 0.08);
 
 $shadow-paper:
   5px 5px 15px rgba(0, 0, 0, 0.08),

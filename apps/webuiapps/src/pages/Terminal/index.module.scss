@@ -3,7 +3,7 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: #0b0c10;
+  background: var(--cc-bg, #0b0c10);
 }
 
 .statusBar {
@@ -12,20 +12,20 @@
   gap: 8px;
   padding: 4px 10px;
   font-size: 11px;
-  color: rgba(255, 255, 255, 0.55);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  background: #11131a;
+  color: var(--cc-text-muted, rgba(255, 255, 255, 0.55));
+  border-bottom: 1px solid var(--cc-border, rgba(255, 255, 255, 0.08));
+  background: var(--cc-bg-2, #11131a);
 }
 
 .statusDot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #f87171;
+  background: var(--cc-danger, #f87171);
 }
 
 .statusDot[data-live='true'] {
-  background: #22c55e;
+  background: var(--cc-success, #22c55e);
 }
 
 .statusText {

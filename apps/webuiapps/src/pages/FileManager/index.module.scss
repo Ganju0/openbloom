@@ -43,7 +43,7 @@
     text-overflow: ellipsis;
 
     &:hover {
-      background: rgba(255, 255, 255, 0.08);
+      background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.08);
     }
   }
 }
@@ -65,7 +65,7 @@
   white-space: nowrap;
 
   &:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.12);
+    background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.12);
   }
 
   &:disabled {
@@ -83,12 +83,12 @@
 }
 
 .dangerBtn {
-  background: #ff3f4d;
-  border-color: #ff3f4d;
-  color: #fff;
+  background: var(--cc-danger, #ff3f4d);
+  border-color: var(--cc-danger, #ff3f4d);
+  color: var(--cc-bg, #fff);
 
   &:hover:not(:disabled) {
-    background: #e63543;
+    filter: brightness(0.9);
   }
 }
 
@@ -124,7 +124,7 @@
 
 .error {
   padding: 6px 10px;
-  color: #ff8a94;
+  color: var(--cc-danger, #ff8a94);
   background: rgba(255, 63, 77, 0.1);
   border-bottom: 1px solid rgba(255, 63, 77, 0.25);
   font-size: 11px;
@@ -160,11 +160,11 @@
 
 .row {
   min-height: 34px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  border-bottom: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.04);
   cursor: pointer;
 
   &:hover {
-    background: rgba(255, 255, 255, 0.05);
+    background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.05);
   }
 }
 
@@ -183,12 +183,12 @@
 }
 
 .folderIcon {
-  color: #eab308;
+  color: var(--cc-warning, #eab308);
   flex-shrink: 0;
 }
 
 .fileIcon {
-  color: #8ba3c7;
+  color: var(--cc-accent, #8ba3c7);
   flex-shrink: 0;
 }
 
@@ -196,7 +196,7 @@
   flex-shrink: 0;
   padding: 1px 4px;
   border-radius: 3px;
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.08);
   color: var(--muted, #9a9a9a);
   font-size: 9px;
 }
@@ -222,7 +222,7 @@
 }
 
 .deleteBtn:hover {
-  color: #ff5a66;
+  color: var(--cc-danger, #ff5a66);
   background: rgba(255, 63, 77, 0.14);
 }
 

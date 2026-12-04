@@ -1854,4 +1854,41 @@ reply — no mocks, no page errors.
 - The UI has a breadcrumb, folder/file list, text editor with Save, download, multi-file upload, new folder/file, inline rename, and delete with confirmation. Text reads are capped at 1 MB and uploads at 50 MB; binary/large files offer download instead of editing.
 - Verified: created a folder/file, edited and saved, uploaded, renamed, downloaded, and deleted a folder; traversal attempts returned 403. Tests/lint/build pass.
 
+## 80. Work log — app theming and matching guide
+
+- Added theme aliases in `themeToCssVars()` and moved the app palettes onto the shared theme variables. App windows now inherit the active character theme instead of each app carrying its own dark palette.
+- Backend, Files, Album, Email, Twitter, Music Player, Image Studio, Terminal, Evidence Vault, Gomoku, Animation Studio, Home, Login, and the shared Characters/Settings panels follow the theme. Chess, FreeCell, and Diary keep their intentional game/paper canvases; their accents use the theme where it does not hurt readability.
+- Terminal’s xterm colors are read from the inherited theme at startup.
+
+### How to make an app match the theme
+
+Themes live in `apps/webuiapps/src/lib/themes.ts`. `themeToCssVars()` writes these variables onto the Shell root, so every app window inherits them. Use them directly; do not copy palette hex values into an app.
+
+| Variable | Use |
+| --- | --- |
+| `--cc-bg` | App canvas / page background |
+| `--cc-bg-2` | Sidebars, toolbars, headers |
+| `--cc-surface` | Raised cards, active rows, inputs |
+| `--cc-border` | Dividers, input borders |
+| `--cc-text` | Primary text and icons |
+| `--cc-text-muted` | Secondary text, placeholders, metadata |
+| `--cc-accent` | Primary buttons, links, focus, selection |
+| `--cc-danger` / `--cc-success` / `--cc-warning` | Errors, online/success, loading/warnings |
+| `--cc-bg-rgb`, `--cc-text-rgb`, `--cc-accent-rgb` | Translucent overlays, e.g. `rgba(var(--cc-text-rgb), 0.06)` |
+| `--cc-danger-rgb`, `--cc-success-rgb`, `--cc-warning-rgb` | Translucent semantic backgrounds |
+
+The same values are exposed as short aliases for older app styles: `--bg-1`, `--bg-2`, `--bg-3`, `--surface`, `--border`, `--fg`, `--muted`, `--accent`, `--danger`, `--success`, `--warning`, plus `--bg-rgb`, `--text-rgb`, `--accent-rgb`.
+
+Rules:
+
+1. Root container: `background: var(--cc-bg, #121214); color: var(--cc-text, #e6e6e6);`
+2. Panels/headers: `background: var(--cc-bg-2, ...); border-color: var(--cc-border, ...);`
+3. Cards, inputs, selected rows: `var(--cc-surface, ...)`.
+4. Hover/selection overlays: `rgba(var(--cc-text-rgb, 255, 255, 255), 0.06)` or `rgba(var(--cc-accent-rgb, ...), 0.12)`.
+5. Primary controls and focus rings: `var(--cc-accent, ...)`. For hover, use `filter: brightness(0.9)` instead of hardcoding a darker accent.
+6. Always include a fallback color so the page still renders in Login/standalone builds.
+7. Do not use `:global(html)`, `:global(body)`, or hardcoded app-wide backgrounds. The app lives inside the Shell and should fill its window, not the document.
+8. Keep genuinely game-specific colors (chess wood/pieces, FreeCell felt/cards, Diary paper) but theme the surrounding chrome and accents. Do not force theme text onto a fixed dark or light canvas if it hurts contrast.
+9. Check at least `catppuccin-latte` and `solarized-light` as well as the default dark theme. Verify the app root, panels, inputs, modals, hover states, and status colors, not just the chat panel.
+
 The chat-jobs/streaming experiment remains on local branch `wip/chat-jobs-streaming` and is not part of `main`.

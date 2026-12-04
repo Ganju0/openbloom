@@ -93,7 +93,7 @@
 
 .error {
   padding: $spacing-sm $spacing-md;
-  color: #f87171;
+  color: var(--cc-danger, #f87171);
   font-size: $font-size-sm;
   border-bottom: 1px solid $color-border;
 }
@@ -133,7 +133,7 @@
   align-items: center;
   gap: $spacing-sm;
   padding: $spacing-xs $spacing-sm;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  border-bottom: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.04);
   cursor: pointer;
 }
 

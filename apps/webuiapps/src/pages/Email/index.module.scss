@@ -2,27 +2,27 @@
 // Dark theme - dark background, blue accent
 
 // Color scheme - Dark theme
-$email-blue: #58a6ff;
-$email-blue-hover: #79c0ff;
-$email-blue-light: rgba(88, 166, 255, 0.12);
+$email-blue: var(--cc-accent, #58a6ff);
+$email-blue-hover: var(--cc-accent, #79c0ff);
+$email-blue-light: rgba(var(--cc-accent-rgb, 88, 166, 255), 0.12);
 
-$bg-primary: #0d1117;
-$bg-secondary: #161b22;
-$bg-hover: rgba(255, 255, 255, 0.06);
-$bg-selected: rgba(88, 166, 255, 0.1);
+$bg-primary: var(--cc-bg, #0d1117);
+$bg-secondary: var(--cc-bg-2, #161b22);
+$bg-hover: rgba(var(--cc-text-rgb, 255, 255, 255), 0.06);
+$bg-selected: rgba(var(--cc-accent-rgb, 88, 166, 255), 0.1);
 
-$border-color: #30363d;
-$border-light: #21262d;
+$border-color: var(--cc-border, #30363d);
+$border-light: var(--cc-border, #21262d);
 
-$text-primary: #e6edf3;
-$text-secondary: #8b949e;
-$text-muted: #6e7681;
+$text-primary: var(--cc-text, #e6edf3);
+$text-secondary: var(--cc-text-muted, #8b949e);
+$text-muted: var(--cc-text-muted, #6e7681);
 
-$star-color: #e3b341;
-$star-bg: rgba(227, 179, 65, 0.15);
-$delete-color: #f85149;
-$delete-bg: rgba(248, 81, 73, 0.12);
-$read-dot: #58a6ff;
+$star-color: var(--cc-warning, #e3b341);
+$star-bg: rgba(var(--cc-warning-rgb, 227, 179, 65), 0.15);
+$delete-color: var(--cc-danger, #f85149);
+$delete-bg: rgba(var(--cc-danger-rgb, 248, 81, 73), 0.12);
+$read-dot: var(--cc-accent, #58a6ff);
 
 // Global container
 .email {

@@ -4,15 +4,20 @@
   align-items: center;
   justify-content: center;
   background:
-    radial-gradient(circle at 30% 20%, rgba(250, 234, 95, 0.08), transparent 40%), #101115;
-  color: #e6e8ee;
+    radial-gradient(
+      circle at 30% 20%,
+      rgba(var(--cc-accent-rgb, 250, 234, 95), 0.08),
+      transparent 40%
+    ),
+    var(--cc-bg, #101115);
+  color: var(--cc-text, #e6e8ee);
   padding: 20px;
 }
 
 .card {
   width: min(380px, 100%);
-  background: #191a20;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--cc-bg-2, #191a20);
+  border: 1px solid var(--cc-border, rgba(255, 255, 255, 0.1));
   border-radius: 14px;
   padding: 26px;
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.5);
@@ -26,7 +31,7 @@
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: #faea5f;
+  color: var(--cc-accent, #faea5f);
 }
 
 .title {
@@ -39,13 +44,13 @@
   margin: 0 0 8px;
   font-size: 12px;
   line-height: 1.5;
-  color: rgba(230, 232, 238, 0.55);
+  color: var(--cc-text-muted, rgba(230, 232, 238, 0.55));
 }
 
 .label {
   margin-top: 6px;
   font-size: 11px;
-  color: rgba(230, 232, 238, 0.55);
+  color: var(--cc-text-muted, rgba(230, 232, 238, 0.55));
 }
 
 .input {
@@ -53,15 +58,15 @@
   box-sizing: border-box;
   padding: 9px 10px;
   border-radius: 7px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: #111217;
-  color: #e6e8ee;
+  border: 1px solid var(--cc-border, rgba(255, 255, 255, 0.12));
+  background: var(--cc-bg, #111217);
+  color: var(--cc-text, #e6e8ee);
   font-size: 14px;
   outline: none;
 }
 
 .input:focus {
-  border-color: rgba(250, 234, 95, 0.5);
+  border-color: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.5);
 }
 
 .button {
@@ -69,8 +74,8 @@
   padding: 10px;
   border: none;
   border-radius: 7px;
-  background: #faea5f;
-  color: #14151a;
+  background: var(--cc-accent, #faea5f);
+  color: var(--cc-bg, #14151a);
   font-weight: 700;
   cursor: pointer;
 }
@@ -84,8 +89,8 @@
   margin-top: 8px;
   padding: 7px 9px;
   border-radius: 6px;
-  background: rgba(255, 63, 77, 0.12);
-  color: #ff8b94;
+  background: rgba(var(--cc-danger-rgb, 255, 63, 77), 0.12);
+  color: var(--cc-danger, #ff8b94);
   font-size: 12px;
 }
 
@@ -93,5 +98,5 @@
   margin-top: 10px;
   text-align: center;
   font-size: 10px;
-  color: rgba(230, 232, 238, 0.35);
+  color: rgba(var(--cc-text-rgb, 230, 232, 238), 0.35);
 }

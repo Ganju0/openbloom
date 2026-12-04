@@ -2,19 +2,19 @@
 // Dark theme - Grid browsing + detail page large image preview (left/right navigation)
 
 // Color scheme - Dark theme
-$accent: #58a6ff;
-$accent-light: rgba(88, 166, 255, 0.12);
+$accent: var(--cc-accent, #58a6ff);
+$accent-light: rgba(var(--cc-accent-rgb, 88, 166, 255), 0.12);
 
-$bg-primary: #0d1117;
-$bg-secondary: #161b22;
-$bg-card: #21262d;
-$bg-hover: rgba(255, 255, 255, 0.06);
+$bg-primary: var(--cc-bg, #0d1117);
+$bg-secondary: var(--cc-bg-2, #161b22);
+$bg-card: var(--cc-surface, #21262d);
+$bg-hover: rgba(var(--cc-text-rgb, 255, 255, 255), 0.06);
 
-$text-primary: #e6edf3;
-$text-secondary: #8b949e;
-$text-muted: #6e7681;
+$text-primary: var(--cc-text, #e6edf3);
+$text-secondary: var(--cc-text-muted, #8b949e);
+$text-muted: var(--cc-text-muted, #6e7681);
 
-$border-color: #30363d;
+$border-color: var(--cc-border, #30363d);
 
 // ============ Root Container ============
 .album {
@@ -42,7 +42,7 @@ $border-color: #30363d;
   }
 
   &::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.1);
+    background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.1);
     border-radius: 2px;
   }
 }
@@ -214,7 +214,7 @@ $border-color: #30363d;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.06);
   border: 1px solid $border-color;
   border-radius: 8px;
   color: $text-secondary;
@@ -222,7 +222,7 @@ $border-color: #30363d;
   transition: all 0.15s;
 
   &:hover {
-    background: rgba(255, 255, 255, 0.12);
+    background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.12);
     color: $text-primary;
     border-color: $text-muted;
   }
@@ -232,7 +232,7 @@ $border-color: #30363d;
     cursor: not-allowed;
 
     &:hover {
-      background: rgba(255, 255, 255, 0.06);
+      background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.06);
       color: $text-secondary;
       border-color: $border-color;
     }

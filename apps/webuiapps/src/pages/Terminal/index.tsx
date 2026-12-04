@@ -81,15 +81,18 @@ const TerminalApp: React.FC = () => {
         return;
       }
 
+      const computed = getComputedStyle(hostRef.current);
+      const cssVar = (name: string, fallback: string) =>
+        computed.getPropertyValue(name).trim() || fallback;
       term = new TerminalCtor({
         cursorBlink: true,
         fontSize: 13,
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
         theme: {
-          background: '#0b0c10',
-          foreground: '#d8dee9',
-          cursor: '#faea5f',
-          selectionBackground: '#3b4252',
+          background: cssVar('--cc-bg', '#0b0c10'),
+          foreground: cssVar('--cc-text', '#d8dee9'),
+          cursor: cssVar('--cc-accent', '#faea5f'),
+          selectionBackground: cssVar('--cc-surface', '#3b4252'),
         },
       });
       fit = new FitAddonCtor();
