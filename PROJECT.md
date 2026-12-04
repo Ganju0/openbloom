@@ -1859,6 +1859,7 @@ reply — no mocks, no page errors.
 - Added theme aliases in `themeToCssVars()` and moved the app palettes onto the shared theme variables. App windows now inherit the active character theme instead of each app carrying its own dark palette.
 - Backend, Files, Album, Email, Twitter, Music Player, Image Studio, Terminal, Evidence Vault, Gomoku, Animation Studio, Home, Login, and the shared Characters/Settings panels follow the theme. Chess, FreeCell, and Diary keep their intentional game/paper canvases; their accents use the theme where it does not hurt readability.
 - Terminal’s xterm colors are read from the inherited theme at startup.
+- Double-check pass with the `ui-design` skill: app-window title/controls now use theme text, window controls are 24×24, low-opacity loading/secondary text was replaced with `--cc-text-muted`, and every theme palette’s `text`, `textMuted`, and `accent` now reach 4.5:1 against `bg`, `bg-2`, and `surface`. A browser audit of 11 apps under Catppuccin Latte and Mocha found no remaining text-contrast issues outside the intentional game canvases.
 
 ### How to make an app match the theme
 
@@ -1890,5 +1891,6 @@ Rules:
 7. Do not use `:global(html)`, `:global(body)`, or hardcoded app-wide backgrounds. The app lives inside the Shell and should fill its window, not the document.
 8. Keep genuinely game-specific colors (chess wood/pieces, FreeCell felt/cards, Diary paper) but theme the surrounding chrome and accents. Do not force theme text onto a fixed dark or light canvas if it hurts contrast.
 9. Check at least `catppuccin-latte` and `solarized-light` as well as the default dark theme. Verify the app root, panels, inputs, modals, hover states, and status colors, not just the chat panel.
+10. Palette constraint: `text`, `textMuted`, and `accent` must each reach 4.5:1 against `bg`, `bg-2`, and `surface`. When adding a theme, run that check before shipping it. Use `--cc-text-muted` for secondary text instead of low-opacity text.
 
 The chat-jobs/streaming experiment remains on local branch `wip/chat-jobs-streaming` and is not part of `main`.

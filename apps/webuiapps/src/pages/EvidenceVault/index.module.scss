@@ -19,7 +19,7 @@ $text-primary: var(--cc-text, rgba(255, 255, 255, 0.9));
 $text-secondary: var(--cc-text, rgba(255, 255, 255, 0.75));
 $text-tertiary: var(--cc-text-muted, rgba(255, 255, 255, 0.6));
 $text-quaternary: var(--cc-text-muted, rgba(255, 255, 255, 0.5));
-$text-disabled: rgba(var(--cc-text-rgb, 255, 255, 255), 0.35);
+$text-disabled: var(--cc-text-muted, rgba(255, 255, 255, 0.35));
 
 $yellow: var(--cc-accent, #faea5f);
 $cyan: var(--cc-accent, #2ea7ff);
@@ -232,6 +232,7 @@ $font-ui:
 
   input {
     flex: 1;
+    min-height: 24px;
     background: transparent;
     border: none;
     outline: none;

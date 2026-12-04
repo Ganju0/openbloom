@@ -39,7 +39,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.4);
+  color: var(--cc-text-muted, rgba(255, 255, 255, 0.4));
   border: 1px dashed rgba(var(--cc-text-rgb, 255, 255, 255), 0.15);
   border-radius: 8px;
 }
@@ -96,7 +96,7 @@
 
 .subtitle {
   font-size: 10px;
-  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.45);
+  color: var(--cc-text-muted, rgba(255, 255, 255, 0.45));
   margin-bottom: 4px;
 }
 
@@ -107,9 +107,10 @@
 }
 
 .emotionBtn {
+  min-height: 24px;
   padding: 4px 9px;
   font-size: 11px;
-  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.75);
+  color: var(--cc-text, rgba(255, 255, 255, 0.75));
   background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.06);
   border: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.12);
   border-radius: 5px;
@@ -127,7 +128,7 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.5);
+  color: var(--cc-text-muted, rgba(255, 255, 255, 0.5));
 }
 
 .prompt {
@@ -215,7 +216,7 @@
   align-items: center;
   gap: 6px;
   font-size: 10px;
-  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.55);
+  color: var(--cc-text-muted, rgba(255, 255, 255, 0.55));
 }
 
 .spin {
