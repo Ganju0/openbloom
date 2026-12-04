@@ -61,6 +61,10 @@ const Characters: React.FC = () => {
   const [collection, setCollection] = useState<CharacterCollection>(
     () => loadCharacterCollectionSync() ?? DEFAULT_COLLECTION,
   );
+  const [aiDraft, setAiDraft] = useState<{
+    character: CharacterConfig;
+    nonce: number;
+  } | null>(null);
   const openReportedRef = useRef(false);
 
   useEffect(() => {
@@ -128,14 +132,8 @@ const Characters: React.FC = () => {
         updated.desktop_instructions = params.desktop_instructions.trim() || undefined;
       }
 
-      await save(
-        {
-          ...collection,
-          items: { ...collection.items, [target.id]: updated },
-        },
-        'ai',
-      );
-      return 'success';
+      setAiDraft({ character: updated, nonce: Date.now() });
+      return 'success: staged in the editor; the user must press Save to apply';
     }
 
     if (action.action_type === 'CREATE_CHARACTER') {
@@ -159,14 +157,8 @@ const Characters: React.FC = () => {
         wallpaperPosition: 'center',
         character_app_access: false,
       };
-      await save(
-        {
-          ...collection,
-          items: { ...collection.items, [id]: character },
-        },
-        'ai',
-      );
-      return `success: ${id}`;
+      setAiDraft({ character, nonce: Date.now() });
+      return 'success: staged in the editor; the user must press Save to create it';
     }
 
     return `error: unknown action_type ${action.action_type}`;
@@ -176,6 +168,7 @@ const Characters: React.FC = () => {
     <CharacterPanel
       embedded
       collection={collection}
+      aiDraft={aiDraft}
       onSave={save}
       onClose={() => closeWindow(CHARACTERS_APP_ID)}
     />

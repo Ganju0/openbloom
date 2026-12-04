@@ -6,7 +6,8 @@ description: >
   Character manager. The user can import character cards, edit text fields, tags,
   greetings, and pick the active character. AI actions are only available while the
   user has this app open and has enabled "Let this character see and edit the
-  Characters app" for the active character. The AI cannot open this app itself.
+  Characters app" for the active character. AI edits are staged in the editor and
+  are not saved until the user presses Save. The AI cannot open this app itself.
 displayDesc: >
   Manage character cards, import SillyTavern cards, edit personas, tags, and greetings,
   and browse version history.
@@ -15,9 +16,10 @@ actions:
   - type: UPDATE_CHARACTER
     name: Update Character
     description: >
-      Update text fields on a character. Only works while the user has the Characters
-      app open and AI access is enabled for the active character. Omit character_id to
-      update the active character. Every change is recorded in version history.
+      Stage text-field changes in the character editor. Only works while the user has
+      the Characters app open and AI access is enabled for the active character. The
+      changes are not saved: the user must review and press Save. Omit character_id to
+      edit the active character. Every save is recorded in version history.
     params:
       - name: character_id
         type: string
@@ -51,9 +53,10 @@ actions:
   - type: CREATE_CHARACTER
     name: Create Character
     description: >
-      Create a new character with text fields. Only works while the user has the
-      Characters app open and AI access is enabled for the active character. The new
-      character is not selected automatically and starts with AI access disabled.
+      Stage a new character in the editor. Only works while the user has the
+      Characters app open and AI access is enabled for the active character. Nothing
+      is created until the user reviews and presses Save. The new character starts
+      with AI access disabled.
     params:
       - name: name
         type: string

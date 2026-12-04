@@ -31,6 +31,7 @@ interface CharacterPanelProps {
   onSave: (collection: CharacterCollection) => void | Promise<void>;
   onClose: () => void;
   embedded?: boolean;
+  aiDraft?: { character: CharacterConfig; nonce: number } | null;
 }
 
 const CharacterPanel: React.FC<CharacterPanelProps> = ({
@@ -38,9 +39,11 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
   onSave,
   onClose,
   embedded = false,
+  aiDraft = null,
 }) => {
   const [col, setCol] = useState<CharacterCollection>(() => ({ ...collection }));
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<CharacterConfig | null>(null);
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
@@ -50,9 +53,15 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
     setCol(collection);
   }, [collection]);
 
+  useEffect(() => {
+    if (!aiDraft) return;
+    setDraft(aiDraft.character);
+    setEditingId(aiDraft.character.id);
+  }, [aiDraft]);
+
   const characters = getCharacterList(col);
   const activeId = col.activeId;
-  const editing = editingId ? col.items[editingId] : null;
+  const editing = draft ?? (editingId ? col.items[editingId] : null);
   const query = search.trim().toLowerCase();
   const filteredCharacters = query
     ? characters.filter((char) =>
@@ -67,12 +76,18 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
     setCol({ ...col, activeId: id });
   };
 
+  const openEditor = (id: string) => {
+    setDraft(null);
+    setEditingId(id);
+  };
+
   const handleImport = async (file: File) => {
     setImporting(true);
     setImportError(null);
     try {
       const imported = await importCharacterCard(file);
       setCol(imported.collection);
+      setDraft(null);
       setEditingId(imported.character.id);
     } catch (err) {
       setImportError(err instanceof Error ? err.message : String(err));
@@ -106,6 +121,7 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
       wallpaperPosition: 'center',
     };
     setCol({ ...col, items: { ...col.items, [id]: newChar } });
+    setDraft(null);
     setEditingId(id);
   };
 
@@ -122,14 +138,19 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
   if (editing) {
     return (
       <CharacterEditor
+        key={`${editing.id}:${draft ? (aiDraft?.nonce ?? 'draft') : 'saved'}`}
         character={editing}
         embedded={embedded}
         onSave={(updated) => {
           const next = { ...col, items: { ...col.items, [updated.id]: updated } };
+          setDraft(null);
           setEditingId(null);
           void persist(next);
         }}
-        onClose={() => setEditingId(null)}
+        onClose={() => {
+          setDraft(null);
+          setEditingId(null);
+        }}
       />
     );
   }
@@ -217,7 +238,7 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
                     className={styles.listItemBtn}
                     onClick={(e) => {
                       e.stopPropagation();
-                      setEditingId(char.id);
+                      openEditor(char.id);
                     }}
                     title="Edit"
                   >
@@ -505,8 +526,8 @@ const CharacterEditor: React.FC<{
               <span>Let this character see and edit the Characters app</span>
             </label>
             <p className={styles.hint}>
-              Off by default. The character can only edit while this app is open, and every change
-              is saved to history.
+              Off by default. AI edits are staged in the editor; nothing is saved until you press
+              Save. Every save is versioned.
             </p>
           </div>
 
