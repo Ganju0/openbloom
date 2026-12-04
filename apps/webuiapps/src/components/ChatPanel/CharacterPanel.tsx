@@ -15,7 +15,7 @@ import styles from './panel.module.scss';
 
 interface CharacterPanelProps {
   collection: CharacterCollection;
-  onSave: (collection: CharacterCollection) => void;
+  onSave: (collection: CharacterCollection) => void | Promise<void>;
   onClose: () => void;
   embedded?: boolean;
 }
@@ -96,8 +96,13 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
     setEditingId(id);
   };
 
+  const persist = async (next: CharacterCollection) => {
+    setCol(next);
+    await onSave(next);
+  };
+
   const handleSave = () => {
-    onSave(col);
+    void persist(col);
   };
 
   if (editing) {
@@ -106,8 +111,9 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
         character={editing}
         embedded={embedded}
         onSave={(updated) => {
-          setCol({ ...col, items: { ...col.items, [updated.id]: updated } });
+          const next = { ...col, items: { ...col.items, [updated.id]: updated } };
           setEditingId(null);
+          void persist(next);
         }}
         onClose={() => setEditingId(null)}
       />
@@ -244,11 +250,8 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
             }}
           />
           <div style={{ flex: 1 }} />
-          <button className={styles.cancelBtn} onClick={onClose}>
-            {embedded ? 'Close' : 'Cancel'}
-          </button>
           <button className={styles.saveBtn} onClick={handleSave}>
-            Save
+            Select
           </button>
         </div>
       </div>
@@ -651,7 +654,7 @@ const CharacterEditor: React.FC<{
             Back
           </button>
           <button className={styles.saveBtn} onClick={handleSave}>
-            Done
+            Save
           </button>
         </div>
       </div>
