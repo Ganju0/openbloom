@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Plus, Trash2, Check, Upload, Search } from 'lucide-react';
+import { X, Plus, Trash2, Check, Upload, Search, Star } from 'lucide-react';
 import {
   type CharacterConfig,
   type CharacterCollection,
@@ -48,6 +48,8 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
   const [importError, setImportError] = useState<string | null>(null);
   const [importWarning, setImportWarning] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [showTrash, setShowTrash] = useState(false);
+  const [emptyConfirm, setEmptyConfirm] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -63,18 +65,33 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
   const characters = getCharacterList(col);
   const activeId = col.activeId;
   const editing = draft ?? (editingId ? col.items[editingId] : null);
+  const visibleCharacters = characters
+    .filter((char) => !char.trashed)
+    .sort((a, b) => Number(!!b.favorite) - Number(!!a.favorite));
+  const trashedCharacters = characters.filter((char) => char.trashed);
   const query = search.trim().toLowerCase();
   const filteredCharacters = query
-    ? characters.filter((char) =>
+    ? visibleCharacters.filter((char) =>
         [char.character_name, char.character_gender_desc, char.character_desc, ...(char.tags ?? [])]
           .join(' ')
           .toLowerCase()
           .includes(query),
       )
-    : characters;
+    : visibleCharacters;
 
   const handleSelect = (id: string) => {
     setCol({ ...col, activeId: id });
+  };
+
+  const handleToggleFavorite = (id: string) => {
+    const char = col.items[id];
+    if (!char) return;
+    const next: CharacterCollection = {
+      ...col,
+      items: { ...col.items, [id]: { ...char, favorite: !char.favorite } },
+    };
+    setCol(next);
+    void persist(next);
   };
 
   const openEditor = (id: string) => {
@@ -103,13 +120,44 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
     }
   };
 
-  const handleDelete = (id: string) => {
-    if (characters.length <= 1) return;
+  const handleTrash = (id: string) => {
+    const char = col.items[id];
+    if (!char) return;
+    const remaining = visibleCharacters.filter((c) => c.id !== id);
+    if (remaining.length === 0) return;
+    const items = { ...col.items, [id]: { ...char, trashed: true } };
+    const next: CharacterCollection = {
+      activeId: col.activeId === id ? remaining[0].id : col.activeId,
+      items,
+    };
+    setCol(next);
+    void persist(next);
+    if (editingId === id) {
+      setDraft(null);
+      setEditingId(null);
+    }
+  };
+
+  const handleRestore = (id: string) => {
+    const char = col.items[id];
+    if (!char) return;
+    const next: CharacterCollection = {
+      ...col,
+      items: { ...col.items, [id]: { ...char, trashed: false } },
+    };
+    setCol(next);
+    void persist(next);
+  };
+
+  const handleEmptyTrash = () => {
+    if (trashedCharacters.length === 0) return;
     const items = { ...col.items };
-    delete items[id];
-    const newActiveId = col.activeId === id ? Object.keys(items)[0] : col.activeId;
-    setCol({ activeId: newActiveId, items });
-    if (editingId === id) setEditingId(null);
+    for (const char of trashedCharacters) delete items[char.id];
+    const next: CharacterCollection = { activeId: col.activeId, items };
+    setCol(next);
+    void persist(next);
+    setEmptyConfirm(false);
+    setShowTrash(false);
   };
 
   const handleAdd = () => {
@@ -127,8 +175,7 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
       wallpaperFit: 'cover',
       wallpaperPosition: 'center',
     };
-    setCol({ ...col, items: { ...col.items, [id]: newChar } });
-    setDraft(null);
+    setDraft(newChar);
     setEditingId(id);
   };
 
@@ -159,6 +206,93 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
           setEditingId(null);
         }}
       />
+    );
+  }
+
+  if (showTrash) {
+    return (
+      <div
+        className={`${styles.overlay} ${embedded ? styles.overlayEmbedded : ''}`}
+        onClick={onClose}
+      >
+        <div
+          className={`${styles.panel} ${embedded ? styles.panelEmbedded : ''}`}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {!embedded && (
+            <div className={styles.panelHeader}>
+              <span className={styles.panelTitle}>Trash</span>
+              <button className={styles.closeBtn} onClick={onClose}>
+                <X size={18} />
+              </button>
+            </div>
+          )}
+
+          <div className={styles.panelBody}>
+            <div className={styles.trashHeader}>
+              <span className={styles.trashTitle}>Trash</span>
+              <span className={styles.trashCount}>
+                {trashedCharacters.length} item{trashedCharacters.length === 1 ? '' : 's'}
+              </span>
+            </div>
+            <div className={styles.listView}>
+              {trashedCharacters.length === 0 ? (
+                <div className={styles.emptyList}>Trash is empty.</div>
+              ) : (
+                trashedCharacters.map((char) => (
+                  <div key={char.id} className={styles.listItem}>
+                    <div className={styles.listItemAvatar}>
+                      {char.character_meta_info?.base_image_url ? (
+                        <img
+                          src={char.character_meta_info.base_image_url}
+                          alt={char.character_name}
+                        />
+                      ) : (
+                        <span>{char.character_name.charAt(0)}</span>
+                      )}
+                    </div>
+                    <div className={styles.listItemInfo}>
+                      <div className={styles.listItemName}>{char.character_name}</div>
+                      <div className={styles.listItemDesc}>
+                        {char.character_gender_desc || 'No gender set'}
+                      </div>
+                    </div>
+                    <button className={styles.listItemBtn} onClick={() => handleRestore(char.id)}>
+                      Restore
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          <div className={styles.panelFooter}>
+            <button
+              className={styles.cancelBtn}
+              onClick={() => {
+                setEmptyConfirm(false);
+                setShowTrash(false);
+              }}
+            >
+              Back
+            </button>
+            <div style={{ flex: 1 }} />
+            <button
+              className={styles.dangerBtn}
+              onClick={() => {
+                if (!emptyConfirm) {
+                  setEmptyConfirm(true);
+                  return;
+                }
+                handleEmptyTrash();
+              }}
+              disabled={trashedCharacters.length === 0}
+            >
+              <Trash2 size={14} /> {emptyConfirm ? 'Confirm Empty Trash' : 'Empty Trash'}
+            </button>
+          </div>
+        </div>
+      </div>
     );
   }
 
@@ -243,6 +377,18 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
                     </span>
                   )}
                   <button
+                    className={`${styles.listItemBtn} ${
+                      char.favorite ? styles.favoriteActive : ''
+                    }`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleToggleFavorite(char.id);
+                    }}
+                    title={char.favorite ? 'Remove from favorites' : 'Favorite'}
+                  >
+                    <Star size={14} fill={char.favorite ? 'currentColor' : 'none'} />
+                  </button>
+                  <button
                     className={styles.listItemBtn}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -252,14 +398,14 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
                   >
                     Edit
                   </button>
-                  {characters.length > 1 && (
+                  {visibleCharacters.length > 1 && (
                     <button
                       className={styles.listItemBtn}
                       onClick={(e) => {
                         e.stopPropagation();
-                        handleDelete(char.id);
+                        handleTrash(char.id);
                       }}
-                      title="Delete"
+                      title="Move to trash"
                     >
                       <Trash2 size={14} />
                     </button>
@@ -292,6 +438,16 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
               e.target.value = '';
             }}
           />
+          <button
+            className={styles.addBtn}
+            onClick={() => {
+              setEmptyConfirm(false);
+              setShowTrash(true);
+            }}
+          >
+            <Trash2 size={14} /> Trash
+            {trashedCharacters.length > 0 ? ` (${trashedCharacters.length})` : ''}
+          </button>
           <div style={{ flex: 1 }} />
           <button className={styles.saveBtn} onClick={handleSave}>
             Select

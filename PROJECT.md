@@ -1800,4 +1800,12 @@ reply — no mocks, no page errors.
 - Host-local: added `192.168.1.157` to the terminal allowlist in `~/.openroom/terminal.json` (not a repo change).
 - Verified: mobile nav order/size, recents icon, chat toggle, new-chat button; created an HTML app, confirmed `/api/html-apps`, cleared localStorage and reloaded to see it return from the host; delete removed it from host/cache/icons; Manage chats opened the list. Tests/lint/build pass.
 
+## 72. Work log — character trash, favorites, and explicit saves
+
+- Character deletion is now a **trash bin**. The row action marks a character `trashed` and persists immediately; the list hides it and the Trash button shows the count. The trash view restores individual characters; **Empty Trash** requires a second click (`Empty Trash` → `Confirm Empty Trash`) and then permanently removes them. Trashing the active character switches active to the first remaining character and persists that switch.
+- Added a favorite star per row. Favorites sort to the top immediately and persist without Select.
+- **New Character** now opens a draft; nothing is added to the collection until the editor's **Save**. **Back** discards it.
+- List actions no longer rely on **Select** to persist. Select only persists the active-character choice and closes the app. Field edits still save from the editor; imports still persist on import.
+- Verified: favorite moved Sakura to the top and persisted; trashing a non-active row hid it and persisted; active trash switched active; restore worked; two-step empty removed the row from storage; New → Back added nothing; New → Save added the character; Select changed active and closed. Tests/lint/build pass.
+
 The chat-jobs/streaming experiment remains on local branch `wip/chat-jobs-streaming` and is not part of `main`.

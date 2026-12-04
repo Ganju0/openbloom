@@ -52,6 +52,10 @@ export interface CharacterConfig {
   tags?: string[];
   /** Let the active character see and edit character cards while this app is open. */
   character_app_access?: boolean;
+  /** Soft-deleted: hidden from the list until restored or the trash is emptied. */
+  trashed?: boolean;
+  /** Pinned to the top of the character list. */
+  favorite?: boolean;
   /** Whether the avatar may play emotion clips or must stay on the card image. */
   avatar_mode?: 'card' | 'animated';
   /** Mobile chat transparency, 0 (opaque scrim) to 100 (fully transparent). */
