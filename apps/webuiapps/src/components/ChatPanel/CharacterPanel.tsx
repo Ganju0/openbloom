@@ -3,15 +3,28 @@ import { X, Plus, Trash2, Check, Upload, Search } from 'lucide-react';
 import {
   type CharacterConfig,
   type CharacterCollection,
+  type CharacterSaveSource,
+  type CharacterVersion,
   CHARACTER_EMOTION_LIST,
   generateCharacterId,
   getCharacterList,
+  loadCharacterHistory,
 } from '@/lib/characterManager';
 import { importCharacterCard } from '@/lib/characterImport';
 import { DEFAULT_THEME_ID, getThemeList, type ThemePalette } from '@/lib/themes';
 import { DEFAULT_WALLPAPER } from '@/lib/appearance';
 import { extractPaletteFromImage } from '@/lib/palette';
 import styles from './panel.module.scss';
+
+const HISTORY_SOURCE_LABELS: Record<CharacterSaveSource, string> = {
+  edit: 'Edited',
+  ai: 'AI edit',
+  import: 'Imported',
+  restore: 'Restored',
+  delete: 'Deleted',
+  create: 'Created',
+  baseline: 'Baseline',
+};
 
 interface CharacterPanelProps {
   collection: CharacterCollection;
@@ -273,6 +286,10 @@ const CharacterEditor: React.FC<{
   const [name, setName] = useState(character.character_name);
   const [gender, setGender] = useState(character.character_gender_desc);
   const [tagsText, setTagsText] = useState((character.tags ?? []).join(', '));
+  const [appAccess, setAppAccess] = useState(character.character_app_access === true);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [history, setHistory] = useState<CharacterVersion[]>([]);
   const [desc, setDesc] = useState(character.character_desc);
   const [desktopInstructions, setDesktopInstructions] = useState(
     character.desktop_instructions || '',
@@ -364,6 +381,17 @@ const CharacterEditor: React.FC<{
     }
   };
 
+  const openHistory = async () => {
+    setHistoryOpen(true);
+    setHistoryLoading(true);
+    try {
+      const all = await loadCharacterHistory();
+      setHistory(all[character.id] ?? []);
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
   const handleSave = () => {
     const cleanImages: Record<string, string> = {};
     for (const [k, v] of Object.entries(emotionImages)) {
@@ -388,6 +416,7 @@ const CharacterEditor: React.FC<{
             .filter(Boolean),
         ),
       ),
+      character_app_access: appAccess,
       desktop_instructions: desktopInstructions.trim() || undefined,
       greetings: greetingsText
         .split(/\n\s*---\s*\n/)
@@ -463,6 +492,22 @@ const CharacterEditor: React.FC<{
               placeholder="fantasy, romance, adventure"
               data-testid="character-tags"
             />
+          </div>
+
+          <div className={styles.field}>
+            <label className={styles.checkboxRow}>
+              <input
+                type="checkbox"
+                checked={appAccess}
+                onChange={(e) => setAppAccess(e.target.checked)}
+                data-testid="character-app-access"
+              />
+              <span>Let this character see and edit the Characters app</span>
+            </label>
+            <p className={styles.hint}>
+              Off by default. The character can only edit while this app is open, and every change
+              is saved to history.
+            </p>
           </div>
 
           <div className={styles.field}>
@@ -651,6 +696,10 @@ const CharacterEditor: React.FC<{
         </div>
 
         <div className={styles.panelFooter}>
+          <button className={styles.cancelBtn} onClick={() => void openHistory()}>
+            History
+          </button>
+          <div style={{ flex: 1 }} />
           <button className={styles.cancelBtn} onClick={onClose}>
             Back
           </button>
@@ -658,6 +707,63 @@ const CharacterEditor: React.FC<{
             Save
           </button>
         </div>
+
+        {historyOpen && (
+          <div
+            className={styles.historyOverlay}
+            onClick={(e) => {
+              e.stopPropagation();
+              setHistoryOpen(false);
+            }}
+          >
+            <div className={styles.historyPanel} onClick={(e) => e.stopPropagation()}>
+              <div className={styles.panelHeader}>
+                <span className={styles.panelTitle}>History</span>
+                <button className={styles.closeBtn} onClick={() => setHistoryOpen(false)}>
+                  <X size={16} />
+                </button>
+              </div>
+              <div className={styles.historyList}>
+                {historyLoading ? (
+                  <div className={styles.emptyList}>Loading…</div>
+                ) : history.length === 0 ? (
+                  <div className={styles.emptyList}>No saved versions yet.</div>
+                ) : (
+                  history.map((entry, index) => (
+                    <div key={entry.id} className={styles.historyItem}>
+                      <div className={styles.historyInfo}>
+                        <div className={styles.historyVersion}>
+                          v{entry.version}
+                          <span className={styles.historySource}>
+                            {HISTORY_SOURCE_LABELS[entry.source]}
+                          </span>
+                          {index === 0 && entry.source !== 'delete' && (
+                            <span className={styles.historyCurrent}>Current</span>
+                          )}
+                        </div>
+                        <div className={styles.historyTime}>
+                          {new Date(entry.timestamp).toLocaleString()} ·{' '}
+                          {entry.character.character_name}
+                        </div>
+                      </div>
+                      <button
+                        className={styles.historyRestore}
+                        onClick={() => onSave(entry.character)}
+                      >
+                        Restore
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+              <div className={styles.panelFooter}>
+                <button className={styles.cancelBtn} onClick={() => setHistoryOpen(false)}>
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

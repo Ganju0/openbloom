@@ -50,6 +50,8 @@ export interface CharacterConfig {
   greetings?: string[];
   /** Freeform labels imported from the card or added by the user. */
   tags?: string[];
+  /** Let the active character see and edit character cards while this app is open. */
+  character_app_access?: boolean;
   /** Whether the avatar may play emotion clips or must stay on the card image. */
   avatar_mode?: 'card' | 'animated';
   /** Mobile chat transparency, 0 (opaque scrim) to 100 (fully transparent). */
@@ -93,6 +95,28 @@ export interface CharacterCollection {
   /** One-time bundled-default migration marker (do not re-add deleted defaults). */
   defaultsVersion?: number;
 }
+
+export type CharacterSaveSource =
+  | 'edit'
+  | 'ai'
+  | 'import'
+  | 'restore'
+  | 'delete'
+  | 'create'
+  | 'baseline';
+
+export interface CharacterVersion {
+  id: string;
+  timestamp: number;
+  /** Local calendar date, YYYY-MM-DD. */
+  date: string;
+  /** Display version: 1.0, 1.1, 1.2, then 2.0 on the next day. */
+  version: string;
+  source: CharacterSaveSource;
+  character: CharacterConfig;
+}
+
+export type CharacterHistory = Record<string, CharacterVersion[]>;
 
 // ---------------------------------------------------------------------------
 // Default character
@@ -321,7 +345,10 @@ export function migrateDefaultCharacters(collection: CharacterCollection): Chara
 // ---------------------------------------------------------------------------
 
 const CHARACTER_API = '/api/characters';
+const CHARACTER_HISTORY_API = '/api/character-history';
 const STORAGE_KEY = 'openroom_characters';
+const HISTORY_KEY = 'openroom_character_history';
+const MAX_VERSIONS_PER_CHARACTER = 40;
 
 /** Migrate old single-character format to collection */
 function migrateOldFormat(): CharacterCollection | null {
@@ -355,7 +382,7 @@ export async function loadCharacterCollection(): Promise<CharacterCollection | n
       if (data && data.activeId && data.items) {
         const migrated = migrateDefaultCharacters(data as CharacterCollection);
         localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
-        if (migrated !== data) await saveCharacterCollection(migrated);
+        if (migrated !== data) await saveCharacterCollection(migrated, 'migration');
         return migrated;
       }
     }
@@ -382,7 +409,116 @@ export function loadCharacterCollectionSync(): CharacterCollection | null {
   return migrateOldFormat();
 }
 
-export async function saveCharacterCollection(collection: CharacterCollection): Promise<void> {
+export function loadCharacterHistorySync(): CharacterHistory {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as CharacterHistory;
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch (e) {
+    console.warn('[CharacterManager] loadCharacterHistorySync failed:', e);
+  }
+  return {};
+}
+
+export async function loadCharacterHistory(): Promise<CharacterHistory> {
+  try {
+    const res = await fetch(CHARACTER_HISTORY_API);
+    if (res.ok) {
+      const data = (await res.json()) as CharacterHistory;
+      if (data && typeof data === 'object') {
+        localStorage.setItem(HISTORY_KEY, JSON.stringify(data));
+        return data;
+      }
+    }
+  } catch (e) {
+    console.warn('[CharacterManager] loadCharacterHistory API not available:', e);
+  }
+  return loadCharacterHistorySync();
+}
+
+async function saveCharacterHistory(history: CharacterHistory): Promise<void> {
+  localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
+  try {
+    await fetch(CHARACTER_HISTORY_API, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(history),
+    });
+  } catch (e) {
+    console.warn('[CharacterManager] saveCharacterHistory failed:', e);
+  }
+}
+
+let _versionSeq = 0;
+
+function localDate(timestamp: number): string {
+  const date = new Date(timestamp);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate(),
+  ).padStart(2, '0')}`;
+}
+
+function nextVersion(entries: CharacterVersion[], now: number): string {
+  const latest = entries[0];
+  if (!latest) return '1.0';
+  const [major, minor] = latest.version.split('.').map((part) => Number(part) || 0);
+  if (latest.date === localDate(now)) return `${major}.${minor + 1}`;
+  return `${major + 1}.0`;
+}
+
+async function recordCharacterChanges(
+  previous: CharacterCollection,
+  next: CharacterCollection,
+  source: CharacterSaveSource,
+): Promise<void> {
+  const history = loadCharacterHistorySync();
+  const now = Date.now();
+  const date = localDate(now);
+  let changed = false;
+
+  const add = (
+    id: string,
+    character: CharacterConfig,
+    reason: CharacterSaveSource,
+    version: string,
+  ) => {
+    const entry: CharacterVersion = {
+      id: `${now}-${_versionSeq++}`,
+      timestamp: now,
+      date,
+      version,
+      source: reason,
+      character,
+    };
+    history[id] = [entry, ...(history[id] ?? [])].slice(0, MAX_VERSIONS_PER_CHARACTER);
+    changed = true;
+  };
+
+  for (const [id, before] of Object.entries(previous.items)) {
+    const after = next.items[id];
+    if (!after) {
+      add(id, before, 'delete', history[id]?.[0]?.version ?? '1.0');
+      continue;
+    }
+    if (JSON.stringify(before) === JSON.stringify(after)) continue;
+    if (!history[id]?.length) add(id, before, 'baseline', '1.0');
+    add(id, after, source, nextVersion(history[id] ?? [], now));
+  }
+
+  for (const [id, after] of Object.entries(next.items)) {
+    if (!previous.items[id]) add(id, after, 'create', '1.0');
+  }
+
+  if (changed) await saveCharacterHistory(history);
+}
+
+export async function saveCharacterCollection(
+  collection: CharacterCollection,
+  source: CharacterSaveSource | 'migration' = 'edit',
+): Promise<void> {
+  const previous = source === 'migration' ? null : loadCharacterCollectionSync();
   localStorage.setItem(STORAGE_KEY, JSON.stringify(collection));
   try {
     await fetch(CHARACTER_API, {
@@ -393,6 +529,7 @@ export async function saveCharacterCollection(collection: CharacterCollection): 
   } catch (e) {
     console.warn('[CharacterManager] saveCharacterCollection failed:', e);
   }
+  if (previous) await recordCharacterChanges(previous, collection, source);
 }
 
 // ---------------------------------------------------------------------------

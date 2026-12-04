@@ -275,6 +275,17 @@ const Shell: React.FC = () => {
     });
   }, []);
 
+  // Settings' "Manage chats" asks the shell to surface the chat list.
+  useEffect(() => {
+    const handler = () => {
+      setShowRecents(false);
+      setChatOpen(true);
+      setChatZIndex(claimZIndex());
+    };
+    window.addEventListener('openroom-open-chat-list', handler);
+    return () => window.removeEventListener('openroom-open-chat-list', handler);
+  }, []);
+
   // Restore the persisted wallpaper. SET_WALLPAPER writes /wallpaper/state.json,
   // so a reload should not fall back to the stock wallpaper.
   useEffect(() => {
@@ -386,7 +397,9 @@ const Shell: React.FC = () => {
                 } else {
                   openWindow(app.appId);
                 }
-                reportUserOsAction('OPEN_APP', { app_id: String(app.appId) });
+                if (app.appId !== CHARACTERS_APP_ID) {
+                  reportUserOsAction('OPEN_APP', { app_id: String(app.appId) });
+                }
               }}
               title={`Open ${app.displayName}`}
             >

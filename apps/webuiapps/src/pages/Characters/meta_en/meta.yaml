@@ -1,0 +1,81 @@
+app_id: 21
+app_name: characters
+app_display_name: Characters
+version: "1.0.0"
+description: >
+  Character manager. The user can import character cards, edit text fields, tags,
+  greetings, and pick the active character. AI actions are only available while the
+  user has this app open and has enabled "Let this character see and edit the
+  Characters app" for the active character. The AI cannot open this app itself.
+displayDesc: >
+  Manage character cards, import SillyTavern cards, edit personas, tags, and greetings,
+  and browse version history.
+
+actions:
+  - type: UPDATE_CHARACTER
+    name: Update Character
+    description: >
+      Update text fields on a character. Only works while the user has the Characters
+      app open and AI access is enabled for the active character. Omit character_id to
+      update the active character. Every change is recorded in version history.
+    params:
+      - name: character_id
+        type: string
+        description: Character id to edit. Defaults to the active character.
+        required: false
+      - name: name
+        type: string
+        description: New character name.
+        required: false
+      - name: description
+        type: string
+        description: Persona description (personality, background, speaking style).
+        required: false
+      - name: gender
+        type: string
+        description: Gender description.
+        required: false
+      - name: tags
+        type: string
+        description: Comma-separated tags, or a JSON array of strings.
+        required: false
+      - name: greetings
+        type: string
+        description: JSON array of starting messages, or messages separated by a line containing ---.
+        required: false
+      - name: desktop_instructions
+        type: string
+        description: Instructions for how the character uses desktop apps, tools, and canvas.
+        required: false
+
+  - type: CREATE_CHARACTER
+    name: Create Character
+    description: >
+      Create a new character with text fields. Only works while the user has the
+      Characters app open and AI access is enabled for the active character. The new
+      character is not selected automatically and starts with AI access disabled.
+    params:
+      - name: name
+        type: string
+        description: Character name.
+        required: true
+      - name: description
+        type: string
+        description: Persona description.
+        required: false
+      - name: gender
+        type: string
+        description: Gender description.
+        required: false
+      - name: tags
+        type: string
+        description: Comma-separated tags, or a JSON array of strings.
+        required: false
+      - name: greetings
+        type: string
+        description: JSON array of starting messages, or messages separated by a line containing ---.
+        required: false
+      - name: desktop_instructions
+        type: string
+        description: Instructions for how the character uses desktop apps, tools, and canvas.
+        required: false

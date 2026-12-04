@@ -10,6 +10,9 @@ import * as idb from './diskStorage';
 import { logger } from './logger';
 import { isReportUserActionsEnabled } from './action';
 
+/** Apps the agent must not open or close on its own; the user controls them. */
+const USER_ONLY_APP_IDS = new Set([21]);
+
 // ============ AppLifecycle Enum ============
 
 export enum AppLifecycle {
@@ -134,12 +137,18 @@ export async function dispatchAgentAction(action: {
   if (action.app_id === 1) {
     if (action.action_type === 'OPEN_APP') {
       const targetAppId = Number(action.params?.app_id);
+      if (USER_ONLY_APP_IDS.has(targetAppId)) {
+        return 'error: this app can only be opened by the user';
+      }
       openWindow(targetAppId);
       windowOpenSnapshots.set(targetAppId, { callbackCount: agentMessageCallbacks.size });
       return 'success';
     }
     if (action.action_type === 'CLOSE_APP') {
       const targetAppId = Number(action.params?.app_id);
+      if (USER_ONLY_APP_IDS.has(targetAppId)) {
+        return 'error: this app can only be closed by the user';
+      }
       closeWindow(targetAppId);
       windowOpenSnapshots.delete(targetAppId);
       return 'success';
@@ -169,6 +178,9 @@ export async function dispatchAgentAction(action: {
   const wins2 = getWins();
   const isOpen = wins2.some((w) => w.appId === action.app_id);
   if (!isOpen) {
+    if (USER_ONLY_APP_IDS.has(action.app_id)) {
+      return 'error: this app must be opened by the user before the agent can use it';
+    }
     openWindow(action.app_id);
     windowOpenSnapshots.set(action.app_id, { callbackCount: agentMessageCallbacks.size });
   }
