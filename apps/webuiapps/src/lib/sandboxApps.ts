@@ -4,6 +4,8 @@
  * so every device sees the same app list.
  */
 
+import { recordHtmlAppVersion, type HtmlAppVersionSource } from './htmlAppHistory';
+
 export interface SandboxApp {
   id: string;
   appId: number;
@@ -129,7 +131,12 @@ export function getSandboxApp(appId: number): SandboxApp | undefined {
   return getSandboxApps().find((a) => a.appId === appId);
 }
 
-export function createSandboxApp(title: string, html: string, characterId?: string): SandboxApp {
+export function createSandboxApp(
+  title: string,
+  html: string,
+  characterId?: string,
+  source: HtmlAppVersionSource = 'create',
+): SandboxApp {
   const apps = getSandboxApps();
   const nextAppId = apps.reduce((max, a) => Math.max(max, a.appId), FIRST_APP_ID - 1) + 1;
   const app: SandboxApp = {
@@ -143,12 +150,14 @@ export function createSandboxApp(title: string, html: string, characterId?: stri
   cache = [...apps, app];
   persist();
   notify();
+  void recordHtmlAppVersion(app, source);
   return app;
 }
 
 export function updateSandboxApp(
   appId: number,
   patch: { title?: string; html?: string },
+  source: HtmlAppVersionSource = 'update',
 ): SandboxApp | undefined {
   const apps = getSandboxApps();
   const index = apps.findIndex((a) => a.appId === appId);
@@ -157,6 +166,7 @@ export function updateSandboxApp(
   cache = [...apps.slice(0, index), updated, ...apps.slice(index + 1)];
   persist();
   notify();
+  void recordHtmlAppVersion(updated, source);
   return updated;
 }
 

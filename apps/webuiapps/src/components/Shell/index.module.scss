@@ -100,6 +100,21 @@
   align-content: flex-start;
 }
 
+.importError {
+  position: absolute;
+  left: 50%;
+  bottom: 88px;
+  transform: translateX(-50%);
+  max-width: min(360px, calc(100% - 32px));
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--error, #ff3f4d);
+  color: #fff;
+  font-size: 12px;
+  z-index: 20;
+  pointer-events: none;
+}
+
 .appIcon {
   display: flex;
   flex-direction: column;

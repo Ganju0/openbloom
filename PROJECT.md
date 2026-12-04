@@ -1822,4 +1822,12 @@ reply — no mocks, no page errors.
 - Updated Sakura's desktop instructions to use `list_html_apps` → optional `read_html_app` → `update_html_app` for renames/edits.
 - Verified: created appId 1000, listed it, renamed it (window title changed), read the source, replaced the HTML (iframe showed v2). Tests/lint/build pass.
 
+## 75. Work log — HTML app versions, download, import, and delete
+
+- HTML apps keep up to 20 snapshots per app in `~/.openroom/html-app-history.json`, recorded on create, AI/update, restore, and import. The local cache is merged with the host so a just-made edit is visible immediately.
+- A hamburger button in the **top-left** of a sandbox app title bar opens the version list with timestamps, source, size, and Restore. Restoring updates the title and HTML and reloads the iframe.
+- The title bar now has **Download HTML** (saves the current source as `<title>.html`) and **Delete** (two-click confirmation, removes the app and its history).
+- The desktop has an **Import HTML** icon. It accepts a local `.html` file, validates it like `create_html_app`, creates a sandbox app with the filename as its title, and opens it. Invalid files show a short error toast.
+- Verified: imported `import-test.html`, downloaded it (correct filename/content), restored versions, and deleted it (app/window/history gone). Tests/lint/build pass.
+
 The chat-jobs/streaming experiment remains on local branch `wip/chat-jobs-streaming` and is not part of `main`.

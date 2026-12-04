@@ -33,6 +33,7 @@ import {
   Square,
   Eye,
   EyeOff,
+  Upload,
   type LucideIcon,
 } from 'lucide-react';
 import ChatPanel from '../ChatPanel';
@@ -69,7 +70,13 @@ import {
   type CharacterCollection,
   type CharacterConfig,
 } from '@/lib/characterManager';
-import { getSandboxApps, loadSandboxApps, subscribeSandboxApps } from '@/lib/sandboxApps';
+import {
+  createSandboxApp,
+  getSandboxApps,
+  loadSandboxApps,
+  subscribeSandboxApps,
+} from '@/lib/sandboxApps';
+import { validateHtml } from '@/lib/htmlAppTools';
 import styles from './index.module.scss';
 
 function useWindows() {
@@ -198,6 +205,22 @@ const Shell: React.FC = () => {
       ].filter((app) => !activeCharacter.disabled_apps?.includes(String(app.appId))),
     [sandboxApps, activeCharacter],
   );
+
+  const htmlImportRef = useRef<HTMLInputElement>(null);
+  const [htmlImportError, setHtmlImportError] = useState<string | null>(null);
+  const handleHtmlImport = useCallback(async (file: File) => {
+    const html = await file.text();
+    const invalid = validateHtml(html);
+    if (invalid) {
+      setHtmlImportError(invalid.replace(/^error:\s*/, ''));
+      window.setTimeout(() => setHtmlImportError(null), 4000);
+      return;
+    }
+    setHtmlImportError(null);
+    const title = file.name.replace(/\.html?$/i, '').trim() || 'Imported HTML App';
+    const app = createSandboxApp(title, html, undefined, 'import');
+    openWindow(app.appId);
+  }, []);
 
   const themeVars = useMemo(() => themeToCssVars(activeTheme), [activeTheme]);
   const appIconById = useMemo(
@@ -426,7 +449,38 @@ const Shell: React.FC = () => {
               <span className={styles.iconLabel}>{app.displayName}</span>
             </button>
           ))}
+          <button
+            className={styles.appIcon}
+            data-testid="import-html-app"
+            onClick={() => htmlImportRef.current?.click()}
+            title="Import an HTML app"
+          >
+            <div
+              className={styles.iconCircle}
+              style={{ background: '#f59e0b22', borderColor: '#f59e0b44' }}
+            >
+              <Upload size={24} color="#f59e0b" />
+            </div>
+            <span className={styles.iconLabel}>Import HTML</span>
+          </button>
+          <input
+            ref={htmlImportRef}
+            type="file"
+            accept=".html,text/html"
+            hidden
+            data-testid="import-html-input"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) void handleHtmlImport(file);
+              e.target.value = '';
+            }}
+          />
         </div>
+        {htmlImportError && (
+          <div className={styles.importError} data-testid="import-html-error">
+            {htmlImportError}
+          </div>
+        )}
       </div>
 
       {/* App windows */}

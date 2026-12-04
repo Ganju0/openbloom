@@ -1,15 +1,34 @@
-import React, { useEffect, useRef, useCallback, useState, lazy, Suspense } from 'react';
-import { X, Minus, Square } from 'lucide-react';
+import React, {
+  useEffect,
+  useRef,
+  useCallback,
+  useState,
+  lazy,
+  Suspense,
+  useSyncExternalStore,
+} from 'react';
+import { X, Minus, Square, Menu, Download, Trash2 } from 'lucide-react';
 import {
   type WindowState,
   closeWindow,
   focusWindow,
   minimizeWindow,
   moveWindow,
+  renameWindow,
   resizeWindow,
 } from '@/lib/windowManager';
 import { getSourceDirToAppId } from '@/lib/appRegistry';
-import { getSandboxApp } from '@/lib/sandboxApps';
+import {
+  deleteSandboxApp,
+  getSandboxApps,
+  subscribeSandboxApps,
+  updateSandboxApp,
+} from '@/lib/sandboxApps';
+import {
+  deleteHtmlAppHistory,
+  loadHtmlAppHistory,
+  type HtmlAppVersion,
+} from '@/lib/htmlAppHistory';
 import { SANDBOX_BRIDGE } from '@/lib/sandboxBridge';
 import { useIsMobile } from '@/lib/useIsMobile';
 import { reportUserOsAction } from '@/lib/vibeContainerMock';
@@ -35,9 +54,71 @@ interface Props {
 
 const AppWindow: React.FC<Props> = ({ win }) => {
   const iframeRef = useRef<HTMLIFrameElement>(null);
-  const sandboxApp = getSandboxApp(win.appId);
+  const sandboxApps = useSyncExternalStore(subscribeSandboxApps, getSandboxApps);
+  const sandboxApp = sandboxApps.find((app) => app.appId === win.appId);
   const isMobile = useIsMobile();
   const [generating, setGenerating] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [history, setHistory] = useState<HtmlAppVersion[]>([]);
+  const [deleteArmed, setDeleteArmed] = useState(false);
+  const deleteTimerRef = useRef<number | null>(null);
+
+  const toggleHistory = useCallback(async () => {
+    if (historyOpen) {
+      setHistoryOpen(false);
+      return;
+    }
+    setHistoryOpen(true);
+    setHistoryLoading(true);
+    const all = await loadHtmlAppHistory();
+    setHistory(all[String(win.appId)] ?? []);
+    setHistoryLoading(false);
+  }, [historyOpen, win.appId]);
+
+  const restoreVersion = useCallback(
+    (version: HtmlAppVersion) => {
+      updateSandboxApp(win.appId, { title: version.title, html: version.html }, 'restore');
+      renameWindow(win.appId, version.title);
+      setHistoryOpen(false);
+    },
+    [win.appId],
+  );
+
+  const downloadApp = useCallback(() => {
+    if (!sandboxApp) return;
+    const blob = new Blob([sandboxApp.html], { type: 'text/html' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `${(sandboxApp.title || 'app').replace(/[^\w.-]+/g, '_')}.html`;
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, [sandboxApp]);
+
+  const deleteApp = useCallback(() => {
+    if (!sandboxApp) return;
+    if (!deleteArmed) {
+      setDeleteArmed(true);
+      if (deleteTimerRef.current) window.clearTimeout(deleteTimerRef.current);
+      deleteTimerRef.current = window.setTimeout(() => setDeleteArmed(false), 3000);
+      return;
+    }
+    if (deleteTimerRef.current) window.clearTimeout(deleteTimerRef.current);
+    deleteSandboxApp(win.appId);
+    void deleteHtmlAppHistory(win.appId);
+    closeWindow(win.appId);
+  }, [deleteArmed, sandboxApp, win.appId]);
+
+  useEffect(
+    () => () => {
+      if (deleteTimerRef.current) window.clearTimeout(deleteTimerRef.current);
+    },
+    [],
+  );
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -162,7 +243,20 @@ const AppWindow: React.FC<Props> = ({ win }) => {
       onMouseDown={() => focusWindow(win.appId)}
     >
       <div className={styles.titleBar} onMouseDown={handleMouseDown}>
-        <span className={styles.title}>{win.title}</span>
+        <div className={styles.titleLeft}>
+          {sandboxApp && (
+            <button
+              className={styles.menuBtn}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={() => void toggleHistory()}
+              title="Version history"
+              data-testid={`html-app-history-${win.appId}`}
+            >
+              <Menu size={14} />
+            </button>
+          )}
+          <span className={styles.title}>{win.title}</span>
+        </div>
         <div className={styles.actions}>
           {isMobile && generating && (
             <button
@@ -173,6 +267,28 @@ const AppWindow: React.FC<Props> = ({ win }) => {
             >
               <Square size={12} />
             </button>
+          )}
+          {sandboxApp && (
+            <>
+              <button
+                className={styles.actionBtn}
+                onClick={downloadApp}
+                title="Download HTML"
+                data-testid={`html-app-download-${win.appId}`}
+              >
+                <Download size={12} />
+              </button>
+              <button
+                className={`${styles.actionBtn} ${styles.deleteBtn} ${
+                  deleteArmed ? styles.deleteArmed : ''
+                }`}
+                onClick={deleteApp}
+                title={deleteArmed ? 'Click again to delete' : 'Delete app'}
+                data-testid={`html-app-delete-${win.appId}`}
+              >
+                <Trash2 size={12} />
+              </button>
+            </>
           )}
           <button
             className={styles.actionBtn}
@@ -212,6 +328,52 @@ const AppWindow: React.FC<Props> = ({ win }) => {
           )}
         </div>
       </div>
+      {historyOpen && sandboxApp && (
+        <div className={styles.historyPanel}>
+          <div className={styles.historyHeader}>
+            <span>Versions</span>
+            <button
+              className={styles.historyClose}
+              onClick={() => setHistoryOpen(false)}
+              title="Close"
+            >
+              <X size={12} />
+            </button>
+          </div>
+          <div className={styles.historyList}>
+            {historyLoading ? (
+              <div className={styles.historyEmpty}>Loading…</div>
+            ) : history.length === 0 ? (
+              <div className={styles.historyEmpty}>
+                No versions yet. Edit the app to create one.
+              </div>
+            ) : (
+              history.map((version, index) => (
+                <div key={version.id} className={styles.historyItem}>
+                  <div className={styles.historyInfo}>
+                    <div className={styles.historyTitle}>
+                      {version.title}
+                      {index === 0 ? ' (current)' : ''}
+                    </div>
+                    <div className={styles.historyMeta}>
+                      {new Date(version.timestamp).toLocaleString()} ·{' '}
+                      {version.source === 'ai' ? 'AI edit' : version.source} ·{' '}
+                      {Math.max(1, Math.round(version.html.length / 1024))} KB
+                    </div>
+                  </div>
+                  <button
+                    className={styles.historyRestore}
+                    disabled={index === 0}
+                    onClick={() => restoreVersion(version)}
+                  >
+                    Restore
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
       {!isMobile && <div className={styles.resizeHandle} onMouseDown={handleResizeMouseDown} />}
     </div>
   );

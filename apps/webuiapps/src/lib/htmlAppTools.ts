@@ -13,7 +13,7 @@ const UPDATE_TOOL = 'update_html_app';
 const HTML_TOOL_NAMES = new Set([CREATE_TOOL, LIST_TOOL, READ_TOOL, UPDATE_TOOL]);
 const MAX_HTML = 300_000;
 
-function validateHtml(html: string): string | null {
+export function validateHtml(html: string): string | null {
   if (!html.trim()) return 'error: html is empty';
   if (html.length > MAX_HTML) {
     return `error: html is too large (${html.length} bytes, max ${MAX_HTML})`;
@@ -155,10 +155,14 @@ export async function executeHtmlAppTool(
       const invalid = validateHtml(html);
       if (invalid) return invalid;
     }
-    const updated = updateSandboxApp(appId, {
-      ...(title ? { title } : {}),
-      ...(html !== undefined ? { html } : {}),
-    });
+    const updated = updateSandboxApp(
+      appId,
+      {
+        ...(title ? { title } : {}),
+        ...(html !== undefined ? { html } : {}),
+      },
+      'ai',
+    );
     if (!updated) return 'error: could not update app';
     if (title) renameWindow(appId, updated.title);
     return `success: updated "${updated.title}" (appId ${appId})`;
