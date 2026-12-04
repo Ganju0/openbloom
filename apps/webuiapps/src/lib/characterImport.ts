@@ -40,13 +40,23 @@ async function saveCardImage(file: File): Promise<string> {
     headers: { 'Content-Type': mime },
     body: bytes,
   });
-  if (!res.ok) throw new Error(`card save failed (${res.status})`);
+  if (!res.ok) {
+    let detail = '';
+    try {
+      detail = (await res.text()).slice(0, 160);
+    } catch {
+      // ignore response body errors
+    }
+    throw new Error(`card image save failed (${res.status}${detail ? `: ${detail}` : ''})`);
+  }
   return `/api/session-data?path=${encodeURIComponent(stablePath)}`;
 }
 
 export interface ImportedCharacter {
   collection: CharacterCollection;
   character: CharacterConfig;
+  /** Set when the character imported but the card image could not be stored. */
+  warning?: string;
 }
 
 export async function importCharacterCard(file: File): Promise<ImportedCharacter> {
@@ -54,7 +64,15 @@ export async function importCharacterCard(file: File): Promise<ImportedCharacter
   if (result.status === 'error') throw new Error(result.message);
 
   const isImage = file.type.startsWith('image/') || /\.png$/i.test(file.name);
-  const cardUrl = isImage ? await saveCardImage(file) : '';
+  let cardUrl = '';
+  let warning: string | undefined;
+  if (isImage) {
+    try {
+      cardUrl = await saveCardImage(file);
+    } catch (err) {
+      warning = err instanceof Error ? err.message : String(err);
+    }
+  }
   let palette;
   if (cardUrl) {
     try {
@@ -98,5 +116,5 @@ export async function importCharacterCard(file: File): Promise<ImportedCharacter
   };
   await saveCharacterCollection(collection);
   window.dispatchEvent(new CustomEvent('openroom-character-changed', { detail: collection }));
-  return { collection, character };
+  return { collection, character, warning };
 }

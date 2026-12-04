@@ -1779,6 +1779,7 @@ reply — no mocks, no page errors.
 
 - Added **Characters** as app 21 (`/characters`, source `Characters`) with a desktop/mobile icon. The app embeds the existing `CharacterPanel`; the floating `+` now opens this app, and the old Shell upload modal was removed.
 - Card import moved to `lib/characterImport.ts`: PNG/CharX cards create a character, save the card image, derive a palette, and dispatch `openroom-character-changed`.
+- If the card-image upload fails, the character still imports without an image and the app shows a warning with the server status/body. Extraction failures remain hard errors.
 - Character cards now import `data.tags` (array or comma string). The editor has a **Tags** field; the list shows clickable tag chips and a search box matching name, gender, description, and tags.
 - The shared panel styles use `--cc-*` theme variables, so Characters and Mod panels follow the active theme. Removed the duplicate inner close button; the app window is the only close. List action is **Select** (saves and closes); editor action is **Save** (persists) with **Back** to discard.
 - Verified: imported `audrey-card.png` and a tagged test card; tag search and chips; Catppuccin Latte panel colors; Select closed the app and changed the active character. Tests/lint/build pass.

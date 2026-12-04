@@ -742,6 +742,16 @@
   font-size: 12px;
 }
 
+.importWarning {
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(var(--cc-warning-rgb, 250, 204, 21), 0.12);
+  color: var(--cc-warning, #facc15);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 .checkboxRow {
   display: flex;
   align-items: flex-start;

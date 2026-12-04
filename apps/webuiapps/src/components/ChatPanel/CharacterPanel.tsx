@@ -46,6 +46,7 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
   const [draft, setDraft] = useState<CharacterConfig | null>(null);
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
+  const [importWarning, setImportWarning] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -84,11 +85,17 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
   const handleImport = async (file: File) => {
     setImporting(true);
     setImportError(null);
+    setImportWarning(null);
     try {
       const imported = await importCharacterCard(file);
       setCol(imported.collection);
       setDraft(null);
-      setEditingId(imported.character.id);
+      if (imported.warning) {
+        setImportWarning(`Character imported without its card image. ${imported.warning}`);
+        setEditingId(null);
+      } else {
+        setEditingId(imported.character.id);
+      }
     } catch (err) {
       setImportError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -174,6 +181,7 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
         )}
 
         <div className={styles.panelBody}>
+          {importWarning && <div className={styles.importWarning}>{importWarning}</div>}
           {importError && <div className={styles.importError}>{importError}</div>}
           <div className={styles.searchWrap}>
             <Search size={14} className={styles.searchIcon} />
