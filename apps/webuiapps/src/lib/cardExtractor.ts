@@ -84,6 +84,7 @@ export interface CharacterInfo {
   alternateGreetings: string[];
   personality: string;
   scenario: string;
+  tags: string[];
 }
 
 export interface Manifest {
@@ -1000,6 +1001,16 @@ export async function extractCard(file: File): Promise<ExtractResult> {
 
     // Extract character info from card
     const cardData = (card['data'] || {}) as Record<string, unknown>;
+    const rawTags = cardData['tags'];
+    const tags = (
+      Array.isArray(rawTags)
+        ? rawTags.filter((tag): tag is string => typeof tag === 'string')
+        : typeof rawTags === 'string'
+          ? rawTags.split(',')
+          : []
+    )
+      .map((tag) => tag.trim())
+      .filter(Boolean);
     const character: CharacterInfo = {
       name: (cardData['name'] as string) || '',
       description: (cardData['description'] as string) || '',
@@ -1007,6 +1018,7 @@ export async function extractCard(file: File): Promise<ExtractResult> {
       alternateGreetings: (cardData['alternate_greetings'] as string[]) || [],
       personality: (cardData['personality'] as string) || '',
       scenario: (cardData['scenario'] as string) || '',
+      tags,
     };
 
     const manifest: Manifest = {

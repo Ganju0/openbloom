@@ -48,6 +48,8 @@ export interface CharacterConfig {
   desktop_instructions?: string;
   /** SillyTavern starting messages: first message + alternate greetings. */
   greetings?: string[];
+  /** Freeform labels imported from the card or added by the user. */
+  tags?: string[];
   /** Whether the avatar may play emotion clips or must stay on the card image. */
   avatar_mode?: 'card' | 'animated';
   /** Mobile chat transparency, 0 (opaque scrim) to 100 (fully transparent). */

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Plus, Trash2, Check, Upload } from 'lucide-react';
+import { X, Plus, Trash2, Check, Upload, Search } from 'lucide-react';
 import {
   type CharacterConfig,
   type CharacterCollection,
@@ -30,6 +30,7 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -39,6 +40,15 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
   const characters = getCharacterList(col);
   const activeId = col.activeId;
   const editing = editingId ? col.items[editingId] : null;
+  const query = search.trim().toLowerCase();
+  const filteredCharacters = query
+    ? characters.filter((char) =>
+        [char.character_name, char.character_gender_desc, char.character_desc, ...(char.tags ?? [])]
+          .join(' ')
+          .toLowerCase()
+          .includes(query),
+      )
+    : characters;
 
   const handleSelect = (id: string) => {
     setCol({ ...col, activeId: id });
@@ -122,8 +132,21 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
 
         <div className={styles.panelBody}>
           {importError && <div className={styles.importError}>{importError}</div>}
+          <div className={styles.searchWrap}>
+            <Search size={14} className={styles.searchIcon} />
+            <input
+              className={styles.searchInput}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search characters or tags"
+              data-testid="character-search"
+            />
+          </div>
           <div className={styles.listView}>
-            {characters.map((char) => (
+            {filteredCharacters.length === 0 && (
+              <div className={styles.emptyList}>No characters match “{search.trim()}”.</div>
+            )}
+            {filteredCharacters.map((char) => (
               <div
                 key={char.id}
                 className={`${styles.listItem} ${char.id === activeId ? styles.listItemActive : ''}`}
@@ -141,6 +164,26 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
                   <div className={styles.listItemDesc}>
                     {char.character_gender_desc || 'No gender set'}
                   </div>
+                  {char.tags && char.tags.length > 0 && (
+                    <div className={styles.tagRow}>
+                      {char.tags.slice(0, 4).map((tag) => (
+                        <button
+                          key={tag}
+                          className={styles.tagChip}
+                          title={tag}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSearch(tag);
+                          }}
+                        >
+                          {tag}
+                        </button>
+                      ))}
+                      {char.tags.length > 4 && (
+                        <span className={styles.tagMore}>+{char.tags.length - 4}</span>
+                      )}
+                    </div>
+                  )}
                 </div>
                 <div className={styles.listItemActions}>
                   {char.id === activeId && (
@@ -223,6 +266,7 @@ const CharacterEditor: React.FC<{
 }> = ({ character, onSave, onClose, embedded = false }) => {
   const [name, setName] = useState(character.character_name);
   const [gender, setGender] = useState(character.character_gender_desc);
+  const [tagsText, setTagsText] = useState((character.tags ?? []).join(', '));
   const [desc, setDesc] = useState(character.character_desc);
   const [desktopInstructions, setDesktopInstructions] = useState(
     character.desktop_instructions || '',
@@ -330,6 +374,14 @@ const CharacterEditor: React.FC<{
       character_name: name.trim() || 'Unnamed',
       character_gender_desc: gender.trim(),
       character_desc: desc.trim(),
+      tags: Array.from(
+        new Set(
+          tagsText
+            .split(',')
+            .map((tag) => tag.trim())
+            .filter(Boolean),
+        ),
+      ),
       desktop_instructions: desktopInstructions.trim() || undefined,
       greetings: greetingsText
         .split(/\n\s*---\s*\n/)
@@ -391,6 +443,17 @@ const CharacterEditor: React.FC<{
               value={gender}
               onChange={(e) => setGender(e.target.value)}
               placeholder="female / male / non-binary / ..."
+            />
+          </div>
+
+          <div className={styles.field}>
+            <label className={styles.label}>Tags</label>
+            <input
+              className={styles.input}
+              value={tagsText}
+              onChange={(e) => setTagsText(e.target.value)}
+              placeholder="fantasy, romance, adventure"
+              data-testid="character-tags"
             />
           </div>
 

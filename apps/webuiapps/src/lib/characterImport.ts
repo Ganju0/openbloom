@@ -78,6 +78,7 @@ export async function importCharacterCard(file: File): Promise<ImportedCharacter
     greetings: [info.firstMessage, ...(info.alternateGreetings ?? [])]
       .map((g) => g?.trim())
       .filter((g): g is string => !!g),
+    tags: info.tags,
     avatar_mode: 'card',
     character_emotion_list: [...CHARACTER_EMOTION_LIST],
     character_meta_info: cardUrl
