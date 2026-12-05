@@ -199,6 +199,16 @@ const APP_STATIC_REGISTRY: AppStaticDef[] = [
     defaultSize: { width: 920, height: 620 },
   },
   {
+    appId: 23,
+    appName: 'doom',
+    route: '/doom',
+    displayName: 'Doom',
+    sourceDir: 'Doom',
+    icon: 'Gamepad2',
+    color: '#b8461e',
+    defaultSize: { width: 960, height: 720 },
+  },
+  {
     appId: 17,
     appName: 'animationstudio',
     route: '/animationstudio',

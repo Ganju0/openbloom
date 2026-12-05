@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Freedoom</title>
+  <style>
+    :root { color-scheme: dark; }
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    body { font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; color: #e6e6e6; }
+    #stage { position: relative; width: 100%; height: 100%; background: #000; overflow: hidden; }
+    #canvas { display: block; width: 100%; height: 100%; background: #000; outline: none; image-rendering: pixelated; }
+    #cover { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; pointer-events: none; background: radial-gradient(ellipse at center, rgba(80, 20, 12, 0.45), rgba(0, 0, 0, 0.92)); }
+    #cover h1 { margin: 0; font-size: clamp(36px, 9vw, 84px); letter-spacing: 0.08em; color: #f0b35a; text-shadow: 0 0 30px rgba(240, 179, 90, 0.35); }
+    #cover p { margin: 8px 0 0; color: #9a9a9a; font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; }
+    #stage.running #cover { display: none; }
+    #toolbar { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 7px 9px; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 8px; background: rgba(0, 0, 0, 0.72); backdrop-filter: blur(6px); }
+    #play, #capture, #copy-address { border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 6px; background: #b8461e; color: #fff; padding: 7px 12px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+    #play:disabled { opacity: 0.5; cursor: wait; }
+    #play:hover:not(:disabled), #capture:hover, #copy-address:hover { filter: brightness(1.12); }
+    #status { font-size: 11px; color: #b8b8b8; max-width: 42vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #status.error { color: #ff8a94; }
+    #storage { position: absolute; left: 10px; bottom: 8px; font-size: 10px; color: #7e7e7e; }
+    #storage.error { color: #ff8a94; }
+    #mouse-prompt { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.58); cursor: pointer; }
+    #mouse-prompt[hidden], #browser-help[hidden], #log[hidden] { display: none !important; }
+    .prompt-card { width: min(380px, calc(100% - 32px)); padding: 18px; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 10px; background: rgba(20, 20, 20, 0.94); text-align: center; }
+    .prompt-card p { margin: 0 0 12px; font-size: 13px; line-height: 1.45; }
+    #mouse-hint { display: block; margin-top: 10px; font-size: 10px; color: #8e8e8e; }
+    #browser-help { margin-top: 14px; text-align: left; font-size: 11px; color: #aaa; }
+    #browser-help label { display: block; margin-bottom: 6px; }
+    #game-address { width: 100%; box-sizing: border-box; margin-bottom: 6px; padding: 6px; border: 1px solid #444; border-radius: 4px; background: #0b0b0b; color: #ddd; font-size: 11px; }
+    #log { position: absolute; left: 8px; right: 8px; bottom: 40px; max-height: 28%; margin: 0; padding: 8px; overflow: auto; border: 1px solid #333; border-radius: 6px; background: rgba(0, 0, 0, 0.85); color: #aaa; font: 10px/1.4 ui-monospace, monospace; white-space: pre-wrap; }
+    #stage.unlocked #canvas { cursor: pointer; }
+    @media (max-width: 560px) {
+      #toolbar { left: 8px; right: 8px; bottom: 8px; transform: none; }
+      #status { max-width: 40vw; }
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="canvas" width="960" height="720" tabindex="0" aria-label="Freedoom game screen"></canvas>
+    <div id="cover">
+      <div>
+        <h1>FREEDOOM</h1>
+        <p>Phase 2 · Chocolate Doom WebAssembly</p>
+      </div>
+    </div>
+    <div id="mouse-prompt" hidden>
+      <div class="prompt-card">
+        <p id="mouse-message" role="status">Click to capture the mouse and continue.</p>
+        <button id="capture">Resume</button>
+        <span id="mouse-hint">Esc releases the mouse</span>
+        <div id="browser-help" hidden>
+          <label for="game-address">Game address for a separate Chrome or Edge window</label>
+          <input id="game-address" readonly aria-label="Game address">
+          <button id="copy-address">Copy address</button>
+        </div>
+      </div>
+    </div>
+    <div id="toolbar">
+      <button id="play" disabled>Loading…</button>
+      <span id="status" role="status">Loading engine and levels…</span>
+    </div>
+    <span id="storage" role="status">Connecting saves…</span>
+    <pre id="log" hidden></pre>
+  </div>
+  <script src="doom.js" defer></script>
+  <script src="app.js" defer></script>
+</body>
+</html>

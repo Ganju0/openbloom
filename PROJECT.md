@@ -1894,3 +1894,10 @@ Rules:
 10. Palette constraint: `text`, `textMuted`, and `accent` must each reach 4.5:1 against `bg`, `bg-2`, and `surface`. When adding a theme, run that check before shipping it. Use `--cc-text-muted` for secondary text instead of low-opacity text.
 
 The chat-jobs/streaming experiment remains on local branch `wip/chat-jobs-streaming` and is not part of `main`.
+
+## 82. Work log — Doom app
+
+- Added a **Doom** app (appId 23) that loads the open-source Freedoom Phase 2 build of Chocolate Doom compiled to WebAssembly. It runs in a same-origin iframe inside an app window, so pointer lock, fullscreen, audio, and IndexedDB saves stay scoped to the game.
+- Vendored the static build under `public/vendor/freedoom/`: `doom.js`, `doom.wasm`, `doom.data` (Freedoom Phase 2), a game-only English shell, licenses, and the corresponding source. No network requests or CDN dependencies.
+- First load is about 31 MB. Controls: WASD move, mouse look, click/Ctrl fire, Space use, Shift run, 1–7 weapons, F2 save, F3 load, Esc menu/release mouse.
+- Verified: app opens, Play starts the engine, pointer lock engages inside the iframe, save status reaches IndexedDB, and the shell reloads cleanly. Build/lint/tests pass.

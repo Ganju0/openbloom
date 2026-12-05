@@ -32,6 +32,7 @@ import {
   Users,
   Square,
   Folder,
+  Gamepad2,
   Eye,
   EyeOff,
   Upload,
@@ -103,6 +104,7 @@ const ICON_MAP: Record<string, LucideIcon> = {
   Terminal,
   Users,
   Folder,
+  Gamepad2,
 };
 
 const SETTINGS_APP_ID = 18;
