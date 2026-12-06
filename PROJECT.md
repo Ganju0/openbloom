@@ -309,10 +309,10 @@ P6 — Smaller
 
 ## 1. What this fork is trying to be
 
-1. **A llama-swap control app on the desktop.** A normal OpenRoom app (`src/pages/Backend/`)
-   that lists models, loads/unloads/restarts them, streams logs/activity/in-flight requests,
-   edits per-model request params, and edits a model's router config entry as text. Plus
-   agent-callable actions for the same.
+1. **An optional llama-swap control app on the desktop (hidden by default).** A normal OpenRoom app (`src/pages/Backend/`)
+   that lists models, loads/unloads/restarts them, streams logs/activity/in-flight requests, and
+   edits per-model request params (stored in OpenBloom's own `models/*.json` and merged on the fly —
+   never touching the host's `llama-swap` YAML config file). Plus agent-callable actions for the same.
 2. **Background app codegen driven by a swappable harness.** The default is `pi`
    (`@earendil-works/pi-coding-agent`, an npm package — **not** klp, which is a separate
    feature-rich side harness), running against local models through llama-swap. The
@@ -1893,7 +1893,23 @@ Rules:
 9. Check at least `catppuccin-latte` and `solarized-light` as well as the default dark theme. Verify the app root, panels, inputs, modals, hover states, and status colors, not just the chat panel.
 10. Palette constraint: `text`, `textMuted`, and `accent` must each reach 4.5:1 against `bg`, `bg-2`, and `surface`. When adding a theme, run that check before shipping it. Use `--cc-text-muted` for secondary text instead of low-opacity text.
 
-The chat-jobs/streaming experiment remains on local branch `wip/chat-jobs-streaming` and is not part of `main`.
+## 81. Work log — Durable server jobs, HTML app persistence, multi-user hosting, and cleanup
+
+- **Durable server-side streaming & background jobs (`serverJobs.mjs`, `serverMedia.mjs`, `serverJobsClient.ts`):**
+  - Chat replies stream with real `stream: true` (OpenAI + Anthropic, CRLF-safe, live `respond_to_user` + live thinking streaming) and commit directly to disk on the server so mobile tab sleep or closing the browser never interrupts generation.
+  - Non-UI chat tools (`create_html_app`, `update_html_app`, `list_html_apps`, `read_html_app`, `file_*`, `save_memory`, `show_canvas`, `generate_image`, `edit_image`) execute directly on the server; client-only UI tools (`app_action`, `list_apps`, `finish_target`) bridge when a tab is attached and fall back cleanly when offline.
+  - Image Studio and Animation Studio (MiniMax H3) now submit background server jobs that survive tab closes and re-attach on reopen.
+  - Removed the superseded local `wip/chat-jobs-streaming` experiment branch.
+- **Persistent HTML vibe apps (`sandboxBridge.ts`, `sandboxStorage.ts`, `/api/html-app-storage`):**
+  - Sandboxed HTML apps now get a persistent per-app `localStorage` shim cached locally and synced per user to the host (`<userDataDir>/html-app-storage/<appId>.json`), plus loosened playground iframe flags (`allow-downloads`, `allow-popups`, `allow-popups-to-escape-sandbox`, `clipboard-write`, `fullscreen`) while keeping `allow-same-origin` off.
+- **Default-hidden admin apps & seamless opt-in multi-user (`dataStore.mjs`, `authServer.mjs`):**
+  - Backend (15) and Terminal (20) are hidden by default (`hiddenByDefault`, `adminOnly`); solo dev mode (`./dev.sh`, default Quick Start) stays single-user with zero extra UI clutter.
+  - Compiled hosting mode (`./start.sh`) unlocks opt-in multi-user accounts with auto-created isolated folders (`OPENROOM_DATA_DIR/users/<username>/`), per-guest Files sandbox, 500 MB default guest storage quota (`OPENROOM_GUEST_QUOTA_MB`), optional shared LLM/Image endpoint with secret redaction, guest SSRF protection, admin-only Terminal/Backend/codegen locks, and login rate limiting.
+- **Mobile chat & thinking UX polish:**
+  - Fixed mobile keyboard dismiss whiteout and fullscreen scroll overflow using `interactive-widget=resizes-content`, dark root overflow locking, and live `window.visualViewport` sizing.
+  - Removed the duplicate lightning bolt button; header **Brain** icon now toggles inference thinking ON/OFF, and tapping a thinking block expands only that individual block.
+- **Removed host `llama-swap` YAML config editing subsystem:**
+  - Deleted `/api/config/*`, `LLAMA_SWAP_CONFIG`, and the Backend Config tab; all per-model overrides live cleanly as on-the-fly request params in `models/*.json`.
 
 ## 82. Work log — Doom app
 
@@ -1901,3 +1917,72 @@ The chat-jobs/streaming experiment remains on local branch `wip/chat-jobs-stream
 - Vendored the static build under `public/vendor/freedoom/`: `doom.js`, `doom.wasm`, `doom.data` (Freedoom Phase 2), a game-only English shell, licenses, and the corresponding source. No network requests or CDN dependencies.
 - First load is about 31 MB. Controls: WASD move, mouse look, click/Ctrl fire, Space use, Shift run, 1–7 weapons, F2 save, F3 load, Esc menu/release mouse.
 - Verified: app opens, Play starts the engine, pointer lock engages inside the iframe, save status reaches IndexedDB, and the shell reloads cleanly. Build/lint/tests pass.
+
+## 83. Work log — Mobile slider bar, desktop floating chat, notifications, live video wallpaper & yt-dlp (2026-12-05)
+
+- **Mobile keyboard & chat slider overhaul:**
+  - Hides bottom nav bar deterministically on editable input focus + `visualViewport` baseline tracking (fixing `interactive-widget=resizes-content` Android Chrome detection).
+  - Replaced floating mobile dock bar with an always-on slim single-row chat bar (`47px`, square borders) flush above `.mobileNav`, with `[☰] [status dot] [active model]` left, centered dock controls (`Stop`, `Reset`, `Chat mode`, `Immersion`), and `[+] [🧠]` right.
+  - Added two-stage flick physics (light flick up -> ~34% minimal partial height; longer flick / second flick up -> full screen; flick down -> collapsed) and preserved partial height when opening the mobile keyboard.
+  - Replaced character name in chat header with active model name; removed header Download & Minimize buttons and moved Export into the Chats menu.
+- **Desktop floating translucent chat, dock clock/notifications, & window tiling:**
+  - Desktop chat is now an inset floating rounded translucent card (`12px` inset, `16px` radius, backdrop blur) with a left-edge width resize handle and draggable header that snaps back to default right-docked width/position.
+  - Added a live time/date pill in the desktop dock that morphs into typing status / clickable 1-line notifications + unread badge when desktop chat is closed.
+  - Added desktop tiling layout modes (`Floating`, `2 Columns`, `3 Columns`, `2 Rows`, `4 Grid`) in `windowManager.ts` / `Shell`.
+- **Full-bleed live video wallpaper & self-managed `yt-dlp`:**
+  - Removed the Live Wallpaper dock button; any video wallpaper (`.mp4`/`.webm`/`.mov`/`.ogg`/`.m4v`) now plays automatically full-bleed with an **"Allowed to play background audio"** toggle on the Character Card editor (off by default) and `loop` vs auto-revert on end.
+  - Added `ytdlpManager.mjs` (self-managed `<OPENROOM_DATA_DIR>/bin/yt-dlp` + `250 MB` LRU cache + Range streaming at `/api/yt/*`) and `search_video` / `set_video_wallpaper` tools.
+- **Proxy bug fix:**
+  - Fixed `/api/llm-proxy` and `/api/comfy` premature `AbortError` (`502`) caused by listening on `req.on('close')` instead of `res.on('close')` in Node 22; live model discovery against `llama-swap` (`:8888`) verified (43 models).
+
+## 84. Active Staged Roadmap — Patch Fixes + SillyTavern / Open WebUI Alignment
+
+Designed to avoid data-model lock-in or rework across stages (referenced against local `refs/sillytavern` and `refs/open-webui`):
+
+### Stage 1 — Patch-Notes Bugfixes & Shell Polish (fast stabilization pass)
+- Fix `yt-dlp` clip download reliability (fallback to single-file muxed MP4 when `ffmpeg` is absent; surface stderr cleanly).
+- Fix mobile toast firing on initial tab open for already-seen messages; give mobile notifications a fixed balanced semi-translucent glass opacity.
+- Desktop dock stays centered on screen and only nudges left when the open chat panel would actually overlap it.
+- Desktop window tiling switches to **drag-into-zone** snapping (windows open floating so desktop icons aren't covered; dragging into a layout zone snaps them cleanly) + full OS window edge resizing (left, right, bottom, bottom-left, bottom-right).
+- Auto-expanding chat composer `<textarea>` (desktop & mobile) instead of 1-line scrollbar.
+- Theme-matched scrollbars and number-input spinners globally; Settings -> Apps list fills full pane height.
+- HTML app prompt checklist update (guard canvas dimensions before resize, wrap game loops in `try/catch`, avoid NaN draws).
+- Backend (`llama-swap`) touch-ups: auto-select model on Run/Load; universal always-visible router log stream.
+- Clean separation of solo/admin mode vs multi-user hosting UI; local loopback terminal enabled by default with explicit remote-access warning.
+- Stage 1.5 polish: removed legacy stray floating Characters shortcut beside desktop dock (`.addBtn`); added `"Full"` 1-zone tiling layout filling the available tiling space; added UI font selector in Settings -> Appearance (`uiFonts.ts`) with curated free open-source fonts (including Japanese neo-grotesk picks M PLUS 1p, Zen Kaku Gothic New, Noto Sans JP) plus Custom/Installed font-family input.
+
+### Stage 2 — Mobile Immersion, Glass Navbar & Unified Chat Architecture (DONE — 2026-12-05)
+- **Custom font uploads & terminal hint:** `/api/fonts` supports uploading `.otf` / `.ttf` / `.woff2` / `.woff` fonts synced across devices via `@font-face` + `/api/fonts/prefs`; remote Terminal Access settings now explicitly instruct opening `http://localhost:<port>` on the host PC.
+- **YouTube instant 1080p stream proxy + Video Library:** `ytdlpManager.mjs` resolves direct 1080p full-length streams at `/api/yt/stream/<token>.mp4` (Range proxy or zero-reencode `ffmpeg -c copy` fragmented MP4) plus persistent `<userDataDir>/videos/` library (`/api/yt/library`, `list_video_library`, `save_to_library`) with live `video_state` progress bars in chat.
+- **Single-source-of-truth message & branch data model** (SillyTavern-aligned, Open WebUI multi-model ready):
+  - Every message editable/deletable/branchable at any time (updating both display & LLM history); real chat **branches** (`parentChatId`, `branchPointMessageId`, `Branch` badge) in reworked **Chats & Branches** manager with search; `SwipeVariant` carries `modelId`; per-chat System Prompt override & SillyTavern Author's Note (with configurable depth).
+- **Mobile Glass Navbar, Left-Edge Drawers & Immersion Mode:**
+  - 3-button glass `.mobileNav`: **Recents · Home · Stop**.
+  - **Productivity (Non-Immersion) Mode:** Swipeable left-side Apps drawer open by default (with compact Immersion / Reset scene / Reactivity strip), swipeable left to clear the character portrait/future Live2D view and pullable back from the left edge.
+  - **Immersion Mode:** All desktop app icons hidden; chat sits at the bottom (~52dvh, draggable top fade edge) fading smoothly into full transparency; swiping right from the left edge (upper half) slides out a vertical glass Quick Dock (`Immersion · Reset scene · Reactivity`).
+  - **Non-immersion top bar:** Minimal clickable **Model switcher** + **token counter** (hidden when collapsed).
+  - **Composer flanking controls (SillyTavern style):** Left `☰` hamburger menu (`Thinking`, `Chats & branches`, `New chat`, `Correction / Guided gen…`, `System prompt & Author's note…`); Right `⚙` Settings gear.
+- **Chat Bubble & Message Actions Overhaul (desktop & mobile):**
+  - Grouped circular avatar + author name on first bubble of each speaker run; inline expandable `"Thinking"` / live `"Thinking…"` inside assistant bubbles; top-right `⋯` expanding horizontally into icon actions (`Regenerate`, `Edit`, `Copy`, `Branch`, `Delete`, `Continue` [fixed raw text completion with system prompt & chat-only fallback], `Correction / Guided Generation`), plus repeatable `"Actions taken"` inside bubbles.
+- **Stage 2.6 Mobile Polish (DONE — 2026-12-06):**
+  - Symmetrical 5-button glass `.mobileNav`: **Recents · Close App · Home · Chat · Stop** (Home centered; Chat raises/lowers chat in both regular & immersion modes; Stop in dark crimson `#c9343c`).
+  - Slim collapsed glass chat strip (`~28–35px`) above `.mobileNav` in both modes; removed left/right side edge pill handles and immersion top dots; swiping left-to-right anywhere closes the Right Quick Dock.
+  - Right Quick Dock & Wallpaper/Scene Menu upgrades: re-iconed Reset to **Wallpaper** (`Image`), added video wallpaper media controls (**Play/Pause, Skip -15s / +15s, Mute/Unmute, Volume 0–100%**) and **Delete** buttons for Recent Wallpapers & Saved Video Library items.
+  - Compact glass **Chats & Branches** popup (replacing full-screen takeover) + **Switch model** entry inside the composer `☰` hamburger menu.
+
+### Stage 3 — User Personas (Tab inside Characters App) (DONE — 2026-12-06)
+- Added a **Personas** tab inside the **Characters** vibe app (`PersonasTab.tsx`, `personaManager.ts`, `/api/personas`): create/edit/delete user personas (name, avatar upload/URL, description, default persona, per-character lock).
+- Injects active persona (`{{user}}` + description) into prompts and displays persona avatar + name on user chat bubbles.
+
+### Stage 4 — Model Manager & Custom Models Vibe App + Text Completion & Per-Backend Samplers (DONE — 2026-12-06)
+- Standalone **Models / Model Manager** vibe app (`appId: 24`, `/models`, `src/pages/Models/`, `src/lib/modelRegistry.ts`, `/api/models-config`):
+  - Open WebUI-style **multi-API connection manager**: add/edit/test/enable/delete multiple API backends (`llama.cpp` / `llama-swap`, `TabbyAPI`, `vLLM`, `OpenAI`, `Anthropic`, `OpenRouter`, `Custom`) and discover **all models across every enabled API simultaneously** in one searchable list.
+  - Create/edit/duplicate/delete named **Custom Models** wrapping any discovered base model (with API bound automatically from the model selection), custom system prompt, per-backend sampler preset (replacing broken `adaptive_p` with `adaptive_target` + `adaptive_decay` and auto-migrating legacy values), and SillyTavern-style **Text Completion mode** (ChatML, Llama 3, Gemma, Mistral, DeepSeek, Alpaca, and Raw instruct templates, custom stop strings, and streaming `/v1/completions` in `serverJobs.mjs`).
+  - All LLM provider/API settings removed from Global Settings; **Settings** (`appId: 18`) is now a dedicated desktop/mobile vibe app for Apps, Fonts/UI, Image Gen, and System/Terminal, while the composer `⚙` gear opens floating glass **Appearance** & **Samplers** popups (docked at top of screen in Immersion Mode).
+
+### Stage 5 — Final Mobile/Desktop Layout, Chat Manager Tree, Lorebooks, Multi-Model Compare & Interactive Live2D Stage (DONE — 2026-12-06)
+- **Final Mobile & Desktop Layout:** Removed left/right edge swipe drawers; mobile non-immersion shows a fixed-height scrollable app pane in the bottom half (unobstructed character top half); mobile Immersion hides desktop icons and turns **Recents** into a centered floating glass card (`Apps` scrollable grid · `Immersion / Wallpaper / Music / Reactivity` quick controls · `Recent apps` bars), with `Music` opening a compact glass media pane; desktop apps constrained to a scrollable left 1/3 column; mobile `Home` minimizes apps and collapses chat; fixed Immersion bubble blur by removing the `mask-image` backdrop-root isolator; removed `⋯` bubble popup in favor of left-aligned bottom inline actions (`Edit, Copy, Branch, Delete, Continue`), spacious two-field Edit Message glass popup (`Reasoning` + `Message`), Character Name + Token Count header, and SillyTavern-style `x/y` horizontal swipe-to-regenerate.
+- **Chat Manager & Per-Message Telemetry (`appId: 25`, `/chats`, `src/pages/Chats/`):** Interactive branching tree, cumulative token history bar chart, and per-message telemetry inspector (`modelId`, `backend`, `completionMode`, `promptTokens`, `completionTokens`, `durationMs`, exact `samplers` snapshot).
+- **Lorebooks Vibe App (`appId: 26`, `/lorebooks`, `lorebookManager.ts`, `/api/lorebooks`):** SillyTavern-compatible World Info with global & character-linked books, primary/secondary keys, selective logic, regex, constant entries, insertion position/depth, scan depth, token budget, and ST JSON import/export wired into prompt assembly.
+- **Multi-Model Compare (Open WebUI style):** Select 2+ models/custom models in non-immersion chat to fan out in parallel side-by-side compare columns and commit the winner while preserving alternates as swipes.
+- **Interactive Live2D Cubism 4 Stage + DeepSeek-chan (`Live2DStage/`, `live2dManager.ts`, `deepseekWhaleCharacter.ts`, `/api/live2d`):** Self-hosted vendored PixiJS 6 + Cubism 4 Core + `pixi-live2d-display` runtime serving both local non-commercial DeepSeek Whale models (`whale-girl-live2d` `c_0120` and `deepseek-chan-live2d` `大肥鱼`) with automatic expression/motion injection, global pointer gaze tracking, direct headpat/body-tap reactions, app-window & chat-activity awareness, streaming lip-sync, and live model/expression controls.

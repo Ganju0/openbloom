@@ -1,7 +1,7 @@
 /**
- * Multiple chats per session (character × mod).
+ * Multiple chats and branches per session (character × mod).
  * Stored alongside the legacy single chat:
- *   {session}/chat/chats.json      index
+ *   {session}/chat/chats.json      index (chats + branches)
  *   {session}/chat/{chatId}.json   snapshot
  *   {session}/chat/chat.json       legacy (migrated on first use)
  */
@@ -15,6 +15,10 @@ export interface ChatEntry {
   title: string;
   createdAt: number;
   updatedAt: number;
+  /** Parent chat ID if this chat was branched from another chat. */
+  parentChatId?: string;
+  /** Message ID where the branch occurred. */
+  branchPointMessageId?: string;
 }
 
 function apiUrl(sessionPath: string, file: string): string {
@@ -93,6 +97,7 @@ export async function saveChatSnapshot(
   chatId: string,
   data: ChatHistoryData,
   title?: string,
+  branchMeta?: { parentChatId?: string; branchPointMessageId?: string },
 ): Promise<ChatEntry | null> {
   try {
     await fetch(apiUrl(sessionPath, `${chatId}.json`), {
@@ -104,6 +109,11 @@ export async function saveChatSnapshot(
     const existing = index.find((e) => e.id === chatId);
     const now = Date.now();
     const derived = titleFrom(data);
+    const parentChatId = branchMeta?.parentChatId ?? data.parentChatId ?? existing?.parentChatId;
+    const branchPointMessageId =
+      branchMeta?.branchPointMessageId ??
+      data.branchPointMessageId ??
+      existing?.branchPointMessageId;
     const entry: ChatEntry = {
       id: chatId,
       title:
@@ -113,6 +123,8 @@ export async function saveChatSnapshot(
           : derived),
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
+      ...(parentChatId ? { parentChatId } : {}),
+      ...(branchPointMessageId ? { branchPointMessageId } : {}),
     };
     const next = [entry, ...index.filter((e) => e.id !== chatId)].sort(
       (a, b) => b.updatedAt - a.updatedAt,

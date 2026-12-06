@@ -35,7 +35,21 @@ export async function saveCharacterImage(
 ): Promise<string> {
   const base64 = await fileToBase64(file);
   const mime = file.type || 'image/png';
-  const ext = mime.includes('jpeg') ? 'jpg' : mime.includes('webp') ? 'webp' : 'png';
+  const ext = mime.includes('mp4')
+    ? 'mp4'
+    : mime.includes('webm')
+      ? 'webm'
+      : mime.includes('quicktime')
+        ? 'mov'
+        : mime.includes('ogg')
+          ? 'ogg'
+          : mime.includes('gif')
+            ? 'gif'
+            : mime.includes('jpeg')
+              ? 'jpg'
+              : mime.includes('webp')
+                ? 'webp'
+                : 'png';
   const name = `${prefix}-${Date.now()}.${ext}`;
   const stablePath = `_characters/assets/apps/${folder}/${name}`;
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));

@@ -1,5 +1,6 @@
 import React, {
   useEffect,
+  useMemo,
   useRef,
   useCallback,
   useState,
@@ -15,7 +16,7 @@ import {
   minimizeWindow,
   moveWindow,
   renameWindow,
-  resizeWindow,
+  setWindowRect,
 } from '@/lib/windowManager';
 import { getSourceDirToAppId } from '@/lib/appRegistry';
 import {
@@ -30,7 +31,14 @@ import {
   loadHtmlAppHistory,
   type HtmlAppVersion,
 } from '@/lib/htmlAppHistory';
-import { SANDBOX_BRIDGE } from '@/lib/sandboxBridge';
+import { buildSandboxBridge } from '@/lib/sandboxBridge';
+import {
+  applySandboxStorageOp,
+  deleteSandboxStorage,
+  flushSandboxStorage,
+  loadSandboxStorageSync,
+  syncSandboxStorageFromHost,
+} from '@/lib/sandboxStorage';
 import { useIsMobile } from '@/lib/useIsMobile';
 import { reportUserOsAction } from '@/lib/vibeContainerMock';
 import styles from './index.module.scss';
@@ -63,6 +71,32 @@ const AppWindow: React.FC<Props> = ({ win }) => {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [history, setHistory] = useState<HtmlAppVersion[]>([]);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [sandboxStorageInit, setSandboxStorageInit] = useState<Record<string, string>>(() =>
+    sandboxApp ? loadSandboxStorageSync(win.appId) : {},
+  );
+  const hasWrittenStorageRef = useRef(false);
+
+  const sandboxSrcDoc = useMemo(
+    () => (sandboxApp ? buildSandboxBridge(sandboxStorageInit) + sandboxApp.html : ''),
+    [sandboxApp, sandboxStorageInit],
+  );
+
+  // Pull latest cross-device storage from the host when opening an HTML app.
+  useEffect(() => {
+    if (!sandboxApp) return undefined;
+    let cancelled = false;
+    hasWrittenStorageRef.current = false;
+    setSandboxStorageInit(loadSandboxStorageSync(win.appId));
+    void syncSandboxStorageFromHost(win.appId).then(({ data, changed }) => {
+      if (!cancelled && changed && !hasWrittenStorageRef.current) {
+        setSandboxStorageInit(data);
+      }
+    });
+    return () => {
+      cancelled = true;
+      flushSandboxStorage(win.appId);
+    };
+  }, [sandboxApp?.appId, win.appId]);
 
   const toggleHistory = useCallback(async () => {
     if (historyOpen) {
@@ -121,6 +155,7 @@ const AppWindow: React.FC<Props> = ({ win }) => {
   const confirmDeleteApp = useCallback(() => {
     deleteSandboxApp(win.appId);
     void deleteHtmlAppHistory(win.appId);
+    void deleteSandboxStorage(win.appId);
     closeWindow(win.appId);
   }, [win.appId]);
 
@@ -136,8 +171,21 @@ const AppWindow: React.FC<Props> = ({ win }) => {
     if (!sandboxApp) return undefined;
     const handler = (e: MessageEvent) => {
       if (e.source !== iframeRef.current?.contentWindow) return;
-      const data = e.data as { type?: string; event?: string; payload?: unknown } | null;
-      if (!data || data.type !== 'openroom:emit') return;
+      const data = e.data as {
+        type?: string;
+        event?: string;
+        payload?: unknown;
+        op?: string;
+        key?: string;
+        value?: string;
+      } | null;
+      if (!data) return;
+      if (data.type === 'openroom:storage') {
+        hasWrittenStorageRef.current = true;
+        applySandboxStorageOp(win.appId, data);
+        return;
+      }
+      if (data.type !== 'openroom:emit') return;
       window.dispatchEvent(
         new CustomEvent('openroom-sandbox-event', {
           detail: { appId: win.appId, event: String(data.event || ''), payload: data.payload },
@@ -151,40 +199,65 @@ const AppWindow: React.FC<Props> = ({ win }) => {
   const dragRef = useRef<{ startX: number; startY: number; winX: number; winY: number } | null>(
     null,
   );
-  const resizeRef = useRef<{ startX: number; startY: number; winW: number; winH: number } | null>(
-    null,
-  );
+  const resizeRef = useRef<{
+    edge: 'left' | 'right' | 'bottom' | 'bottom-left' | 'bottom-right';
+    startX: number;
+    startY: number;
+    winX: number;
+    winY: number;
+    winW: number;
+    winH: number;
+  } | null>(null);
 
-  const handleResizeMouseDown = useCallback(
-    (e: React.MouseEvent) => {
-      if (isMobile) return;
-      e.stopPropagation();
-      e.preventDefault();
-      focusWindow(win.appId);
-      resizeRef.current = {
-        startX: e.clientX,
-        startY: e.clientY,
-        winW: win.width,
-        winH: win.height,
-      };
+  const startResize = useCallback(
+    (edge: 'left' | 'right' | 'bottom' | 'bottom-left' | 'bottom-right') =>
+      (e: React.MouseEvent) => {
+        if (isMobile) return;
+        e.stopPropagation();
+        e.preventDefault();
+        focusWindow(win.appId);
+        resizeRef.current = {
+          edge,
+          startX: e.clientX,
+          startY: e.clientY,
+          winX: win.x,
+          winY: win.y,
+          winW: win.width,
+          winH: win.height,
+        };
 
-      const handleMouseMove = (ev: MouseEvent) => {
-        if (!resizeRef.current) return;
-        const dx = ev.clientX - resizeRef.current.startX;
-        const dy = ev.clientY - resizeRef.current.startY;
-        resizeWindow(win.appId, resizeRef.current.winW + dx, resizeRef.current.winH + dy);
-      };
+        const handleMouseMove = (ev: MouseEvent) => {
+          const r = resizeRef.current;
+          if (!r) return;
+          const dx = ev.clientX - r.startX;
+          const dy = ev.clientY - r.startY;
+          let nextX = r.winX;
+          let nextW = r.winW;
+          let nextH = r.winH;
 
-      const handleMouseUp = () => {
-        resizeRef.current = null;
-        document.removeEventListener('mousemove', handleMouseMove);
-        document.removeEventListener('mouseup', handleMouseUp);
-      };
+          if (r.edge === 'right' || r.edge === 'bottom-right') {
+            nextW = Math.max(300, r.winW + dx);
+          }
+          if (r.edge === 'left' || r.edge === 'bottom-left') {
+            nextW = Math.max(300, r.winW - dx);
+            nextX = r.winX + (r.winW - nextW);
+          }
+          if (r.edge === 'bottom' || r.edge === 'bottom-left' || r.edge === 'bottom-right') {
+            nextH = Math.max(200, r.winH + dy);
+          }
+          setWindowRect(win.appId, { x: nextX, y: r.winY, width: nextW, height: nextH }, null);
+        };
 
-      document.addEventListener('mousemove', handleMouseMove);
-      document.addEventListener('mouseup', handleMouseUp);
-    },
-    [isMobile, win.appId, win.width, win.height],
+        const handleMouseUp = () => {
+          resizeRef.current = null;
+          document.removeEventListener('mousemove', handleMouseMove);
+          document.removeEventListener('mouseup', handleMouseUp);
+        };
+
+        document.addEventListener('mousemove', handleMouseMove);
+        document.addEventListener('mouseup', handleMouseUp);
+      },
+    [isMobile, win.appId, win.x, win.y, win.width, win.height],
   );
 
   const handleMouseDown = useCallback(
@@ -193,6 +266,7 @@ const AppWindow: React.FC<Props> = ({ win }) => {
         focusWindow(win.appId);
         return;
       }
+      if ((e.target as HTMLElement).closest('button')) return;
       focusWindow(win.appId);
       dragRef.current = {
         startX: e.clientX,
@@ -200,18 +274,45 @@ const AppWindow: React.FC<Props> = ({ win }) => {
         winX: win.x,
         winY: win.y,
       };
+      let dragged = false;
 
       const handleMouseMove = (ev: MouseEvent) => {
         if (!dragRef.current) return;
         const dx = ev.clientX - dragRef.current.startX;
         const dy = ev.clientY - dragRef.current.startY;
+        if (!dragged && Math.hypot(dx, dy) >= 5) dragged = true;
         moveWindow(win.appId, dragRef.current.winX + dx, dragRef.current.winY + dy);
+        if (dragged) {
+          window.dispatchEvent(
+            new CustomEvent('openroom-window-drag', {
+              detail: {
+                phase: 'move',
+                appId: win.appId,
+                clientX: ev.clientX,
+                clientY: ev.clientY,
+              },
+            }),
+          );
+        }
       };
 
-      const handleMouseUp = () => {
+      const handleMouseUp = (ev: MouseEvent) => {
+        const wasDragged = dragged;
         dragRef.current = null;
         document.removeEventListener('mousemove', handleMouseMove);
         document.removeEventListener('mouseup', handleMouseUp);
+        if (wasDragged) {
+          window.dispatchEvent(
+            new CustomEvent('openroom-window-drag', {
+              detail: {
+                phase: 'end',
+                appId: win.appId,
+                clientX: ev.clientX,
+                clientY: ev.clientY,
+              },
+            }),
+          );
+        }
       };
 
       document.addEventListener('mousemove', handleMouseMove);
@@ -233,7 +334,7 @@ const AppWindow: React.FC<Props> = ({ win }) => {
               left: 0,
               top: 0,
               width: '100vw',
-              height: 'calc(100dvh - 56px)',
+              height: 'calc(100dvh - var(--mobile-bottom-inset, 110px))',
             }
           : {
               left: win.x,
@@ -292,6 +393,7 @@ const AppWindow: React.FC<Props> = ({ win }) => {
           <button
             className={`${styles.actionBtn} ${styles.closeBtn}`}
             onClick={() => {
+              if (sandboxApp) flushSandboxStorage(win.appId);
               closeWindow(win.appId);
               reportUserOsAction('CLOSE_APP', { app_id: String(win.appId) });
             }}
@@ -308,8 +410,9 @@ const AppWindow: React.FC<Props> = ({ win }) => {
             <iframe
               ref={iframeRef}
               title={sandboxApp.title}
-              srcDoc={SANDBOX_BRIDGE + sandboxApp.html}
-              sandbox="allow-scripts allow-forms allow-modals allow-pointer-lock"
+              srcDoc={sandboxSrcDoc}
+              sandbox="allow-scripts allow-forms allow-modals allow-pointer-lock allow-downloads allow-popups allow-popups-to-escape-sandbox"
+              allow="clipboard-write; fullscreen"
               style={{ width: '100%', height: '100%', border: 'none', background: '#fff' }}
               data-testid={`sandbox-frame-${win.appId}`}
             />
@@ -423,7 +526,35 @@ const AppWindow: React.FC<Props> = ({ win }) => {
           </div>
         </div>
       )}
-      {!isMobile && <div className={styles.resizeHandle} onMouseDown={handleResizeMouseDown} />}
+      {!isMobile && (
+        <>
+          <div
+            className={styles.resizeLeft}
+            onMouseDown={startResize('left')}
+            data-testid={`window-resize-left-${win.appId}`}
+          />
+          <div
+            className={styles.resizeRight}
+            onMouseDown={startResize('right')}
+            data-testid={`window-resize-right-${win.appId}`}
+          />
+          <div
+            className={styles.resizeBottom}
+            onMouseDown={startResize('bottom')}
+            data-testid={`window-resize-bottom-${win.appId}`}
+          />
+          <div
+            className={styles.resizeBottomLeft}
+            onMouseDown={startResize('bottom-left')}
+            data-testid={`window-resize-bl-${win.appId}`}
+          />
+          <div
+            className={styles.resizeHandle}
+            onMouseDown={startResize('bottom-right')}
+            data-testid={`window-resize-br-${win.appId}`}
+          />
+        </>
+      )}
     </div>
   );
 };

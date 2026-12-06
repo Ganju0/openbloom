@@ -16,9 +16,6 @@ import {
   unloadAll,
   loadModel,
   restartModel,
-  fetchConfigInfo,
-  fetchConfigModel,
-  saveConfigModel,
   fetchLogsSnapshot,
   streamEvents,
   type LlamaSwapEvent,
@@ -233,36 +230,6 @@ describe('restartModel()', () => {
     globalThis.fetch = mockFetch as unknown as typeof fetch;
 
     await expect(restartModel('m1')).resolves.toBeUndefined();
-  });
-});
-
-describe('config routes', () => {
-  it('fetches config info', async () => {
-    globalThis.fetch = vi
-      .fn()
-      .mockResolvedValueOnce(jsonResponse({ path: '/c.yaml', modelCount: 2, models: ['a', 'b'] }));
-    await expect(fetchConfigInfo()).resolves.toEqual({
-      path: '/c.yaml',
-      modelCount: 2,
-      models: ['a', 'b'],
-    });
-  });
-
-  it('fetches one model entry with an encoded id', async () => {
-    const mockFetch = vi.fn().mockResolvedValueOnce(jsonResponse({ entryText: '  a:' }));
-    globalThis.fetch = mockFetch;
-    await fetchConfigModel('a b');
-    expect(String(mockFetch.mock.calls[0][0])).toBe('/api/config/model?id=a%20b');
-  });
-
-  it('saves one model entry', async () => {
-    const mockFetch = vi.fn().mockResolvedValueOnce(jsonResponse({}));
-    globalThis.fetch = mockFetch;
-    await saveConfigModel('m1', '  m1:\n    cmd: x');
-    const [url, init] = mockFetch.mock.calls[0];
-    expect(url).toBe('/api/config/model');
-    expect(init?.method).toBe('POST');
-    expect(JSON.parse(String(init?.body))).toEqual({ id: 'm1', entryText: '  m1:\n    cmd: x' });
   });
 });
 

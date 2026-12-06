@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { initVibeApp, AppLifecycle } from '@gui/vibe-container';
 import {
   createAppFileApi,
@@ -8,11 +8,16 @@ import {
   type CharacterAppAction,
 } from '@/lib';
 import {
-  generateImage,
   getDefaultImageGenConfig,
   loadImageGenConfig,
   type ImageGenConfig,
 } from '@/lib/imageGenClient';
+import {
+  cancelServerJob,
+  fetchActiveJob,
+  followServerJob,
+  startImageJob,
+} from '@/lib/serverJobsClient';
 import { loadConfig } from '@/lib/llmClient';
 import * as idb from '@/lib/diskStorage';
 import { getSessionPath } from '@/lib/sessionPath';
@@ -59,6 +64,8 @@ const ImageStudio: React.FC = () => {
   const [cardImage, setCardImage] = useState<string | null>(null);
   const [cardBusy, setCardBusy] = useState(false);
   const [cardError, setCardError] = useState<string | null>(null);
+  const activeJobIdRef = useRef<string | null>(null);
+  const detachRef = useRef<AbortController | null>(null);
 
   const refreshGallery = useCallback(async () => {
     try {
@@ -95,6 +102,54 @@ const ImageStudio: React.FC = () => {
     }
   }, []);
 
+  const attachToImageJob = useCallback(
+    async (jobId: string) => {
+      if (activeJobIdRef.current === jobId) return;
+      detachRef.current?.abort();
+      const detach = new AbortController();
+      detachRef.current = detach;
+      activeJobIdRef.current = jobId;
+      setBusy(true);
+      setError(null);
+      setStatus('Generating…');
+      try {
+        const done = await followServerJob(
+          jobId,
+          {
+            onStatus: (stage) => setStatus(stage),
+          },
+          detach.signal,
+        );
+        if (done.status === 'done') {
+          const entry = done.result?.entry as StudioImage | undefined;
+          if (entry) {
+            setImages((prev) => [entry, ...prev.filter((i) => i.id !== entry.id)]);
+            window.dispatchEvent(new CustomEvent('openroom-gallery-updated'));
+          } else {
+            await refreshGallery();
+          }
+          setStatus('Image generated.');
+        } else if (done.status === 'cancelled') {
+          setStatus('Cancelled');
+        } else if (done.status === 'error') {
+          setError(done.error || 'Image generation failed.');
+          setStatus('');
+        }
+      } catch (e) {
+        if (!detach.signal.aborted) {
+          setError(e instanceof Error ? e.message : String(e));
+          setStatus('');
+        }
+      } finally {
+        if (activeJobIdRef.current === jobId) {
+          activeJobIdRef.current = null;
+          setBusy(false);
+        }
+      }
+    },
+    [refreshGallery],
+  );
+
   useEffect(() => {
     (async () => {
       const cfg = (await loadImageGenConfig()) ?? {
@@ -104,8 +159,15 @@ const ImageStudio: React.FC = () => {
       setImageCfg(cfg);
       setLlmCfg(await loadConfig());
       await refreshGallery();
+      const active = await fetchActiveJob({ kind: 'image', sessionPath: getSessionPath() });
+      if (active && active.status === 'running') {
+        void attachToImageJob(active.id);
+      }
     })();
-  }, [refreshGallery]);
+    return () => {
+      detachRef.current?.abort();
+    };
+  }, [refreshGallery, attachToImageJob]);
 
   // Live refresh when the chat agent generates an image elsewhere.
   useEffect(() => {
@@ -168,39 +230,27 @@ const ImageStudio: React.FC = () => {
     }
     setBusy(true);
     setError(null);
-    setStatus('Generating…');
+    setStatus('Submitting…');
     try {
-      const { base64, mimeType } = await generateImage(prompt.trim(), imageCfg);
-      const id = generateId();
-      let src = `data:${mimeType};base64,${base64}`;
-      const ext = mimeType.includes('jpeg') ? 'jpg' : mimeType.includes('webp') ? 'webp' : 'png';
-      const fileName = `${id}.${ext}`;
-      try {
-        await idb.putBinaryFile(`apps/imagestudio/data/images/${fileName}`, base64, mimeType);
-        const session = getSessionPath();
-        const full = session
-          ? `${session}/apps/imagestudio/data/images/${fileName}`
-          : `apps/imagestudio/data/images/${fileName}`;
-        src = `/api/session-data?path=${encodeURIComponent(full)}`;
-      } catch {
-        // keep the data URL fallback
-      }
-      const entry: StudioImage = {
-        id,
+      const { jobId } = await startImageJob({
+        sessionPath: getSessionPath(),
         prompt: prompt.trim(),
-        src,
-        createdAt: Date.now(),
-      };
-      await studioApi.writeFile(`${IMAGES_DIR}/${entry.id}.json`, entry);
-      setImages((prev) => [entry, ...prev]);
-      setStatus('Image generated.');
+        config: imageCfg,
+        imageId: generateId(),
+        subdir: 'imagestudio/data/images',
+      });
+      await attachToImageJob(jobId);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setStatus('');
-    } finally {
       setBusy(false);
     }
-  }, [prompt, busy, imageCfg]);
+  }, [prompt, busy, imageCfg, attachToImageJob]);
+
+  const handleCancelJob = useCallback(() => {
+    const id = activeJobIdRef.current;
+    if (id) void cancelServerJob(id);
+  }, []);
 
   const persistImageSrc = useCallback(async (entry: StudioImage): Promise<string> => {
     if (!entry.src.startsWith('data:')) return entry.src;
@@ -386,6 +436,15 @@ const ImageStudio: React.FC = () => {
               {busy ? <Loader2 size={14} className={styles.spin} /> : <Sparkles size={14} />}
               {busy ? 'Generating…' : 'Generate'}
             </button>
+            {busy && (
+              <button
+                className={styles.secondary}
+                onClick={handleCancelJob}
+                data-testid="studio-cancel"
+              >
+                Cancel
+              </button>
+            )}
             <span className={styles.hint}>Local ComfyUI · Krea 2</span>
           </div>
 

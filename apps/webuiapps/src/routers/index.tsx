@@ -16,6 +16,9 @@ const Chess = lazy(() => import('@/pages/Chess'));
 const EvidenceVault = lazy(() => import('@/pages/EvidenceVault'));
 const Settings = lazy(() => import('@/pages/Settings'));
 const Terminal = lazy(() => import('@/pages/Terminal'));
+const Models = lazy(() => import('@/pages/Models'));
+const Chats = lazy(() => import('@/pages/Chats'));
+const Lorebooks = lazy(() => import('@/pages/Lorebooks'));
 
 // All sub-pages should use lazy loading
 const routerList: RouteObject[] = [
@@ -96,6 +99,30 @@ const routerList: RouteObject[] = [
     element: (
       <React.Suspense>
         <Terminal />
+      </React.Suspense>
+    ),
+  },
+  {
+    path: '/models',
+    element: (
+      <React.Suspense>
+        <Models />
+      </React.Suspense>
+    ),
+  },
+  {
+    path: '/chats',
+    element: (
+      <React.Suspense>
+        <Chats />
+      </React.Suspense>
+    ),
+  },
+  {
+    path: '/lorebooks',
+    element: (
+      <React.Suspense>
+        <Lorebooks />
       </React.Suspense>
     ),
   },

@@ -23,7 +23,6 @@ import {
   Video,
   PanelTop,
   Terminal,
-  VideoOff,
   X,
   RotateCcw,
   Globe,
@@ -36,19 +35,41 @@ import {
   Eye,
   EyeOff,
   Upload,
+  Columns2,
+  SlidersHorizontal,
+  Volume2,
+  VolumeX,
+  Play,
+  Pause,
+  SkipBack,
+  SkipForward,
+  XSquare,
+  Trash2,
+  Cpu,
+  GitBranch,
+  BookMarked,
   type LucideIcon,
 } from 'lucide-react';
 import ChatPanel from '../ChatPanel';
 import AppWindow from '../AppWindow';
+import Live2DStage from '../Live2DStage';
 import {
   getWindows,
   subscribe,
   openWindow,
+  closeWindow,
   minimizeAllWindows,
   claimZIndex,
+  clearAllTileZones,
+  computeTilingZones,
+  reflowSnappedWindows,
+  setWindowRect,
+  tileOpenWindows,
+  type DesktopTilingMode,
 } from '@/lib/windowManager';
 import { useIsMobile } from '@/lib/useIsMobile';
-import { getDesktopApps } from '@/lib/appRegistry';
+import { getDesktopApps, isDesktopAppVisible } from '@/lib/appRegistry';
+import { fetchAuthStatus, isAdminStatus } from '@/lib/authClient';
 import { reportUserOsAction, onOSEvent } from '@/lib/vibeContainerMock';
 import { setReportUserActions } from '@/lib';
 import {
@@ -69,6 +90,7 @@ import {
   getActiveCharacter,
   loadCharacterCollection,
   loadCharacterCollectionSync,
+  saveCharacterCollection,
   type CharacterCollection,
   type CharacterConfig,
 } from '@/lib/characterManager';
@@ -105,11 +127,76 @@ const ICON_MAP: Record<string, LucideIcon> = {
   Users,
   Folder,
   Gamepad2,
+  Cpu,
+  Settings,
+  GitBranch,
+  BookMarked,
 };
 
 const SETTINGS_APP_ID = 18;
 const CANVAS_APP_ID = 19;
 const CHARACTERS_APP_ID = 21;
+const TILING_STORAGE_KEY = 'openroom-desktop-tiling';
+const IMMERSION_STORAGE_KEY = 'openroom-immersion';
+const MOBILE_CHAT_COLLAPSED_KEY = 'openroom-mobile-chat-collapsed';
+const OPEN_WINDOWS_STORAGE_KEY = 'openroom-open-windows';
+const RECENT_SCENES_STORAGE_KEY = 'openroom-recent-scenes';
+
+interface RecentSceneItem {
+  url: string;
+  label: string;
+  isVideo: boolean;
+  loop?: boolean;
+  at: number;
+}
+
+function loadBoolStorage(key: string, fallback: boolean): boolean {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === '1' || raw === 'true') return true;
+    if (raw === '0' || raw === 'false') return false;
+  } catch {
+    // ignore
+  }
+  return fallback;
+}
+
+function loadRecentScenes(): RecentSceneItem[] {
+  try {
+    const raw = localStorage.getItem(RECENT_SCENES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.slice(0, 12) : [];
+  } catch {
+    return [];
+  }
+}
+
+function labelFromSceneUrl(url: string, explicitTitle?: string): string {
+  if (explicitTitle?.trim()) return explicitTitle.trim().slice(0, 48);
+  try {
+    const u = new URL(url, 'http://localhost');
+    const last = decodeURIComponent(u.pathname.split('/').pop() || 'Scene');
+    return last.slice(0, 48);
+  } catch {
+    return 'Scene';
+  }
+}
+
+const TILING_OPTIONS: Array<{ id: DesktopTilingMode; label: string }> = [
+  { id: 'floating', label: 'Floating' },
+  { id: 'full', label: 'Full' },
+  { id: 'cols-2', label: '2 Columns' },
+  { id: 'cols-3', label: '3 Columns' },
+  { id: 'rows-2', label: '2 Rows' },
+  { id: 'grid-4', label: '4 Grid' },
+];
+
+function formatDockClock(date: Date): string {
+  const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const day = date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  return `${time} · ${day}`;
+}
 
 const DESKTOP_APPS = getDesktopApps().map((app) => ({
   ...app,
@@ -132,34 +219,104 @@ function parseWallpaperPosition(pos?: string): { x: number; y: number } {
 }
 
 function isVideoUrl(url: string): boolean {
+  const trimmed = (url || '').trim();
+  if (!trimmed) return false;
+  if (/^data:video\//i.test(trimmed)) return true;
+  const videoExt = /\.(mp4|webm|mov|ogg|m4v)$/;
   try {
-    const pathname = new URL(url).pathname.toLowerCase();
-    return /\.(mp4|webm|mov|ogg)$/.test(pathname);
-  } catch {
+    const base = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
+    const parsed = new URL(trimmed, base);
+    if (videoExt.test(parsed.pathname.toLowerCase())) return true;
+    const pathParam = parsed.searchParams.get('path');
+    if (pathParam && videoExt.test(pathParam.toLowerCase())) return true;
     return false;
+  } catch {
+    return /\.(mp4|webm|mov|ogg|m4v)(\?|#|$)/i.test(trimmed);
   }
 }
 
 const Shell: React.FC = () => {
-  const [chatOpen, setChatOpen] = useState(() => {
-    if (typeof window === 'undefined') return true;
-    return !window.matchMedia('(max-width: 820px)').matches;
-  });
+  const [chatOpen, setChatOpen] = useState(true);
+  const [immersion, setImmersion] = useState(() => loadBoolStorage(IMMERSION_STORAGE_KEY, false));
+  const [mobileChatCollapsed, setMobileChatCollapsed] = useState(() =>
+    loadBoolStorage(MOBILE_CHAT_COLLAPSED_KEY, !loadBoolStorage(IMMERSION_STORAGE_KEY, false)),
+  );
   const [showRecents, setShowRecents] = useState(false);
   const [recentsPosition, setRecentsPosition] = useState<{ left: number; bottom: number } | null>(
     null,
   );
   const recentsButtonRef = useRef<HTMLButtonElement>(null);
-  const [immersion, setImmersion] = useState(false);
+  const [showImmersionAppearance, setShowImmersionAppearance] = useState(false);
+  const [showSceneMenu, setShowSceneMenu] = useState(false);
+  const [showMediaPane, setShowMediaPane] = useState(false);
+  const [recentScenes, setRecentScenes] = useState<RecentSceneItem[]>(() => loadRecentScenes());
+  const [libraryVideos, setLibraryVideos] = useState<
+    Array<{ id: string; fileName?: string; title: string; url: string }>
+  >([]);
+  const [wallpaperMuted, setWallpaperMuted] = useState(true);
+  const [wallpaperPaused, setWallpaperPaused] = useState(false);
+  const [wallpaperVolume, setWallpaperVolume] = useState(0.8);
+  const [activeEmotion, setActiveEmotion] = useState<string>('default');
+  const [stableViewportH, setStableViewportH] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerHeight : 800,
+  );
+  const mobileSwipeRef = useRef<{
+    startX: number;
+    startY: number;
+    lastY: number;
+    axis: 'none' | 'x' | 'y';
+  } | null>(null);
   const [activeCharacter, setActiveCharacter] = useState<CharacterConfig>(() =>
     getActiveCharacter(loadCharacterCollectionSync() ?? DEFAULT_COLLECTION),
   );
   const isMobile = useIsMobile();
   const [reportEnabled, setReportEnabled] = useState(true);
-  const [liveWallpaper, setLiveWallpaper] = useState(false);
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const [wallpaper, setWallpaper] = useState(DEFAULT_WALLPAPER);
+  const [wallpaperLoop, setWallpaperLoop] = useState(true);
   const [characterWallpaper, setCharacterWallpaper] = useState(DEFAULT_WALLPAPER);
+  const [tilingMode, setTilingMode] = useState<DesktopTilingMode>(() => {
+    try {
+      const saved = localStorage.getItem(TILING_STORAGE_KEY);
+      if (
+        saved === 'floating' ||
+        saved === 'full' ||
+        saved === 'cols-2' ||
+        saved === 'cols-3' ||
+        saved === 'rows-2' ||
+        saved === 'grid-4'
+      ) {
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+    return 'floating';
+  });
+  const [showTilingMenu, setShowTilingMenu] = useState(false);
+  const [desktopChatLayout, setDesktopChatLayout] = useState({
+    open: true,
+    docked: true,
+    width: 360,
+  });
+  const [clockLabel, setClockLabel] = useState(() => formatDockClock(new Date()));
+  const [chatActivity, setChatActivity] = useState<{
+    generating: boolean;
+    characterName: string;
+  }>({ generating: false, characterName: '' });
+  const [desktopUnread, setDesktopUnread] = useState(false);
+  const [desktopNotify, setDesktopNotify] = useState<{
+    id: string;
+    characterName: string;
+    text: string;
+  } | null>(null);
+  const desktopNotifyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bottomBarRef = useRef<HTMLDivElement>(null);
+  const [dockShiftLeft, setDockShiftLeft] = useState(0);
+  const [dragZonesPreview, setDragZonesPreview] = useState<{
+    zones: Array<{ x: number; y: number; width: number; height: number }>;
+    hoverIndex: number | null;
+  } | null>(null);
   const [wallpaperFit, setWallpaperFit] = useState<'cover' | 'contain'>('cover');
   const [wallpaperX, setWallpaperX] = useState(50);
   const [wallpaperY, setWallpaperY] = useState(50);
@@ -168,18 +325,273 @@ const Shell: React.FC = () => {
   const activeCharIdRef = useRef<string | null>(null);
   const lastCharWallpaperRef = useRef<string | null>(null);
   const [chatZIndex, setChatZIndex] = useState(() => claimZIndex());
-  const [pipPos, setPipPos] = useState<{ x: number; y: number } | null>(null);
-  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(
-    null,
-  );
-  const pipRef = useRef<HTMLDivElement>(null);
-  const barRef = useRef<HTMLDivElement>(null);
   const windows = useWindows();
+  // Persist immersion, mobile chat collapsed, mobile apps open, and open windows across reloads/sleep.
+  useEffect(() => {
+    try {
+      localStorage.setItem(IMMERSION_STORAGE_KEY, immersion ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [immersion]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(MOBILE_CHAT_COLLAPSED_KEY, mobileChatCollapsed ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [mobileChatCollapsed]);
+
+  // Allow ChatPanel's Appearance gear to pop open the top-of-screen glass pane in Immersion Mode
+  useEffect(() => {
+    const handler = () => setShowImmersionAppearance((v) => !v);
+    window.addEventListener('openroom-open-immersion-appearance', handler);
+    return () => window.removeEventListener('openroom-open-immersion-appearance', handler);
+  }, []);
+
+  // Restore open non-minimized app windows once on initial boot.
+  const restoredWindowsRef = useRef(false);
+  useEffect(() => {
+    if (restoredWindowsRef.current) return;
+    restoredWindowsRef.current = true;
+    try {
+      const raw = localStorage.getItem(OPEN_WINDOWS_STORAGE_KEY);
+      if (!raw) return;
+      const ids = JSON.parse(raw);
+      if (Array.isArray(ids)) {
+        for (const id of ids) {
+          if (typeof id === 'number' && Number.isFinite(id)) openWindow(id);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      const visibleIds = windows.filter((w) => !w.minimized).map((w) => w.appId);
+      localStorage.setItem(OPEN_WINDOWS_STORAGE_KEY, JSON.stringify(visibleIds));
+    } catch {
+      // ignore
+    }
+  }, [windows]);
+
+  // Home button: minimize open apps, collapse chat, close overlays -> back to desktop & app list!
   const handleMobileHome = useCallback(() => {
     minimizeAllWindows();
-    setChatOpen(false);
+    setChatOpen(true);
+    setMobileChatCollapsed(true);
     setShowRecents(false);
+    setShowSceneMenu(false);
+    setShowMediaPane(false);
+    setShowImmersionAppearance(false);
   }, []);
+
+  const handleToggleImmersion = useCallback(() => {
+    setImmersion((prev) => {
+      const next = !prev;
+      if (isMobile) {
+        setShowRecents(false);
+        setShowMediaPane(false);
+        setShowImmersionAppearance(false);
+        if (next) {
+          minimizeAllWindows();
+          setMobileChatCollapsed(false);
+        }
+      }
+      return next;
+    });
+  }, [isMobile]);
+
+  const updateActiveCharacterAppearance = useCallback((patch: Partial<CharacterConfig>) => {
+    const col = loadCharacterCollectionSync() ?? DEFAULT_COLLECTION;
+    const active = col.items[col.activeId];
+    if (!active) return;
+    const updated: CharacterCollection = {
+      ...col,
+      items: { ...col.items, [active.id]: { ...active, ...patch } },
+    };
+    setActiveCharacter({ ...active, ...patch });
+    void saveCharacterCollection(updated);
+    window.dispatchEvent(new CustomEvent('openroom-character-changed', { detail: updated }));
+  }, []);
+
+  // Sync volume & play/pause to the live background <video>
+  useEffect(() => {
+    const v = wallpaperVideoRef.current;
+    if (!v) return;
+    v.volume = Math.max(0, Math.min(1, wallpaperVolume));
+  }, [wallpaperVolume, wallpaper]);
+
+  const toggleWallpaperPlayPause = useCallback(() => {
+    const v = wallpaperVideoRef.current;
+    if (!v) return;
+    if (v.paused) {
+      v.play().catch(() => {});
+      setWallpaperPaused(false);
+    } else {
+      v.pause();
+      setWallpaperPaused(true);
+    }
+  }, []);
+
+  const seekWallpaperBy = useCallback((deltaSec: number) => {
+    const v = wallpaperVideoRef.current;
+    if (!v || !Number.isFinite(v.currentTime)) return;
+    const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : Infinity;
+    v.currentTime = Math.max(0, Math.min(dur, v.currentTime + deltaSec));
+  }, []);
+
+  const removeRecentScene = useCallback((url: string) => {
+    setRecentScenes((prev) => {
+      const next = prev.filter((item) => item.url !== url);
+      try {
+        localStorage.setItem(RECENT_SCENES_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const removeLibraryVideo = useCallback(async (fileName: string) => {
+    try {
+      await fetch(`/api/yt/library/media/${encodeURIComponent(fileName)}`, { method: 'DELETE' });
+    } catch {
+      // ignore
+    }
+    setLibraryVideos((prev) => prev.filter((v) => v.fileName !== fileName));
+  }, []);
+
+  const handleCloseTopApp = useCallback(() => {
+    const visibleWins = windows.filter((w) => !w.minimized);
+    if (visibleWins.length === 0) return;
+    const top = visibleWins.reduce((a, b) => (b.zIndex > a.zIndex ? b : a), visibleWins[0]);
+    closeWindow(top.appId);
+  }, [windows]);
+
+  const openSceneMenu = useCallback(() => {
+    setShowSceneMenu((prev) => {
+      const opening = !prev;
+      if (opening) {
+        fetch('/api/yt/library')
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data) => {
+            if (Array.isArray(data?.items)) {
+              setLibraryVideos(
+                data.items.map(
+                  (it: { id: string; fileName?: string; title: string; url: string }) => ({
+                    id: it.id,
+                    fileName: it.fileName,
+                    title: it.title,
+                    url: it.url,
+                  }),
+                ),
+              );
+            }
+          })
+          .catch(() => {});
+      }
+      return opening;
+    });
+  }, []);
+
+  const applySceneWallpaper = useCallback((url: string, loop = true, label?: string) => {
+    setWallpaper(url);
+    setWallpaperLoop(loop);
+    setShowSceneMenu(false);
+    setRecentScenes((prev) => {
+      const entry: RecentSceneItem = {
+        url,
+        label: labelFromSceneUrl(url, label),
+        isVideo: isVideoUrl(url),
+        loop,
+        at: Date.now(),
+      };
+      const next = [entry, ...prev.filter((item) => item.url !== url)].slice(0, 12);
+      try {
+        localStorage.setItem(RECENT_SCENES_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    idb
+      .putTextFilesByJSON({
+        files: [
+          {
+            path: '/wallpaper',
+            name: 'state.json',
+            content: JSON.stringify({ selected_wallpaper: url }),
+          },
+        ],
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleDesktopPointerDown = useCallback(
+    (e: React.PointerEvent) => {
+      if (!isMobile) return;
+      const hasVisibleApp = windows.some((w) => !w.minimized);
+      if (hasVisibleApp) return;
+      mobileSwipeRef.current = {
+        startX: e.clientX,
+        startY: e.clientY,
+        lastY: e.clientY,
+        axis: 'none',
+      };
+    },
+    [isMobile, windows],
+  );
+
+  const handleDesktopPointerMove = useCallback(
+    (e: React.PointerEvent) => {
+      const drag = mobileSwipeRef.current;
+      if (!drag) return;
+      const dx = e.clientX - drag.startX;
+      const dy = e.clientY - drag.startY;
+      if (drag.axis === 'none') {
+        if (Math.abs(dx) < 16 && Math.abs(dy) < 16) return;
+        drag.axis = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
+      }
+
+      if (drag.axis === 'y') {
+        const deltaStep = drag.lastY - e.clientY;
+        drag.lastY = e.clientY;
+        if (immersion) {
+          // Dragging vertically anywhere above immersion chat smoothly adjusts immersion height!
+          window.dispatchEvent(
+            new CustomEvent('openroom-immersion-drag-delta', { detail: { deltaPx: deltaStep } }),
+          );
+        } else if (dy < -46) {
+          // Swipe up anywhere on regular desktop -> raise/maximize chat!
+          mobileSwipeRef.current = null;
+          setMobileChatCollapsed(false);
+          window.dispatchEvent(new Event('openroom-mobile-swipe-up-chat'));
+        }
+      }
+    },
+    [immersion],
+  );
+
+  const handleDesktopPointerUp = useCallback(() => {
+    mobileSwipeRef.current = null;
+  }, []);
+
+  const handleMobileCollapsedChange = useCallback((collapsed: boolean) => {
+    setMobileChatCollapsed(collapsed);
+    if (!collapsed) {
+      setChatZIndex(claimZIndex());
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isMobile) {
+      setChatOpen(true);
+    }
+  }, [isMobile]);
 
   const positionRecents = useCallback(() => {
     const rect = recentsButtonRef.current?.getBoundingClientRect();
@@ -204,11 +616,123 @@ const Shell: React.FC = () => {
     return () => window.removeEventListener('resize', onResize);
   }, [positionRecents, showRecents]);
 
-  const bringChatToFront = useCallback(() => {
-    setShowRecents(false);
-    setChatOpen(true);
-    setChatZIndex(claimZIndex());
+  const [isAdmin, setIsAdmin] = useState(true);
+  const [mobileKeyboardOpen, setMobileKeyboardOpen] = useState(false);
+  const [mobileChatKeyboard, setMobileChatKeyboard] = useState(false);
+  useEffect(() => {
+    void fetchAuthStatus().then((status) => {
+      if (status) setIsAdmin(isAdminStatus(status));
+    });
   }, []);
+  useEffect(() => {
+    if (!isMobile) {
+      setMobileKeyboardOpen(false);
+      setMobileChatKeyboard(false);
+      document.documentElement.style.removeProperty('--mobile-bottom-inset');
+      return undefined;
+    }
+    const isEditable = (el: EventTarget | null): boolean => {
+      if (!(el instanceof HTMLElement)) return false;
+      if (el.isContentEditable) return true;
+      const tag = el.tagName;
+      if (tag === 'TEXTAREA') return true;
+      if (tag === 'INPUT') {
+        const type = (el as HTMLInputElement).type?.toLowerCase() || 'text';
+        return ![
+          'button',
+          'checkbox',
+          'radio',
+          'range',
+          'submit',
+          'reset',
+          'file',
+          'color',
+        ].includes(type);
+      }
+      return false;
+    };
+    const vv = window.visualViewport;
+    let lastWidth = window.innerWidth;
+    let baselineHeight = Math.max(window.innerHeight, vv?.height ?? window.innerHeight);
+    let wasShrunk = false;
+    let blurTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const onFocusIn = (e: FocusEvent) => {
+      if (blurTimer) {
+        clearTimeout(blurTimer);
+        blurTimer = null;
+      }
+      if (isEditable(e.target)) {
+        setMobileKeyboardOpen(true);
+        const inChat =
+          e.target instanceof HTMLElement &&
+          !!e.target.closest('[data-testid="chat-panel"], [data-chat-modal="true"]');
+        setMobileChatKeyboard(inChat);
+      }
+    };
+    const onFocusOut = () => {
+      if (blurTimer) clearTimeout(blurTimer);
+      blurTimer = setTimeout(() => {
+        if (!isEditable(document.activeElement)) {
+          setMobileKeyboardOpen(false);
+          setMobileChatKeyboard(false);
+        }
+      }, 60);
+    };
+    const onViewportResize = () => {
+      const h = vv ? vv.height : window.innerHeight;
+      const w = window.innerWidth;
+      if (Math.abs(w - lastWidth) > 40) {
+        lastWidth = w;
+        baselineHeight = Math.max(window.innerHeight, h);
+        wasShrunk = false;
+        setStableViewportH(Math.round(baselineHeight));
+      }
+      if (h > baselineHeight) {
+        baselineHeight = h;
+        setStableViewportH(Math.round(baselineHeight));
+      }
+      const shrunk = baselineHeight - h > 110;
+      if (shrunk) {
+        wasShrunk = true;
+        setMobileKeyboardOpen(true);
+      } else if (wasShrunk && h >= baselineHeight - 60) {
+        wasShrunk = false;
+        setMobileKeyboardOpen(false);
+        setMobileChatKeyboard(false);
+      }
+    };
+    const onCustomEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ open?: boolean; fromChat?: boolean }>).detail;
+      setMobileKeyboardOpen(!!detail?.open);
+      setMobileChatKeyboard(!!detail?.open && !!detail?.fromChat);
+    };
+
+    document.addEventListener('focusin', onFocusIn, true);
+    document.addEventListener('focusout', onFocusOut, true);
+    vv?.addEventListener('resize', onViewportResize);
+    window.addEventListener('resize', onViewportResize);
+    window.addEventListener('openroom-mobile-keyboard', onCustomEvent);
+    return () => {
+      if (blurTimer) clearTimeout(blurTimer);
+      document.removeEventListener('focusin', onFocusIn, true);
+      document.removeEventListener('focusout', onFocusOut, true);
+      vv?.removeEventListener('resize', onViewportResize);
+      window.removeEventListener('resize', onViewportResize);
+      window.removeEventListener('openroom-mobile-keyboard', onCustomEvent);
+    };
+  }, [isMobile]);
+
+  useEffect(() => {
+    if (!isMobile) {
+      document.documentElement.style.removeProperty('--mobile-bottom-inset');
+      return;
+    }
+    document.documentElement.style.setProperty(
+      '--mobile-bottom-inset',
+      mobileKeyboardOpen ? '0px' : '110px',
+    );
+  }, [isMobile, mobileKeyboardOpen]);
 
   const sandboxApps = useSyncExternalStore(subscribeSandboxApps, getSandboxApps);
   const desktopApps = useMemo(
@@ -233,8 +757,8 @@ const Shell: React.FC = () => {
           color: '#38bdf8',
           IconComp: PanelTop,
         },
-      ].filter((app) => !activeCharacter.disabled_apps?.includes(String(app.appId))),
-    [sandboxApps, activeCharacter],
+      ].filter((app) => isDesktopAppVisible(app.appId, activeCharacter, isAdmin)),
+    [sandboxApps, activeCharacter, isAdmin],
   );
 
   const htmlImportRef = useRef<HTMLInputElement>(null);
@@ -258,47 +782,44 @@ const Shell: React.FC = () => {
     () => new Map(desktopApps.map((app) => [app.appId, app.IconComp])),
     [desktopApps],
   );
-  const bgWallpaper = isVideoUrl(wallpaper) ? DEFAULT_WALLPAPER : wallpaper;
-  const showVideo = liveWallpaper && isVideoUrl(wallpaper);
-
-  const PIP_W = 200;
-  const PIP_H = 280;
+  const isVideoWallpaper = isVideoUrl(wallpaper);
+  const bgWallpaper = isVideoWallpaper ? DEFAULT_WALLPAPER : wallpaper;
+  const allowWallpaperAudio = !!activeCharacter.allow_wallpaper_audio;
+  const wallpaperVideoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
-    if (!pipPos && barRef.current) {
-      const bar = barRef.current.getBoundingClientRect();
-      const barCenterX = bar.left + bar.width / 2;
-      setPipPos({
-        x: barCenterX - PIP_W / 2,
-        y: bar.top - PIP_H - 16,
+    const video = wallpaperVideoRef.current;
+    if (!isVideoWallpaper || !video) return undefined;
+    let unlockListener: (() => void) | null = null;
+
+    video.muted = !allowWallpaperAudio;
+    const playPromise = video.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {
+        if (!allowWallpaperAudio) return;
+        // Browser blocked unmuted autoplay before a user gesture; start muted and unmute on first interaction.
+        video.muted = true;
+        void video.play().catch(() => {});
+        unlockListener = () => {
+          video.muted = false;
+          void video.play().catch(() => {});
+          if (unlockListener) {
+            window.removeEventListener('pointerdown', unlockListener, true);
+            window.removeEventListener('keydown', unlockListener, true);
+            unlockListener = null;
+          }
+        };
+        window.addEventListener('pointerdown', unlockListener, true);
+        window.addEventListener('keydown', unlockListener, true);
       });
     }
-  }, [pipPos]);
-
-  const handlePipMouseDown = useCallback(
-    (e: React.MouseEvent) => {
-      if ((e.target as HTMLElement).closest('button') || !pipPos) return;
-      e.preventDefault();
-      dragRef.current = { startX: e.clientX, startY: e.clientY, origX: pipPos.x, origY: pipPos.y };
-      const onMove = (ev: MouseEvent) => {
-        if (!dragRef.current) return;
-        const dx = ev.clientX - dragRef.current.startX;
-        const dy = ev.clientY - dragRef.current.startY;
-        setPipPos({
-          x: Math.max(0, Math.min(window.innerWidth - PIP_W, dragRef.current.origX + dx)),
-          y: Math.max(0, Math.min(window.innerHeight - PIP_H, dragRef.current.origY + dy)),
-        });
-      };
-      const onUp = () => {
-        dragRef.current = null;
-        window.removeEventListener('mousemove', onMove);
-        window.removeEventListener('mouseup', onUp);
-      };
-      window.addEventListener('mousemove', onMove);
-      window.addEventListener('mouseup', onUp);
-    },
-    [pipPos],
-  );
+    return () => {
+      if (unlockListener) {
+        window.removeEventListener('pointerdown', unlockListener, true);
+        window.removeEventListener('keydown', unlockListener, true);
+      }
+    };
+  }, [isVideoWallpaper, wallpaper, allowWallpaperAudio]);
 
   useEffect(() => {
     seedMetaFiles();
@@ -320,13 +841,199 @@ const Shell: React.FC = () => {
     setReportEnabled(shouldListen);
   }, [chatMode]);
 
-  // Listen for OS events (e.g. wallpaper changes from agent)
+  // Update desktop dock clock every 15s.
+  useEffect(() => {
+    if (isMobile) return undefined;
+    const tick = () => setClockLabel(formatDockClock(new Date()));
+    tick();
+    const id = window.setInterval(tick, 15000);
+    return () => window.clearInterval(id);
+  }, [isMobile]);
+
+  // Listen for desktop chat layout, typing activity, and new-message notifications.
+  useEffect(() => {
+    const onLayout = (e: Event) => {
+      const detail = (e as CustomEvent<{ open?: boolean; docked?: boolean; width?: number }>)
+        .detail;
+      if (detail) {
+        setDesktopChatLayout({
+          open: !!detail.open,
+          docked: detail.docked !== false,
+          width: typeof detail.width === 'number' ? detail.width : 360,
+        });
+      }
+    };
+    const onActivity = (e: Event) => {
+      const detail = (e as CustomEvent<{ generating?: boolean; characterName?: string }>).detail;
+      if (detail) {
+        setChatActivity({
+          generating: !!detail.generating,
+          characterName: detail.characterName || activeCharacter.character_name,
+        });
+      }
+    };
+    const onNotify = (e: Event) => {
+      const detail = (e as CustomEvent<{ id?: string; characterName?: string; text?: string }>)
+        .detail;
+      if (!detail?.text) return;
+      if (isMobile || chatOpen) return;
+      setDesktopUnread(true);
+      setDesktopNotify({
+        id: detail.id || String(Date.now()),
+        characterName: detail.characterName || activeCharacter.character_name,
+        text: detail.text,
+      });
+      if (desktopNotifyTimerRef.current) clearTimeout(desktopNotifyTimerRef.current);
+      desktopNotifyTimerRef.current = setTimeout(() => {
+        setDesktopNotify(null);
+      }, 8000);
+    };
+    window.addEventListener('openroom-desktop-chat-layout', onLayout);
+    window.addEventListener('openroom-chat-activity', onActivity);
+    window.addEventListener('openroom-chat-notify', onNotify);
+    return () => {
+      window.removeEventListener('openroom-desktop-chat-layout', onLayout);
+      window.removeEventListener('openroom-chat-activity', onActivity);
+      window.removeEventListener('openroom-chat-notify', onNotify);
+    };
+  }, [isMobile, chatOpen, activeCharacter.character_name]);
+
+  useEffect(() => {
+    if (chatOpen) {
+      setDesktopUnread(false);
+      setDesktopNotify(null);
+    }
+  }, [chatOpen]);
+
+  useEffect(
+    () => () => {
+      if (desktopNotifyTimerRef.current) clearTimeout(desktopNotifyTimerRef.current);
+    },
+    [],
+  );
+
+  // Persist tiling mode; reflow ONLY explicitly snapped windows when chat or viewport resizes.
+  useEffect(() => {
+    try {
+      localStorage.setItem(TILING_STORAGE_KEY, tilingMode);
+    } catch {
+      // ignore
+    }
+    if (tilingMode === 'floating') {
+      clearAllTileZones();
+    }
+  }, [tilingMode]);
+
+  const getTilingBounds = useCallback(() => {
+    const rightReserve = chatOpen && desktopChatLayout.docked ? desktopChatLayout.width + 24 : 12;
+    return {
+      left: 12,
+      top: 12,
+      width: Math.max(320, window.innerWidth - 12 - rightReserve),
+      height: Math.max(240, window.innerHeight - 92),
+      gap: 10,
+    };
+  }, [chatOpen, desktopChatLayout.docked, desktopChatLayout.width]);
+
+  useEffect(() => {
+    if (isMobile || tilingMode === 'floating') return undefined;
+    const apply = () => reflowSnappedWindows(tilingMode, getTilingBounds());
+    apply();
+    window.addEventListener('resize', apply);
+    return () => window.removeEventListener('resize', apply);
+  }, [isMobile, tilingMode, getTilingBounds]);
+
+  // Drag-into-zone snapping when dragging an AppWindow while a tiling mode is active.
+  useEffect(() => {
+    if (isMobile || tilingMode === 'floating') {
+      setDragZonesPreview(null);
+      return undefined;
+    }
+    const onDrag = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{
+          phase: 'move' | 'end';
+          appId: number;
+          clientX: number;
+          clientY: number;
+        }>
+      ).detail;
+      if (!detail) return;
+      const zones = computeTilingZones(tilingMode, getTilingBounds());
+      const hitIdx = zones.findIndex(
+        (z) =>
+          detail.clientX >= z.x &&
+          detail.clientX <= z.x + z.width &&
+          detail.clientY >= z.y &&
+          detail.clientY <= z.y + z.height,
+      );
+      if (detail.phase === 'move') {
+        setDragZonesPreview({ zones, hoverIndex: hitIdx >= 0 ? hitIdx : null });
+      } else {
+        setDragZonesPreview(null);
+        if (hitIdx >= 0) {
+          setWindowRect(detail.appId, zones[hitIdx], hitIdx);
+        }
+      }
+    };
+    window.addEventListener('openroom-window-drag', onDrag);
+    return () => window.removeEventListener('openroom-window-drag', onDrag);
+  }, [isMobile, tilingMode, getTilingBounds]);
+
+  // Keep desktop dock centered unless the open right-docked chat panel would actually overlap it.
+  useEffect(() => {
+    if (isMobile) {
+      setDockShiftLeft(0);
+      return undefined;
+    }
+    const updateShift = () => {
+      const bar = bottomBarRef.current;
+      if (!bar || !chatOpen || !desktopChatLayout.docked) {
+        setDockShiftLeft(0);
+        return;
+      }
+      const barW = bar.getBoundingClientRect().width;
+      const centeredRight = window.innerWidth / 2 + barW / 2;
+      const chatLeft = window.innerWidth - desktopChatLayout.width - 28;
+      const overlap = centeredRight - chatLeft;
+      setDockShiftLeft(overlap > 0 ? Math.ceil(overlap) : 0);
+    };
+    updateShift();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateShift) : null;
+    if (bottomBarRef.current && ro) ro.observe(bottomBarRef.current);
+    window.addEventListener('resize', updateShift);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', updateShift);
+    };
+  }, [
+    isMobile,
+    chatOpen,
+    desktopChatLayout.docked,
+    desktopChatLayout.width,
+    desktopNotify,
+    chatActivity.generating,
+  ]);
+
+  // Listen for OS events (e.g. wallpaper changes from agent or repeatable actions)
   useEffect(() => {
     return onOSEvent((event) => {
       if (event.type === 'SET_WALLPAPER' && typeof event.wallpaper_url === 'string') {
-        setWallpaper(event.wallpaper_url);
+        const loop = event.loop !== false && event.loop !== 'false';
+        const title = typeof event.title === 'string' ? event.title : undefined;
+        applySceneWallpaper(event.wallpaper_url, loop, title);
       }
     });
+  }, [applySceneWallpaper]);
+
+  // Follow character emotion changes when animated portrait background is enabled
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const emotion = (e as CustomEvent<{ emotion?: string }>).detail?.emotion;
+      setActiveEmotion(emotion || 'default');
+    };
+    window.addEventListener('openroom-character-emotion', handler);
+    return () => window.removeEventListener('openroom-character-emotion', handler);
   }, []);
 
   // Settings' "Manage chats" asks the shell to surface the chat list.
@@ -334,6 +1041,7 @@ const Shell: React.FC = () => {
     const handler = () => {
       setShowRecents(false);
       setChatOpen(true);
+      setMobileChatCollapsed(false);
       setChatZIndex(claimZIndex());
     };
     window.addEventListener('openroom-open-chat-list', handler);
@@ -374,7 +1082,31 @@ const Shell: React.FC = () => {
     };
   }, []);
 
-  // Apply the active character's theme + wallpaper, and follow character changes.
+  // Sync default mute state when switching characters or toggling audio permission
+  useEffect(() => {
+    setWallpaperMuted(!activeCharacter.allow_wallpaper_audio);
+  }, [activeCharacter.id, activeCharacter.allow_wallpaper_audio]);
+
+  const resolveCharacterDefaultWallpaper = useCallback(
+    (char: CharacterConfig, emotionKey = 'default'): string => {
+      if (char.animated_bg_enabled) {
+        const videos = char.character_meta_info?.emotion_videos;
+        const list =
+          videos?.[emotionKey] ||
+          videos?.default ||
+          (videos ? Object.values(videos)[0] : undefined);
+        if (Array.isArray(list) && list.length > 0 && list[0]) {
+          return list[0];
+        }
+      }
+      if (isMobile && char.mobile_wallpaper?.trim()) return char.mobile_wallpaper.trim();
+      if (!isMobile && char.desktop_wallpaper?.trim()) return char.desktop_wallpaper.trim();
+      return char.wallpaper || DEFAULT_WALLPAPER;
+    },
+    [isMobile],
+  );
+
+  // Apply the active character's theme + orientation-aware wallpaper, and follow character changes.
   useEffect(() => {
     const apply = (col?: CharacterCollection | null) => {
       const collection = col ?? loadCharacterCollectionSync() ?? DEFAULT_COLLECTION;
@@ -385,7 +1117,7 @@ const Shell: React.FC = () => {
           ? themeFromPalette(char.theme || `custom-${char.id}`, 'From card', char.themePalette)
           : getTheme(char.theme),
       );
-      const wp = char.wallpaper || DEFAULT_WALLPAPER;
+      const wp = resolveCharacterDefaultWallpaper(char, activeEmotion);
       const wallpaperChanged = lastCharWallpaperRef.current !== wp;
       lastCharWallpaperRef.current = wp;
       setCharacterWallpaper(wp);
@@ -406,10 +1138,12 @@ const Shell: React.FC = () => {
     const handler = (e: Event) => apply((e as CustomEvent<CharacterCollection>).detail);
     window.addEventListener('openroom-character-changed', handler);
     return () => window.removeEventListener('openroom-character-changed', handler);
-  }, []);
+  }, [resolveCharacterDefaultWallpaper, activeEmotion]);
 
   const handleResetScene = useCallback(() => {
     setWallpaper(characterWallpaper);
+    setWallpaperLoop(true);
+    setShowSceneMenu(false);
     idb
       .putTextFilesByJSON({
         files: [
@@ -423,96 +1157,541 @@ const Shell: React.FC = () => {
       .catch(() => {});
   }, [characterWallpaper]);
 
+  const effectiveMuted = wallpaperMuted || !allowWallpaperAudio;
+
   return (
     <div
       className={styles.shell}
       data-testid="shell"
-      style={{
-        ...themeVars,
-        backgroundImage: `url(${bgWallpaper})`,
-        backgroundSize: wallpaperZoom > 1 ? `${wallpaperZoom * 100}% auto` : wallpaperFit,
-        backgroundPosition: `${wallpaperX}% ${wallpaperY}%`,
-      }}
+      style={
+        {
+          ...themeVars,
+          '--stable-vh': `${stableViewportH}px`,
+        } as React.CSSProperties
+      }
     >
-      {showVideo && pipPos && (
-        <div
-          ref={pipRef}
-          className={styles.videoPip}
-          style={{ left: pipPos.x, top: pipPos.y, bottom: 'auto' }}
-          onMouseDown={handlePipMouseDown}
-          data-testid="video-pip"
-        >
-          <video src={wallpaper} autoPlay loop muted playsInline />
-          <button className={styles.pipClose} onClick={() => setLiveWallpaper(false)} title="Close">
-            <X size={14} />
-          </button>
-        </div>
+      {/* Dedicated stable-height wallpaper layer (never squishes when mobile keyboard opens) */}
+      <div
+        className={styles.wallpaperLayer}
+        style={{
+          backgroundImage: isVideoWallpaper ? undefined : `url(${bgWallpaper})`,
+          backgroundSize: wallpaperZoom > 1 ? `${wallpaperZoom * 100}% auto` : wallpaperFit,
+          backgroundPosition: `${wallpaperX}% ${wallpaperY}%`,
+        }}
+        aria-hidden="true"
+      >
+        {isVideoWallpaper && (
+          <video
+            ref={wallpaperVideoRef}
+            className={styles.videoWallpaper}
+            src={wallpaper}
+            autoPlay
+            loop={wallpaperLoop}
+            onEnded={!wallpaperLoop ? handleResetScene : undefined}
+            playsInline
+            muted={effectiveMuted}
+            style={{
+              objectFit: wallpaperFit,
+              objectPosition: `${wallpaperX}% ${wallpaperY}%`,
+              transform: wallpaperZoom > 1 ? `scale(${wallpaperZoom})` : undefined,
+            }}
+            data-testid="video-wallpaper"
+          />
+        )}
+      </div>
+
+      {/* Interactive Live2D Character Stage (above wallpaper, below windows & chat) */}
+      {activeCharacter.live2d_model_id && (
+        <Live2DStage
+          key={activeCharacter.live2d_model_id}
+          modelId={activeCharacter.live2d_model_id}
+          scale={activeCharacter.live2d_scale ?? 1}
+          offsetX={activeCharacter.live2d_offset_x ?? 0}
+          offsetY={activeCharacter.live2d_offset_y ?? 0}
+          emotion={activeEmotion}
+          isMobile={isMobile}
+          immersion={immersion}
+          chatOpen={chatOpen && (!isMobile || !mobileChatCollapsed)}
+          openWindowCount={windows.filter((w) => !w.minimized).length}
+          onSelectModel={(nextModelId) =>
+            updateActiveCharacterAppearance({ live2d_model_id: nextModelId })
+          }
+        />
       )}
+
       {/* Desktop with app icons */}
       <div
-        className={`${styles.desktop} ${immersion ? styles.immersion : ''}`}
+        className={`${styles.desktop} ${!isMobile && immersion ? styles.immersion : ''}`}
         data-testid="desktop"
+        onPointerDown={handleDesktopPointerDown}
+        onPointerMove={handleDesktopPointerMove}
+        onPointerUp={handleDesktopPointerUp}
+        onPointerCancel={handleDesktopPointerUp}
       >
-        <div className={styles.iconGrid}>
-          {desktopApps.map((app) => (
+        {isMobile && !immersion && (
+          <div className={styles.mobileBottomAppsPane} data-testid="mobile-apps-pane">
+            <div className={styles.iconGrid}>
+              {desktopApps.map((app) => (
+                <button
+                  key={app.appId}
+                  className={styles.appIcon}
+                  data-testid={`app-icon-${app.appId}`}
+                  onClick={() => {
+                    if (app.appId === CANVAS_APP_ID) {
+                      window.dispatchEvent(new Event('openroom-open-canvas'));
+                    } else {
+                      openWindow(app.appId);
+                    }
+                    if (app.appId !== CHARACTERS_APP_ID) {
+                      reportUserOsAction('OPEN_APP', { app_id: String(app.appId) });
+                    }
+                  }}
+                  title={`Open ${app.displayName}`}
+                >
+                  <div
+                    className={styles.iconCircle}
+                    style={{ background: `${app.color}22`, borderColor: `${app.color}44` }}
+                  >
+                    <app.IconComp size={24} color={app.color} />
+                  </div>
+                  <span className={styles.iconLabel}>{app.displayName}</span>
+                </button>
+              ))}
+              <button
+                className={styles.appIcon}
+                data-testid="import-html-app"
+                onClick={() => htmlImportRef.current?.click()}
+                title="Import an HTML app"
+              >
+                <div
+                  className={styles.iconCircle}
+                  style={{ background: '#f59e0b22', borderColor: '#f59e0b44' }}
+                >
+                  <Upload size={24} color="#f59e0b" />
+                </div>
+                <span className={styles.iconLabel}>Import HTML</span>
+              </button>
+              <input
+                ref={htmlImportRef}
+                type="file"
+                accept=".html,text/html"
+                hidden
+                data-testid="import-html-input"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void handleHtmlImport(file);
+                  e.target.value = '';
+                }}
+              />
+            </div>
+          </div>
+        )}
+
+        {!isMobile && (
+          <div className={styles.iconGrid}>
+            {desktopApps.map((app) => (
+              <button
+                key={app.appId}
+                className={styles.appIcon}
+                data-testid={`app-icon-${app.appId}`}
+                onClick={() => {
+                  if (app.appId === CANVAS_APP_ID) {
+                    window.dispatchEvent(new Event('openroom-open-canvas'));
+                  } else {
+                    openWindow(app.appId);
+                  }
+                  if (app.appId !== CHARACTERS_APP_ID) {
+                    reportUserOsAction('OPEN_APP', { app_id: String(app.appId) });
+                  }
+                }}
+                title={`Open ${app.displayName}`}
+              >
+                <div
+                  className={styles.iconCircle}
+                  style={{ background: `${app.color}22`, borderColor: `${app.color}44` }}
+                >
+                  <app.IconComp size={24} color={app.color} />
+                </div>
+                <span className={styles.iconLabel}>{app.displayName}</span>
+              </button>
+            ))}
             <button
-              key={app.appId}
               className={styles.appIcon}
-              data-testid={`app-icon-${app.appId}`}
-              onClick={() => {
-                if (app.appId === CANVAS_APP_ID) {
-                  window.dispatchEvent(new Event('openroom-open-canvas'));
-                } else {
-                  openWindow(app.appId);
-                }
-                if (app.appId !== CHARACTERS_APP_ID) {
-                  reportUserOsAction('OPEN_APP', { app_id: String(app.appId) });
-                }
-              }}
-              title={`Open ${app.displayName}`}
+              data-testid="import-html-app"
+              onClick={() => htmlImportRef.current?.click()}
+              title="Import an HTML app"
             >
               <div
                 className={styles.iconCircle}
-                style={{ background: `${app.color}22`, borderColor: `${app.color}44` }}
+                style={{ background: '#f59e0b22', borderColor: '#f59e0b44' }}
               >
-                <app.IconComp size={24} color={app.color} />
+                <Upload size={24} color="#f59e0b" />
               </div>
-              <span className={styles.iconLabel}>{app.displayName}</span>
+              <span className={styles.iconLabel}>Import HTML</span>
             </button>
-          ))}
-          <button
-            className={styles.appIcon}
-            data-testid="import-html-app"
-            onClick={() => htmlImportRef.current?.click()}
-            title="Import an HTML app"
-          >
-            <div
-              className={styles.iconCircle}
-              style={{ background: '#f59e0b22', borderColor: '#f59e0b44' }}
-            >
-              <Upload size={24} color="#f59e0b" />
-            </div>
-            <span className={styles.iconLabel}>Import HTML</span>
-          </button>
-          <input
-            ref={htmlImportRef}
-            type="file"
-            accept=".html,text/html"
-            hidden
-            data-testid="import-html-input"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) void handleHtmlImport(file);
-              e.target.value = '';
-            }}
-          />
-        </div>
+            <input
+              ref={htmlImportRef}
+              type="file"
+              accept=".html,text/html"
+              hidden
+              data-testid="import-html-input"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void handleHtmlImport(file);
+                e.target.value = '';
+              }}
+            />
+          </div>
+        )}
         {htmlImportError && (
           <div className={styles.importError} data-testid="import-html-error">
             {htmlImportError}
           </div>
         )}
       </div>
+
+      {/* Glass Media Controls Pane (Music button -> Play/Pause, Skip -15/+15, Mute, Volume) */}
+      {showMediaPane && (
+        <div
+          className={styles.sceneMenuOverlay}
+          onClick={() => setShowMediaPane(false)}
+          data-testid="media-pane"
+        >
+          <div className={styles.sceneMenuCard} onClick={(e) => e.stopPropagation()}>
+            <div className={styles.sceneMenuHeader}>
+              <span>Media &amp; Audio</span>
+              <button
+                type="button"
+                className={styles.recentsClose}
+                onClick={() => setShowMediaPane(false)}
+                aria-label="Close media controls"
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className={styles.sceneMediaRow}>
+              <button
+                type="button"
+                className={styles.sceneMediaBtn}
+                onClick={() => seekWallpaperBy(-15)}
+                disabled={!isVideoWallpaper}
+                title="Skip back 15s"
+                data-testid="media-skip-back"
+              >
+                <SkipBack size={16} />
+              </button>
+              <button
+                type="button"
+                className={styles.sceneMediaBtn}
+                onClick={toggleWallpaperPlayPause}
+                disabled={!isVideoWallpaper}
+                title={wallpaperPaused ? 'Play' : 'Pause'}
+                data-testid="media-play-pause"
+              >
+                {wallpaperPaused ? <Play size={16} /> : <Pause size={16} />}
+              </button>
+              <button
+                type="button"
+                className={styles.sceneMediaBtn}
+                onClick={() => seekWallpaperBy(15)}
+                disabled={!isVideoWallpaper}
+                title="Skip forward 15s"
+                data-testid="media-skip-forward"
+              >
+                <SkipForward size={16} />
+              </button>
+              <button
+                type="button"
+                className={styles.sceneMediaBtn}
+                onClick={() => {
+                  const nextMuted = !effectiveMuted;
+                  setWallpaperMuted(nextMuted);
+                  if (!nextMuted && !activeCharacter.allow_wallpaper_audio) {
+                    updateActiveCharacterAppearance({ allow_wallpaper_audio: true });
+                  }
+                }}
+                title={effectiveMuted ? 'Unmute' : 'Mute'}
+                data-testid="media-mute-btn"
+              >
+                {effectiveMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+              </button>
+            </div>
+            <label className={styles.immersionSliderRow}>
+              <span>Volume: {Math.round(wallpaperVolume * 100)}%</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={Math.round(wallpaperVolume * 100)}
+                onChange={(e) => {
+                  const nextVol = Number(e.target.value) / 100;
+                  setWallpaperVolume(nextVol);
+                  if (nextVol > 0 && effectiveMuted) {
+                    setWallpaperMuted(false);
+                    if (!activeCharacter.allow_wallpaper_audio) {
+                      updateActiveCharacterAppearance({ allow_wallpaper_audio: true });
+                    }
+                  }
+                }}
+                data-testid="media-volume-slider"
+              />
+            </label>
+            {!isVideoWallpaper && (
+              <div className={styles.mediaHint}>No background video playing right now.</div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Live top-of-screen Immersion Appearance sliders (clear view of bubbles below) */}
+      {isMobile && immersion && showImmersionAppearance && (
+        <div
+          className={styles.immersionAppearanceBar}
+          data-testid="immersion-appearance-bar"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className={styles.immersionAppearanceHeader}>
+            <span>Immersion Bubble Appearance</span>
+            <button
+              type="button"
+              className={styles.recentsClose}
+              onClick={() => setShowImmersionAppearance(false)}
+              aria-label="Close appearance bar"
+            >
+              <X size={15} />
+            </button>
+          </div>
+          <label className={styles.immersionSliderRow}>
+            <span>Opacity: {activeCharacter.immersion_bubble_opacity ?? 74}%</span>
+            <input
+              type="range"
+              min={10}
+              max={100}
+              value={activeCharacter.immersion_bubble_opacity ?? 74}
+              onChange={(e) =>
+                updateActiveCharacterAppearance({
+                  immersion_bubble_opacity: Number(e.target.value),
+                })
+              }
+              data-testid="immersion-opacity-slider"
+            />
+          </label>
+          <label className={styles.immersionSliderRow}>
+            <span>Blur: {activeCharacter.immersion_bubble_blur ?? 16}px</span>
+            <input
+              type="range"
+              min={0}
+              max={30}
+              value={activeCharacter.immersion_bubble_blur ?? 16}
+              onChange={(e) =>
+                updateActiveCharacterAppearance({
+                  immersion_bubble_blur: Number(e.target.value),
+                })
+              }
+              data-testid="immersion-blur-slider"
+            />
+          </label>
+        </div>
+      )}
+
+      {/* Scene / Wallpaper Menu (Reset · Mute · Recent Scenes & Video Library) */}
+      {showSceneMenu && (
+        <div
+          className={styles.sceneMenuOverlay}
+          onClick={() => setShowSceneMenu(false)}
+          data-testid="scene-menu"
+        >
+          <div className={styles.sceneMenuCard} onClick={(e) => e.stopPropagation()}>
+            <div className={styles.sceneMenuHeader}>
+              <span>Scene &amp; Background</span>
+              <button
+                type="button"
+                className={styles.recentsClose}
+                onClick={() => setShowSceneMenu(false)}
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className={styles.sceneMenuActions}>
+              <button
+                type="button"
+                className={styles.sceneMenuActionBtn}
+                onClick={handleResetScene}
+                data-testid="scene-reset-default"
+              >
+                <RotateCcw size={14} /> Reset to default wallpaper
+              </button>
+              {isVideoWallpaper && (
+                <>
+                  <div className={styles.sceneMediaRow}>
+                    <button
+                      type="button"
+                      className={styles.sceneMediaBtn}
+                      onClick={() => seekWallpaperBy(-15)}
+                      title="Skip back 15s"
+                    >
+                      <SkipBack size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.sceneMediaBtn}
+                      onClick={toggleWallpaperPlayPause}
+                      title={wallpaperPaused ? 'Play' : 'Pause'}
+                    >
+                      {wallpaperPaused ? <Play size={14} /> : <Pause size={14} />}
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.sceneMediaBtn}
+                      onClick={() => seekWallpaperBy(15)}
+                      title="Skip forward 15s"
+                    >
+                      <SkipForward size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.sceneMediaBtn}
+                      onClick={() => {
+                        const nextMuted = !effectiveMuted;
+                        setWallpaperMuted(nextMuted);
+                        if (!nextMuted && !activeCharacter.allow_wallpaper_audio) {
+                          updateActiveCharacterAppearance({ allow_wallpaper_audio: true });
+                        }
+                      }}
+                      title={effectiveMuted ? 'Unmute' : 'Mute'}
+                      data-testid="scene-mute-toggle"
+                    >
+                      {effectiveMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                    </button>
+                  </div>
+                  <label className={styles.immersionSliderRow}>
+                    <span>Volume: {Math.round(wallpaperVolume * 100)}%</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round(wallpaperVolume * 100)}
+                      onChange={(e) => {
+                        const nextVol = Number(e.target.value) / 100;
+                        setWallpaperVolume(nextVol);
+                        if (nextVol > 0 && effectiveMuted) {
+                          setWallpaperMuted(false);
+                          if (!activeCharacter.allow_wallpaper_audio) {
+                            updateActiveCharacterAppearance({ allow_wallpaper_audio: true });
+                          }
+                        }
+                      }}
+                      data-testid="scene-volume-slider"
+                    />
+                  </label>
+                </>
+              )}
+              {!isVideoWallpaper && (
+                <button
+                  type="button"
+                  className={styles.sceneMenuActionBtn}
+                  onClick={() => {
+                    const nextMuted = !effectiveMuted;
+                    setWallpaperMuted(nextMuted);
+                    if (!nextMuted && !activeCharacter.allow_wallpaper_audio) {
+                      updateActiveCharacterAppearance({ allow_wallpaper_audio: true });
+                    }
+                  }}
+                  data-testid="scene-mute-toggle"
+                >
+                  {effectiveMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                  {effectiveMuted ? 'Unmute video audio' : 'Mute video audio'}
+                </button>
+              )}
+            </div>
+            {recentScenes.length > 0 && (
+              <>
+                <div className={styles.sceneMenuSectionLabel}>Recent wallpapers &amp; videos</div>
+                <div className={styles.sceneMenuList}>
+                  {recentScenes.map((scene) => (
+                    <div key={scene.url} className={styles.sceneMenuRow}>
+                      <button
+                        type="button"
+                        className={`${styles.sceneMenuItem} ${
+                          wallpaper === scene.url ? styles.sceneMenuItemActive : ''
+                        }`}
+                        onClick={() =>
+                          applySceneWallpaper(scene.url, scene.loop !== false, scene.label)
+                        }
+                      >
+                        <span>{scene.label}</span>
+                        <span className={styles.sceneMenuBadge}>
+                          {scene.isVideo ? 'Video' : 'Image'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.sceneMenuDeleteBtn}
+                        onClick={() => removeRecentScene(scene.url)}
+                        title="Remove from recent list"
+                        data-testid="scene-remove-recent"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+            {libraryVideos.length > 0 && (
+              <>
+                <div className={styles.sceneMenuSectionLabel}>Saved Video Library</div>
+                <div className={styles.sceneMenuList}>
+                  {libraryVideos.map((vid) => (
+                    <div key={vid.id} className={styles.sceneMenuRow}>
+                      <button
+                        type="button"
+                        className={`${styles.sceneMenuItem} ${
+                          wallpaper === vid.url ? styles.sceneMenuItemActive : ''
+                        }`}
+                        onClick={() => applySceneWallpaper(vid.url, true, vid.title)}
+                      >
+                        <span>{vid.title}</span>
+                        <span className={styles.sceneMenuBadge}>Library</span>
+                      </button>
+                      {vid.fileName && (
+                        <button
+                          type="button"
+                          className={styles.sceneMenuDeleteBtn}
+                          onClick={() => void removeLibraryVideo(vid.fileName!)}
+                          title="Delete from library"
+                          data-testid="scene-remove-library"
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Drag-to-tile zone previews */}
+      {!isMobile && dragZonesPreview && (
+        <div
+          className={styles.tileZonesOverlay}
+          aria-hidden="true"
+          data-testid="tile-zones-overlay"
+        >
+          {dragZonesPreview.zones.map((z, idx) => (
+            <div
+              key={idx}
+              className={`${styles.tileZoneBox} ${
+                dragZonesPreview.hoverIndex === idx ? styles.tileZoneHover : ''
+              }`}
+              style={{ left: z.x, top: z.y, width: z.width, height: z.height }}
+            />
+          ))}
+        </div>
+      )}
 
       {/* App windows */}
       {windows.map((win) => (
@@ -522,115 +1701,303 @@ const Shell: React.FC = () => {
       {/* Chat Panel — always mounted to preserve chat history */}
       <ChatPanel
         onClose={() => setChatOpen(false)}
-        visible={chatOpen}
-        zIndex={chatZIndex}
+        visible={isMobile ? !(mobileKeyboardOpen && !mobileChatKeyboard) : chatOpen}
+        zIndex={isMobile ? 199000 : chatZIndex}
         onFocus={() => setChatZIndex(claimZIndex())}
+        immersion={immersion}
+        onToggleImmersion={handleToggleImmersion}
+        onResetScene={handleResetScene}
+        onOpenSettings={() => {
+          setShowRecents(false);
+          openWindow(SETTINGS_APP_ID);
+        }}
+        chatMode={chatMode}
+        onCycleChatMode={cycleChatMode}
+        mobileCollapsed={mobileChatCollapsed}
+        onMobileCollapsedChange={handleMobileCollapsedChange}
       />
 
-      {/* Characters shortcut */}
-      <button
-        className={`${styles.addBtn} ${chatOpen ? styles.chatOpen : ''}`}
-        onClick={() => openWindow(CHARACTERS_APP_ID)}
-        title="Characters"
-        data-testid="characters-toggle"
-      >
-        <Users size={20} />
-      </button>
+      {!isMobile && (
+        <div
+          ref={bottomBarRef}
+          className={styles.bottomBar}
+          style={{
+            transform: `translateX(calc(-50% - ${dockShiftLeft}px))`,
+          }}
+        >
+          <button
+            className={`${styles.barBtn} ${styles.stopBarBtn}`}
+            onClick={() => window.dispatchEvent(new Event('openroom-hard-stop'))}
+            title="Stop AI until your next message"
+            data-testid="dock-stop"
+          >
+            <Square size={16} />
+          </button>
 
-      <div
-        className={`${styles.bottomBar} ${chatOpen ? styles.chatOpen : ''} ${
-          isMobile && windows.some((w) => !w.minimized) ? styles.mobileAppHidden : ''
-        }`}
-      >
-        <button
-          className={`${styles.barBtn} ${styles.stopBarBtn}`}
-          onClick={() => window.dispatchEvent(new Event('openroom-hard-stop'))}
-          title="Stop AI until your next message"
-          data-testid="dock-stop"
-        >
-          <Square size={16} />
-        </button>
-        <button
-          className={`${styles.barBtn} ${liveWallpaper ? styles.liveOn : styles.liveOff}`}
-          onClick={() => setLiveWallpaper((prev) => !prev)}
-          title={liveWallpaper ? 'Live wallpaper: ON' : 'Live wallpaper: OFF'}
-          data-testid="wallpaper-toggle"
-        >
-          {liveWallpaper ? <Video size={16} /> : <VideoOff size={16} />}
-        </button>
+          <button
+            className={styles.barBtn}
+            onClick={openSceneMenu}
+            title="Wallpapers, videos & media"
+            data-testid="reset-scene"
+          >
+            <Image size={16} />
+          </button>
 
-        <button
-          className={styles.barBtn}
-          onClick={handleResetScene}
-          title="Reset scene to this character's wallpaper"
-          data-testid="reset-scene"
-        >
-          <RotateCcw size={16} />
-        </button>
+          <button
+            className={`${styles.barBtn} ${reportEnabled ? styles.reportOn : styles.reportOff}`}
+            onClick={cycleChatMode}
+            title={`Chat mode: ${chatModeLabel(chatMode)} (click to cycle)`}
+            data-testid="chat-mode-toggle"
+          >
+            <span style={{ fontSize: 10, fontWeight: 700 }}>{chatModeShortLabel(chatMode)}</span>
+          </button>
 
-        <button
-          className={`${styles.barBtn} ${reportEnabled ? styles.reportOn : styles.reportOff}`}
-          onClick={cycleChatMode}
-          title={`Chat mode: ${chatModeLabel(chatMode)} (click to cycle)`}
-          data-testid="chat-mode-toggle"
-        >
-          <span style={{ fontSize: 10, fontWeight: 700 }}>{chatModeShortLabel(chatMode)}</span>
-        </button>
+          <button
+            ref={recentsButtonRef}
+            className={`${styles.barBtn} ${styles.recentsBarBtn}`}
+            onClick={toggleRecents}
+            title="Open windows"
+            data-testid="recents-toggle"
+          >
+            <LayoutGrid size={16} />
+          </button>
 
-        <button
-          ref={recentsButtonRef}
-          className={`${styles.barBtn} ${styles.recentsBarBtn}`}
-          onClick={toggleRecents}
-          title="Open windows"
-          data-testid="recents-toggle"
-        >
-          <LayoutGrid size={16} />
-        </button>
+          <div className={styles.tilingWrap}>
+            <button
+              className={`${styles.barBtn} ${tilingMode !== 'floating' ? styles.liveOn : ''}`}
+              onClick={() => setShowTilingMenu((v) => !v)}
+              title={`Window layout: ${TILING_OPTIONS.find((o) => o.id === tilingMode)?.label ?? 'Floating'}`}
+              data-testid="tiling-toggle"
+            >
+              <Columns2 size={16} />
+            </button>
+            {showTilingMenu && (
+              <div
+                className={styles.tilingMenu}
+                onMouseLeave={() => setShowTilingMenu(false)}
+                data-testid="tiling-menu"
+              >
+                {TILING_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`${styles.tilingOption} ${
+                      tilingMode === opt.id ? styles.tilingOptionActive : ''
+                    }`}
+                    onClick={() => {
+                      setTilingMode(opt.id);
+                      setShowTilingMenu(false);
+                    }}
+                    data-testid={`tiling-opt-${opt.id}`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+                {tilingMode !== 'floating' && windows.some((w) => !w.minimized) && (
+                  <>
+                    <div className={styles.tilingMenuDivider} />
+                    <button
+                      type="button"
+                      className={styles.tilingOption}
+                      onClick={() => {
+                        tileOpenWindows(tilingMode, getTilingBounds());
+                        setShowTilingMenu(false);
+                      }}
+                      data-testid="tiling-snap-all"
+                    >
+                      Tile open windows
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
 
-        <button
-          className={`${styles.barBtn} ${styles.settingsBarBtn}`}
-          onClick={() => openWindow(SETTINGS_APP_ID)}
-          title="Settings"
-          data-testid="settings-bottom"
-        >
-          <Settings size={16} />
-        </button>
+          <button
+            className={`${styles.barBtn} ${styles.settingsBarBtn}`}
+            onClick={() => openWindow(SETTINGS_APP_ID)}
+            title="Settings"
+            data-testid="settings-bottom"
+          >
+            <Settings size={16} />
+          </button>
 
-        <button
-          className={`${styles.barBtn} ${immersion ? styles.liveOn : styles.liveOff}`}
-          onClick={() => setImmersion((v) => !v)}
-          title={immersion ? 'Immersion: ON' : 'Immersion: OFF'}
-          data-testid="immersion-toggle"
-        >
-          {immersion ? <EyeOff size={16} /> : <Eye size={16} />}
-        </button>
+          <button
+            className={`${styles.barBtn} ${immersion ? styles.liveOn : styles.liveOff}`}
+            onClick={() => setImmersion((v) => !v)}
+            title={immersion ? 'Immersion: ON' : 'Immersion: OFF'}
+            data-testid="immersion-toggle"
+          >
+            {immersion ? <EyeOff size={16} /> : <Eye size={16} />}
+          </button>
 
-        <button
-          className={`${styles.barBtn} ${styles.chatBtn}`}
-          onClick={() => setChatOpen(!chatOpen)}
-          title="Toggle Chat"
-          data-testid="chat-toggle"
-        >
-          <MessageCircle size={18} />
-        </button>
-      </div>
+          <button
+            className={`${styles.barBtn} ${styles.chatBtn} ${
+              !chatOpen && (desktopUnread || chatActivity.generating) ? styles.chatBtnNotify : ''
+            }`}
+            onClick={() => setChatOpen(!chatOpen)}
+            title="Toggle Chat"
+            data-testid="chat-toggle"
+          >
+            <MessageCircle size={18} />
+            {!chatOpen && desktopUnread && <span className={styles.chatUnreadBadge} />}
+          </button>
+
+          <span className={styles.dockDivider} aria-hidden="true" />
+
+          <button
+            type="button"
+            className={`${styles.dockStatusPill} ${
+              !chatOpen && (desktopNotify || chatActivity.generating) ? styles.dockStatusActive : ''
+            }`}
+            onClick={() => {
+              if (!chatOpen && (desktopNotify || desktopUnread || chatActivity.generating)) {
+                setChatOpen(true);
+              }
+            }}
+            title={
+              !chatOpen && desktopNotify
+                ? `${desktopNotify.characterName}: ${desktopNotify.text}`
+                : clockLabel
+            }
+            data-testid="dock-status-pill"
+          >
+            {!chatOpen && desktopNotify ? (
+              <span className={styles.dockNotifyText}>
+                <strong>{desktopNotify.characterName}:</strong> {desktopNotify.text}
+              </span>
+            ) : !chatOpen && chatActivity.generating ? (
+              <span className={styles.dockTypingText}>
+                <span className={styles.dockPulseDot} />
+                {chatActivity.characterName || activeCharacter.character_name} is replying…
+              </span>
+            ) : (
+              <span className={styles.dockClockText}>{clockLabel}</span>
+            )}
+          </button>
+        </div>
+      )}
 
       {showRecents && (
-        <div className={styles.recentsOverlay} onClick={() => setShowRecents(false)}>
+        <div
+          className={styles.recentsOverlay}
+          onClick={() => setShowRecents(false)}
+          data-testid="recents-overlay"
+        >
           <div
-            className={styles.recentsPanel}
+            className={`${styles.recentsPanel} ${isMobile ? styles.recentsPanelGlass : ''}`}
             style={
               !isMobile && recentsPosition
                 ? { left: recentsPosition.left, bottom: recentsPosition.bottom }
                 : undefined
             }
             onClick={(e) => e.stopPropagation()}
+            data-testid="recents-panel"
           >
+            {/* In Mobile Immersion: Condensed scrollable App Menu at the top */}
+            {isMobile && immersion && (
+              <div className={styles.recentsSection}>
+                <div className={styles.recentsHeader}>
+                  <span>Apps</span>
+                  <button className={styles.recentsClose} onClick={() => setShowRecents(false)}>
+                    <X size={16} />
+                  </button>
+                </div>
+                <div className={styles.recentsAppGrid} data-testid="recents-apps-grid">
+                  {desktopApps.map((app) => (
+                    <button
+                      key={app.appId}
+                      type="button"
+                      className={styles.recentsAppIcon}
+                      data-testid={`recents-app-${app.appId}`}
+                      onClick={() => {
+                        setShowRecents(false);
+                        setMobileChatCollapsed(true);
+                        if (app.appId === CANVAS_APP_ID) {
+                          window.dispatchEvent(new Event('openroom-open-canvas'));
+                        } else {
+                          openWindow(app.appId);
+                        }
+                        if (app.appId !== CHARACTERS_APP_ID) {
+                          reportUserOsAction('OPEN_APP', { app_id: String(app.appId) });
+                        }
+                      }}
+                    >
+                      <div
+                        className={styles.recentsAppCircle}
+                        style={{ background: `${app.color}22`, borderColor: `${app.color}44` }}
+                      >
+                        <app.IconComp size={18} color={app.color} />
+                      </div>
+                      <span>{app.displayName}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Mobile Quick Controls (Immersion · Wallpaper · Music · Reactivity) */}
+            {isMobile && (
+              <div className={styles.recentsQuickBar} data-testid="recents-quick-controls">
+                <button
+                  type="button"
+                  className={`${styles.recentsQuickBtn} ${immersion ? styles.liveOn : ''}`}
+                  onClick={handleToggleImmersion}
+                  title={immersion ? 'Exit Immersion mode' : 'Enter Immersion mode'}
+                  data-testid="immersion-toggle"
+                >
+                  {immersion ? <EyeOff size={16} /> : <Eye size={16} />}
+                  <span>{immersion ? 'Immersion' : 'Regular'}</span>
+                </button>
+                <button
+                  type="button"
+                  className={styles.recentsQuickBtn}
+                  onClick={() => {
+                    setShowRecents(false);
+                    openSceneMenu();
+                  }}
+                  title="Wallpapers & recent scenes"
+                  data-testid="reset-scene"
+                >
+                  <Image size={16} />
+                  <span>Wallpaper</span>
+                </button>
+                <button
+                  type="button"
+                  className={styles.recentsQuickBtn}
+                  onClick={() => {
+                    setShowRecents(false);
+                    setShowMediaPane(true);
+                  }}
+                  title="Media & volume controls"
+                  data-testid="mobile-music-btn"
+                >
+                  <Music size={16} />
+                  <span>Music</span>
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.recentsQuickBtn} ${
+                    reportEnabled ? styles.reportOn : styles.reportOff
+                  }`}
+                  onClick={cycleChatMode}
+                  title={`Reactivity: ${chatModeLabel(chatMode)}`}
+                  data-testid="chat-mode-toggle"
+                >
+                  <SlidersHorizontal size={15} />
+                  <span>{chatModeShortLabel(chatMode)}</span>
+                </button>
+              </div>
+            )}
+
+            {/* Recent open apps as easy-to-tap horizontal bars */}
             <div className={styles.recentsHeader}>
-              <span>Open windows</span>
-              <button className={styles.recentsClose} onClick={() => setShowRecents(false)}>
-                <X size={16} />
-              </button>
+              <span>Recent apps</span>
+              {!(isMobile && immersion) && (
+                <button className={styles.recentsClose} onClick={() => setShowRecents(false)}>
+                  <X size={16} />
+                </button>
+              )}
             </div>
             <div className={styles.recentsList}>
               {windows.length === 0 && <div className={styles.recentsEmpty}>No open apps</div>}
@@ -643,6 +2010,7 @@ const Shell: React.FC = () => {
                       key={win.appId}
                       className={styles.recentsItem}
                       onClick={() => {
+                        if (isMobile) setMobileChatCollapsed(true);
                         openWindow(win.appId);
                         setShowRecents(false);
                       }}
@@ -656,26 +2024,28 @@ const Shell: React.FC = () => {
                   );
                 })}
             </div>
-            {isMobile && (
-              <div className={styles.recentsFooter}>
-                <button className={styles.recentsHome} onClick={handleMobileHome}>
-                  <Home size={14} /> Home
-                </button>
-              </div>
-            )}
           </div>
         </div>
       )}
 
-      {isMobile && (
+      {isMobile && !mobileKeyboardOpen && (
         <nav className={styles.mobileNav} data-testid="mobile-nav">
           <button
-            className={styles.mobileNavBtn}
+            className={`${styles.mobileNavBtn} ${styles.mobileRecentsBtn}`}
             onClick={() => setShowRecents((v) => !v)}
             title="Recent apps"
             data-testid="mobile-recents"
           >
-            <LayoutGrid size={22} />
+            <LayoutGrid size={20} />
+          </button>
+          <button
+            className={`${styles.mobileNavBtn} ${styles.mobileCloseAppBtn}`}
+            onClick={handleCloseTopApp}
+            disabled={!windows.some((w) => !w.minimized)}
+            title="Close open app"
+            data-testid="mobile-close-app"
+          >
+            <XSquare size={20} />
           </button>
           <button
             className={`${styles.mobileNavBtn} ${styles.mobileHomeBtn}`}
@@ -683,32 +2053,23 @@ const Shell: React.FC = () => {
             title="Home"
             data-testid="mobile-home"
           >
-            <Home size={24} />
+            <Home size={22} />
           </button>
           <button
-            className={styles.mobileNavBtn}
-            onClick={() => {
-              if (chatOpen) {
-                setChatOpen(false);
-              } else {
-                bringChatToFront();
-              }
-            }}
-            title={chatOpen ? 'Close chat' : 'Open chat'}
+            className={`${styles.mobileNavBtn} ${styles.mobileChatNavBtn}`}
+            onClick={() => handleMobileCollapsedChange(!mobileChatCollapsed)}
+            title={mobileChatCollapsed ? 'Open chat' : 'Collapse chat'}
             data-testid="mobile-chat"
           >
-            <MessageCircle size={22} />
+            <MessageCircle size={20} />
           </button>
           <button
-            className={styles.mobileNavBtn}
-            onClick={() => {
-              setShowRecents(false);
-              openWindow(SETTINGS_APP_ID);
-            }}
-            title="Settings"
-            data-testid="mobile-settings"
+            className={`${styles.mobileNavBtn} ${styles.mobileStopNavBtn}`}
+            onClick={() => window.dispatchEvent(new Event('openroom-hard-stop'))}
+            title="Stop AI until your next message"
+            data-testid="mobile-stop"
           >
-            <Settings size={22} />
+            <Square size={18} />
           </button>
         </nav>
       )}

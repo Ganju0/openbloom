@@ -118,6 +118,46 @@
   }
 }
 
+.resizeLeft {
+  position: absolute;
+  left: 0;
+  top: 36px;
+  bottom: 14px;
+  width: 6px;
+  cursor: ew-resize;
+  z-index: 10;
+}
+
+.resizeRight {
+  position: absolute;
+  right: 0;
+  top: 36px;
+  bottom: 14px;
+  width: 6px;
+  cursor: ew-resize;
+  z-index: 10;
+}
+
+.resizeBottom {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 0;
+  height: 6px;
+  cursor: ns-resize;
+  z-index: 10;
+}
+
+.resizeBottomLeft {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 14px;
+  height: 14px;
+  cursor: nesw-resize;
+  z-index: 11;
+}
+
 .resizeHandle {
   position: absolute;
   right: 0;
@@ -125,7 +165,7 @@
   width: 16px;
   height: 16px;
   cursor: nwse-resize;
-  z-index: 10;
+  z-index: 11;
 
   &::after {
     content: '';

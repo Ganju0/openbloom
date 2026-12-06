@@ -96,28 +96,3 @@ actions:
         type: string
         description: 请求参数 JSON 对象
         required: true
-
-  - type: READ_CONFIG_ENTRY
-    name: 读取配置块
-    description: >
-      读取某个模型在 llama-swap 配置中的 YAML 块。
-    params:
-      - name: modelId
-        type: string
-        description: 路由器模型 ID
-        required: true
-
-  - type: WRITE_CONFIG_ENTRY
-    name: 写入配置块
-    description: >
-      替换某个模型的 llama-swap 配置 YAML 块。应用会校验 YAML 且只写入该模型的块。
-      生效需要重启模型或路由器。
-    params:
-      - name: modelId
-        type: string
-        description: 路由器模型 ID
-        required: true
-      - name: entryText
-        type: string
-        description: 该模型的完整 YAML 块，缩进两个空格
-        required: true

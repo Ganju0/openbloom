@@ -66,21 +66,6 @@ export interface ActivityPage {
   total_pages: number;
 }
 
-export interface ConfigInfo {
-  path: string;
-  modelCount: number;
-  models: string[];
-  errors: string[];
-}
-
-export interface ConfigModelInfo {
-  path: string;
-  id: string;
-  entryText: string;
-  startLine: number;
-  endLine: number;
-}
-
 export type LlamaSwapEvent =
   | { type: 'modelStatus'; models: ModelStatusEntry[] }
   | { type: 'inflightSnapshot'; requests: InflightRequest[] }
@@ -187,24 +172,15 @@ export async function restartModel(id: string): Promise<void> {
   await loadModel(id);
 }
 
-export async function fetchConfigInfo(): Promise<ConfigInfo> {
-  return getJson<ConfigInfo>('/api/config/info');
-}
-
-export async function fetchConfigModel(id: string): Promise<ConfigModelInfo> {
-  return getJson<ConfigModelInfo>(`/api/config/model?id=${encodeURIComponent(id)}`);
-}
-
-export async function saveConfigModel(id: string, entryText: string): Promise<void> {
-  await postJson('/api/config/model', { id, entryText });
-}
-
-export async function fetchLogsSnapshot(modelId: string, lines = 200, ms = 800): Promise<string> {
+export async function fetchLogsSnapshot(modelId?: string, lines = 200, ms = 800): Promise<string> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ms);
   let text = '';
   try {
-    const res = await fetch(`${BASE}/logs/stream/${encodeURIComponent(modelId)}?lines=${lines}`, {
+    const streamPath = modelId
+      ? `${BASE}/logs/stream/${encodeURIComponent(modelId)}?lines=${lines}`
+      : `${BASE}/logs/stream?lines=${lines}`;
+    const res = await fetch(streamPath, {
       signal: controller.signal,
     });
     if (!res.ok || !res.body) return '';

@@ -29,5 +29,4 @@ Shape:
 
 - "Send to Album" writes the same `{id, src, createdAt}` entry to
   `apps/album/data/images/{id}.json`.
-- "Set wallpaper" dispatches the OS `SET_WALLPAPER` action and persists
-  `/wallpaper/state.json`.
+- "Set wallpaper" dispatches the OS `SET_WALLPAPER` action and persists `/wallpaper/state.json`.

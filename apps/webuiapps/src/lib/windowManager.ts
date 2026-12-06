@@ -15,6 +15,7 @@ export interface WindowState {
   height: number;
   zIndex: number;
   minimized: boolean;
+  tileZone?: number | null;
 }
 
 type Listener = () => void;
@@ -128,6 +129,7 @@ export function moveWindow(appId: number, x: number, y: number): void {
   if (win) {
     win.x = x;
     win.y = y;
+    win.tileZone = null;
     windows = [...windows];
     notify();
   }
@@ -138,6 +140,147 @@ export function resizeWindow(appId: number, width: number, height: number): void
   if (win) {
     win.width = Math.max(300, width);
     win.height = Math.max(200, height);
+    win.tileZone = null;
+    windows = [...windows];
+    notify();
+  }
+}
+
+export function setWindowRect(
+  appId: number,
+  rect: { x: number; y: number; width: number; height: number },
+  tileZone: number | null = null,
+): void {
+  const win = windows.find((w) => w.appId === appId);
+  if (!win) return;
+  win.x = Math.round(rect.x);
+  win.y = Math.round(rect.y);
+  win.width = Math.max(300, Math.round(rect.width));
+  win.height = Math.max(200, Math.round(rect.height));
+  win.tileZone = tileZone;
+  windows = [...windows];
+  notify();
+}
+
+export function clearAllTileZones(): void {
+  let changed = false;
+  for (const w of windows) {
+    if (w.tileZone !== null && w.tileZone !== undefined) {
+      w.tileZone = null;
+      changed = true;
+    }
+  }
+  if (changed) {
+    windows = [...windows];
+    notify();
+  }
+}
+
+export type DesktopTilingMode = 'floating' | 'full' | 'cols-2' | 'cols-3' | 'rows-2' | 'grid-4';
+
+export interface TilingBounds {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  gap?: number;
+}
+
+export function computeTilingZones(
+  mode: Exclude<DesktopTilingMode, 'floating'>,
+  bounds: TilingBounds,
+): Array<{ x: number; y: number; width: number; height: number }> {
+  const gap = bounds.gap ?? 10;
+  const w = Math.max(300, Math.round(bounds.width));
+  const h = Math.max(200, Math.round(bounds.height));
+  const x0 = Math.round(bounds.left);
+  const y0 = Math.round(bounds.top);
+
+  if (mode === 'full') {
+    return [{ x: x0, y: y0, width: w, height: h }];
+  }
+  if (mode === 'cols-2') {
+    const cw = Math.max(300, Math.floor((w - gap) / 2));
+    return [
+      { x: x0, y: y0, width: cw, height: h },
+      { x: x0 + cw + gap, y: y0, width: Math.max(300, w - cw - gap), height: h },
+    ];
+  }
+  if (mode === 'cols-3') {
+    const cw = Math.max(300, Math.floor((w - gap * 2) / 3));
+    return [
+      { x: x0, y: y0, width: cw, height: h },
+      { x: x0 + cw + gap, y: y0, width: cw, height: h },
+      { x: x0 + (cw + gap) * 2, y: y0, width: Math.max(300, w - (cw + gap) * 2), height: h },
+    ];
+  }
+  if (mode === 'rows-2') {
+    const rh = Math.max(200, Math.floor((h - gap) / 2));
+    return [
+      { x: x0, y: y0, width: w, height: rh },
+      { x: x0, y: y0 + rh + gap, width: w, height: Math.max(200, h - rh - gap) },
+    ];
+  }
+  // grid-4 (2x2)
+  const cw = Math.max(300, Math.floor((w - gap) / 2));
+  const rh = Math.max(200, Math.floor((h - gap) / 2));
+  const rw = Math.max(300, w - cw - gap);
+  const bh = Math.max(200, h - rh - gap);
+  return [
+    { x: x0, y: y0, width: cw, height: rh },
+    { x: x0 + cw + gap, y: y0, width: rw, height: rh },
+    { x: x0, y: y0 + rh + gap, width: cw, height: bh },
+    { x: x0 + cw + gap, y: y0 + rh + gap, width: rw, height: bh },
+  ];
+}
+
+export function tileOpenWindows(mode: DesktopTilingMode, bounds: TilingBounds): void {
+  if (mode === 'floating') return;
+  const open = windows.filter((w) => !w.minimized);
+  if (open.length === 0) return;
+  const zones = computeTilingZones(mode, bounds);
+  let changed = false;
+  open.forEach((win, idx) => {
+    const zoneIdx = idx % zones.length;
+    const z = zones[zoneIdx];
+    if (
+      win.x !== z.x ||
+      win.y !== z.y ||
+      win.width !== z.width ||
+      win.height !== z.height ||
+      win.tileZone !== zoneIdx
+    ) {
+      win.x = z.x;
+      win.y = z.y;
+      win.width = z.width;
+      win.height = z.height;
+      win.tileZone = zoneIdx;
+      changed = true;
+    }
+  });
+  if (changed) {
+    windows = [...windows];
+    notify();
+  }
+}
+
+/** Reflow ONLY windows explicitly snapped into tile zones (leaves floating windows alone). */
+export function reflowSnappedWindows(mode: DesktopTilingMode, bounds: TilingBounds): void {
+  if (mode === 'floating') return;
+  const zones = computeTilingZones(mode, bounds);
+  let changed = false;
+  for (const win of windows) {
+    if (win.minimized || typeof win.tileZone !== 'number') continue;
+    const z = zones[win.tileZone % zones.length];
+    if (win.x !== z.x || win.y !== z.y || win.width !== z.width || win.height !== z.height) {
+      win.x = z.x;
+      win.y = z.y;
+      win.width = z.width;
+      win.height = z.height;
+      changed = true;
+    }
+  }
+  if (changed) {
     windows = [...windows];
     notify();
   }

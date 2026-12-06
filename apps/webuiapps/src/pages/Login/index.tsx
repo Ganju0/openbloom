@@ -6,10 +6,12 @@ interface AuthStatus {
   authenticated: boolean;
   loopback: boolean;
   address: string;
+  multiUser?: boolean;
 }
 
 const Login: React.FC = () => {
   const [status, setStatus] = useState<AuthStatus | null>(null);
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -54,7 +56,11 @@ const Login: React.FC = () => {
       const response = await fetch(setup ? '/api/auth/setup' : '/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify(
+          setup || !status.multiUser
+            ? { password }
+            : { username: username.trim() || 'admin', password },
+        ),
       });
       const data = await response.json();
       if (!response.ok) {
@@ -83,6 +89,24 @@ const Login: React.FC = () => {
         ) : (
           <p className={styles.note}>Signed-in sessions last 30 days.</p>
         )}
+        {!setup && status?.multiUser && (
+          <>
+            <label className={styles.label} htmlFor="openroom-username">
+              Username
+            </label>
+            <input
+              id="openroom-username"
+              className={styles.input}
+              type="text"
+              value={username}
+              onChange={(event) => setUsername(event.target.value)}
+              placeholder="admin"
+              disabled={!status || busy}
+              autoFocus
+              autoComplete="username"
+            />
+          </>
+        )}
         <label className={styles.label} htmlFor="openroom-password">
           Password
         </label>
@@ -93,7 +117,7 @@ const Login: React.FC = () => {
           value={password}
           onChange={(event) => setPassword(event.target.value)}
           disabled={!status || (setup && !canSetup) || busy}
-          autoFocus
+          autoFocus={setup || !status?.multiUser}
           autoComplete={setup ? 'new-password' : 'current-password'}
         />
         {setup && (

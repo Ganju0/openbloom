@@ -7,6 +7,7 @@ import {
 } from '../characterManager';
 import { DEFAULT_AUDREY } from '../audreyCharacter';
 import { DEFAULT_SAKURA } from '../sakuraCharacter';
+import { DEFAULT_DEEPSEEK_WHALE } from '../deepseekWhaleCharacter';
 
 describe('bundled default characters', () => {
   it('bundles Sakura and selects her by default', () => {
@@ -22,8 +23,9 @@ describe('bundled default characters', () => {
       defaultsVersion: 7,
     });
 
-    expect(migrated.defaultsVersion).toBe(8);
+    expect(migrated.defaultsVersion).toBe(9);
     expect(migrated.items[DEFAULT_SAKURA.id]).toBe(DEFAULT_SAKURA);
+    expect(migrated.items[DEFAULT_DEEPSEEK_WHALE.id]).toBe(DEFAULT_DEEPSEEK_WHALE);
     expect(migrated.activeId).toBe(DEFAULT_SAKURA.id);
   });
 

@@ -337,33 +337,7 @@ export async function chat(
   return chatOpenAI(messages, tools, config, signal, options);
 }
 
-/**
- * Fetch the model list from an OpenAI-compatible (or Anthropic-compatible)
- * endpoint. Returns sorted, de-duplicated ids. Throws on a non-OK response.
- */
-export async function fetchAvailableModels(config: LLMConfig): Promise<string[]> {
-  const baseUrl = (config.baseUrl || '').trim().replace(/\/+$/, '');
-  if (!baseUrl) return [];
-
-  const targetUrl = joinUrl(baseUrl, hasVersionSuffix(baseUrl) ? 'models' : 'v1/models');
-  const headers: Record<string, string> = {
-    'X-LLM-Target-URL': targetUrl,
-    ...parseCustomHeaders(config.customHeaders),
-  };
-  if (config.provider === 'anthropic' || config.provider === 'minimax') {
-    headers['anthropic-version'] = '2023-06-01';
-    if (config.apiKey.trim()) headers['x-api-key'] = config.apiKey;
-  } else if (config.apiKey.trim()) {
-    headers.Authorization = `Bearer ${config.apiKey}`;
-  }
-
-  const res = await fetch('/api/llm-proxy', { method: 'GET', headers });
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`Model list error ${res.status}: ${text}`.slice(0, 300));
-  }
-
-  const data = (await res.json()) as unknown;
+function parseModelListPayload(data: unknown): string[] {
   let raw: unknown = data;
   if (!Array.isArray(data) && data && typeof data === 'object') {
     const obj = data as Record<string, unknown>;
@@ -380,6 +354,56 @@ export async function fetchAvailableModels(config: LLMConfig): Promise<string[]>
     .filter((id): id is string => typeof id === 'string' && id.length > 0);
 
   return Array.from(new Set(ids)).sort();
+}
+
+/**
+ * Fetch the model list from an OpenAI-compatible (or Anthropic-compatible)
+ * endpoint. Returns sorted, de-duplicated ids. Throws on a non-OK response.
+ */
+export async function fetchAvailableModels(config: LLMConfig): Promise<string[]> {
+  const baseUrl = (config.baseUrl || '').trim().replace(/\/+$/, '');
+  if (!baseUrl) return [];
+
+  const isAnthropic = config.provider === 'anthropic' || config.provider === 'minimax';
+  const buildHeaders = (targetUrl: string): Record<string, string> => {
+    const headers: Record<string, string> = {
+      'X-LLM-Target-URL': targetUrl,
+      ...parseCustomHeaders(config.customHeaders),
+    };
+    if (isAnthropic) {
+      headers['anthropic-version'] = '2023-06-01';
+      if (config.apiKey.trim()) headers['x-api-key'] = config.apiKey;
+    } else if (config.apiKey.trim()) {
+      headers.Authorization = `Bearer ${config.apiKey}`;
+    }
+    return headers;
+  };
+
+  const modelsPath = hasVersionSuffix(baseUrl) ? 'models' : 'v1/models';
+  const targetUrl = joinUrl(baseUrl, modelsPath);
+  const res = await fetch('/api/llm-proxy', { method: 'GET', headers: buildHeaders(targetUrl) });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Model list error ${res.status}: ${text}`.slice(0, 300));
+  }
+
+  const ids = parseModelListPayload((await res.json()) as unknown);
+  if (ids.length > 0 || isAnthropic) return ids;
+
+  // Fallback for TabbyAPI when no model is loaded yet (/v1/models is empty, /v1/model/list lists disk models)
+  const tabbyPath = hasVersionSuffix(baseUrl) ? 'model/list' : 'v1/model/list';
+  try {
+    const fallbackRes = await fetch('/api/llm-proxy', {
+      method: 'GET',
+      headers: buildHeaders(joinUrl(baseUrl, tabbyPath)),
+    });
+    if (fallbackRes.ok) {
+      return parseModelListPayload((await fallbackRes.json()) as unknown);
+    }
+  } catch {
+    // ignore fallback errors
+  }
+  return ids;
 }
 
 /**
@@ -514,8 +538,9 @@ async function chatOpenAI(
 }
 
 /**
- * Raw text completion (not chat). Used by "Continue" so the model appends to
- * the existing assistant message instead of starting a new one.
+ * Raw text completion (with seamless chat-prefill fallback). Used by "Continue"
+ * so the model appends cleanly to an existing assistant message instead of
+ * starting a brand-new turn.
  */
 export async function completeText(
   messages: ChatMessage[],
@@ -523,60 +548,88 @@ export async function completeText(
   signal?: AbortSignal,
   maxTokens = 256,
   requestOverrides?: Record<string, unknown>,
+  options?: { characterName?: string; userName?: string },
 ): Promise<string> {
-  if (config.provider === 'anthropic' || config.provider === 'minimax') {
-    throw new Error('Continue requires an OpenAI-compatible /completions endpoint.');
-  }
   const last = messages[messages.length - 1];
   if (!last || last.role !== 'assistant') throw new Error('Nothing to continue.');
 
-  const label = (role: string) =>
-    role === 'user' ? 'User' : role === 'assistant' ? 'Assistant' : 'System';
-  const prior = messages
-    .slice(0, -1)
-    .map((m) => `${label(m.role)}: ${m.content}`)
-    .join('\n');
-  const prompt = `${prior ? `${prior}\n` : ''}Assistant: ${last.content}`;
+  const charLabel = options?.characterName?.trim() || 'Assistant';
+  const userLabel = options?.userName?.trim() || 'User';
 
   const params = await loadModelParams(config.model);
-  const body = mergeModelParams<Record<string, unknown>>(
-    {
-      model: config.model,
-      prompt,
-      max_tokens: maxTokens,
-      temperature: 0.8,
-      stop: ['\nUser:', '\nuser:'],
-      stream: false,
-    },
-    params,
-  );
-  if (requestOverrides) {
-    for (const [key, value] of Object.entries(requestOverrides)) {
-      if (key === 'model' || key === 'prompt' || key === 'stream') continue;
-      body[key] = value;
+
+  // For OpenAI-compatible servers (llama.cpp, llama-swap, TabbyAPI, vLLM, etc.),
+  // try raw /v1/completions first with system context + character labels.
+  if (config.provider !== 'anthropic' && config.provider !== 'minimax') {
+    const label = (role: string) =>
+      role === 'user' ? userLabel : role === 'assistant' ? charLabel : 'System';
+    const prior = messages
+      .slice(0, -1)
+      .filter((m) => m.role !== 'tool' && Boolean(m.content?.trim()))
+      .map((m) => `${label(m.role)}: ${m.content}`)
+      .join('\n\n');
+    const prompt = `${prior ? `${prior}\n\n` : ''}${charLabel}: ${last.content}`;
+
+    const body = mergeModelParams<Record<string, unknown>>(
+      {
+        model: config.model,
+        prompt,
+        max_tokens: maxTokens,
+        temperature: 0.8,
+        stop: [`\n${userLabel}:`, '\nUser:', '\nuser:'],
+        stream: false,
+      },
+      params,
+    );
+    if (requestOverrides) {
+      for (const [key, value] of Object.entries(requestOverrides)) {
+        if (key === 'model' || key === 'prompt' || key === 'stream') continue;
+        body[key] = value;
+      }
+    }
+    const targetUrl = joinUrl(
+      config.baseUrl,
+      hasVersionSuffix(config.baseUrl) ? 'completions' : 'v1/completions',
+    );
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-LLM-Target-URL': targetUrl,
+      ...parseCustomHeaders(config.customHeaders),
+    };
+    if (config.apiKey.trim()) headers.Authorization = `Bearer ${config.apiKey}`;
+
+    const res = await fetchWithRetry(
+      '/api/llm-proxy',
+      { method: 'POST', headers, body: JSON.stringify(body), signal },
+      signal,
+    );
+    if (res.ok) {
+      const text = await res.text();
+      const data = JSON.parse(text);
+      const completion = data.choices?.[0]?.text ?? data.choices?.[0]?.message?.content ?? '';
+      return String(completion).replace(/\s+$/, '');
+    }
+    // If server doesn't expose /completions (404/405/400), fall back to chat continuation below
+    if (res.status !== 404 && res.status !== 405 && res.status !== 400) {
+      const text = await res.text();
+      throw new Error(`LLM API error ${res.status}: ${text}`);
     }
   }
-  const targetUrl = joinUrl(
-    config.baseUrl,
-    hasVersionSuffix(config.baseUrl) ? 'completions' : 'v1/completions',
-  );
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'X-LLM-Target-URL': targetUrl,
-    ...parseCustomHeaders(config.customHeaders),
-  };
-  if (config.apiKey.trim()) headers.Authorization = `Bearer ${config.apiKey}`;
 
-  const res = await fetchWithRetry(
-    '/api/llm-proxy',
-    { method: 'POST', headers, body: JSON.stringify(body), signal },
-    signal,
-  );
-  const text = await res.text();
-  if (!res.ok) throw new Error(`LLM API error ${res.status}: ${text}`);
-  const data = JSON.parse(text);
-  const completion = data.choices?.[0]?.text ?? data.choices?.[0]?.message?.content ?? '';
-  return String(completion).trim();
+  // Fallback for chat-only endpoints (Anthropic, OpenAI chat-only, etc.):
+  // ask the model to continue seamlessly from the exact end of its last message.
+  const continueMessages: ChatMessage[] = [
+    ...messages,
+    {
+      role: 'user',
+      content:
+        'Continue your previous message directly from where it left off. Do not repeat what you already wrote; output only the continuation.',
+    },
+  ];
+  const resp = await chat(continueMessages, [], config, undefined, signal, {
+    requestOverrides: requestOverrides as Record<string, number | string> | undefined,
+  });
+  return String(resp.content || '').replace(/\s+$/, '');
 }
 
 async function chatAnthropic(

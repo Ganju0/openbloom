@@ -156,6 +156,8 @@ export async function dispatchAgentAction(action: {
     if (action.action_type === 'SET_WALLPAPER') {
       const url = action.params?.wallpaper_url;
       if (!url) return 'error: missing wallpaper_url';
+      const loopParam = action.params?.loop;
+      const loop = loopParam !== 'false';
       await idb.putTextFilesByJSON({
         files: [
           {
@@ -165,7 +167,7 @@ export async function dispatchAgentAction(action: {
           },
         ],
       });
-      osEventCallbacks.forEach((cb) => cb({ type: 'SET_WALLPAPER', wallpaper_url: url }));
+      osEventCallbacks.forEach((cb) => cb({ type: 'SET_WALLPAPER', wallpaper_url: url, loop }));
       return 'success';
     }
     return 'error: unknown OS action';

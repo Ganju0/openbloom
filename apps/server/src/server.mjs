@@ -1,20 +1,15 @@
 import { createServer } from 'node:http';
-import { readFile, writeFile, rename, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { parse as parseYaml } from 'yaml';
 
 const PORT = Number(process.env.PORT || 3001);
 const LLAMA_SWAP_URL = (process.env.LLAMA_SWAP_URL || 'http://127.0.0.1:8888').replace(/\/+$/, '');
-const COMFY_URL = (process.env.COMFY_URL || 'http://127.0.0.1:8189').replace(/\/+$/, '');
-const LLAMA_SWAP_CONFIG =
-  process.env.LLAMA_SWAP_CONFIG || '/mnt/4TBNVME/AI/LLMs/configs/llama-swap-debian/config.yaml';
+const COMFY_URL = (process.env.COMFY_URL || 'http://127.0.0.1:8188').replace(/\/+$/, '');
 const DATA_DIR = process.env.OPENROOM_DATA_DIR || join(homedir(), '.openroom');
 const PARAMS_DIR = join(DATA_DIR, 'models');
 const SAFE_ID = /^[A-Za-z0-9_.-]+$/;
-
-const ENTRY_KEY = /^ {2}("([^"]+)"|'([^']+)'|([A-Za-z0-9_.-]+)):\s*$/;
 
 // The sidecar is a long-lived proxy; never let one client's disconnect kill it.
 process.on('unhandledRejection', (err) => {
@@ -55,56 +50,22 @@ async function readBody(req) {
   return Buffer.concat(chunks);
 }
 
-function modelIdFromLine(line) {
-  const match = ENTRY_KEY.exec(line);
-  if (!match) return undefined;
-  return match[2] || match[3] || match[4];
-}
-
-function findEntry(lines, id) {
-  let start = -1;
-  for (let i = 0; i < lines.length; i++) {
-    if (modelIdFromLine(lines[i]) === id) {
-      start = i;
-      break;
-    }
-  }
-  if (start < 0) return undefined;
-
-  let end = start + 1;
-  while (end < lines.length) {
-    const line = lines[end];
-    if (line.trim() === '') {
-      end++;
-      continue;
-    }
-    if (!/^ {4}/.test(line)) break;
-    end++;
-  }
-  return { start, end };
-}
-
-function validateEntry(id, entryText) {
-  let parsed;
-  try {
-    parsed = parseYaml(`models:\n${entryText}`);
-  } catch (err) {
-    return `invalid YAML: ${err.message}`;
-  }
-  if (!parsed?.models || !(id in parsed.models)) {
-    return `entry does not define model "${id}"`;
-  }
-  return undefined;
-}
-
 async function proxy(req, res, path) {
   const target = `${LLAMA_SWAP_URL}${path}`;
   const body = await readBody(req);
   const headers = {};
   for (const [key, value] of Object.entries(req.headers)) {
-    if (['host', 'connection', 'content-length', 'accept-encoding'].includes(key)) continue;
+    if (['host', 'connection', 'content-length', 'accept-encoding', 'cookie'].includes(key)) {
+      continue;
+    }
     if (typeof value === 'string') headers[key] = value;
   }
+
+  const controller = new AbortController();
+  const abortUpstream = () => {
+    if (!res.writableEnded) controller.abort();
+  };
+  res.on('close', abortUpstream);
 
   let upstream;
   try {
@@ -112,13 +73,19 @@ async function proxy(req, res, path) {
       method: req.method,
       headers,
       body: body.length > 0 ? body : undefined,
+      signal: controller.signal,
     });
   } catch (err) {
-    json(res, 502, { error: String(err) }, req.headers.origin);
+    res.off('close', abortUpstream);
+    if (!controller.signal.aborted) {
+      json(res, 502, { error: String(err) }, req.headers.origin);
+    }
     return;
   }
 
-  if (res.destroyed || res.writableEnded) {
+  if (res.destroyed || res.writableEnded || controller.signal.aborted) {
+    res.off('close', abortUpstream);
+    controller.abort();
     try {
       await upstream.body?.cancel();
     } catch {
@@ -135,6 +102,7 @@ async function proxy(req, res, path) {
   });
 
   if (!upstream.body) {
+    res.off('close', abortUpstream);
     endQuietly(res);
     return;
   }
@@ -143,12 +111,19 @@ async function proxy(req, res, path) {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (res.destroyed || res.writableEnded) break;
+      if (res.destroyed || res.writableEnded || controller.signal.aborted) break;
       res.write(value);
     }
   } catch {
     // client disconnected mid-stream
   } finally {
+    res.off('close', abortUpstream);
+    try {
+      await reader.cancel();
+    } catch {
+      // ignore
+    }
+    if (!res.writableEnded) controller.abort();
     endQuietly(res);
   }
 }
@@ -162,6 +137,7 @@ async function proxyAbsolute(req, res, target) {
         'host',
         'connection',
         'content-length',
+        'cookie',
         'accept-encoding',
         'x-comfy-target-url',
         'origin',
@@ -172,19 +148,31 @@ async function proxyAbsolute(req, res, target) {
     if (typeof value === 'string') headers[key] = value;
   }
 
+  const controller = new AbortController();
+  const abortUpstream = () => {
+    if (!res.writableEnded) controller.abort();
+  };
+  res.on('close', abortUpstream);
+
   let upstream;
   try {
     upstream = await fetch(target, {
       method: req.method,
       headers,
       body: body.length > 0 ? body : undefined,
+      signal: controller.signal,
     });
   } catch (err) {
-    json(res, 502, { error: String(err) }, req.headers.origin);
+    res.off('close', abortUpstream);
+    if (!controller.signal.aborted) {
+      json(res, 502, { error: String(err) }, req.headers.origin);
+    }
     return;
   }
 
-  if (res.destroyed || res.writableEnded) {
+  if (res.destroyed || res.writableEnded || controller.signal.aborted) {
+    res.off('close', abortUpstream);
+    controller.abort();
     try {
       await upstream.body?.cancel();
     } catch {
@@ -200,6 +188,7 @@ async function proxyAbsolute(req, res, target) {
   });
 
   if (!upstream.body) {
+    res.off('close', abortUpstream);
     endQuietly(res);
     return;
   }
@@ -208,114 +197,21 @@ async function proxyAbsolute(req, res, target) {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (res.destroyed || res.writableEnded) break;
+      if (res.destroyed || res.writableEnded || controller.signal.aborted) break;
       res.write(value);
     }
   } catch {
     // client disconnected mid-stream
   } finally {
+    res.off('close', abortUpstream);
+    try {
+      await reader.cancel();
+    } catch {
+      // ignore
+    }
+    if (!res.writableEnded) controller.abort();
     endQuietly(res);
   }
-}
-
-async function readConfig() {
-  const text = await readFile(LLAMA_SWAP_CONFIG, 'utf-8');
-  return { text, lines: text.split('\n') };
-}
-
-async function handleConfig(req, res, url) {
-  const origin = req.headers.origin;
-
-  if (req.method === 'GET' && url.pathname === '/api/config/info') {
-    const { text, lines } = await readConfig();
-    const ids = lines.map(modelIdFromLine).filter(Boolean);
-    let errors = [];
-    try {
-      parseYaml(text);
-    } catch (err) {
-      errors = [err.message];
-    }
-    json(
-      res,
-      200,
-      { path: LLAMA_SWAP_CONFIG, modelCount: ids.length, models: ids, errors },
-      origin,
-    );
-    return;
-  }
-
-  if (req.method === 'GET' && url.pathname === '/api/config/model') {
-    const id = url.searchParams.get('id') || '';
-    if (!id) {
-      json(res, 400, { error: 'missing id' }, origin);
-      return;
-    }
-    const { lines } = await readConfig();
-    const range = findEntry(lines, id);
-    if (!range) {
-      json(res, 404, { error: `model "${id}" not found` }, origin);
-      return;
-    }
-    const entryText = lines.slice(range.start, range.end).join('\n');
-    json(
-      res,
-      200,
-      { path: LLAMA_SWAP_CONFIG, id, entryText, startLine: range.start + 1, endLine: range.end },
-      origin,
-    );
-    return;
-  }
-
-  if (req.method === 'POST' && url.pathname === '/api/config/model') {
-    const raw = await readBody(req);
-    let payload;
-    try {
-      payload = JSON.parse(raw.toString());
-    } catch {
-      json(res, 400, { error: 'invalid JSON' }, origin);
-      return;
-    }
-    const id = payload?.id;
-    const entryText = payload?.entryText;
-    if (typeof id !== 'string' || typeof entryText !== 'string') {
-      json(res, 400, { error: 'id and entryText are required' }, origin);
-      return;
-    }
-
-    const { text, lines } = await readConfig();
-    const range = findEntry(lines, id);
-    if (!range) {
-      json(res, 404, { error: `model "${id}" not found` }, origin);
-      return;
-    }
-
-    const entryError = validateEntry(id, entryText);
-    if (entryError) {
-      json(res, 400, { error: entryError }, origin);
-      return;
-    }
-
-    const next = [
-      ...lines.slice(0, range.start),
-      ...entryText.split('\n'),
-      ...lines.slice(range.end),
-    ];
-    const nextText = next.join('\n');
-    try {
-      parseYaml(nextText);
-    } catch (err) {
-      json(res, 400, { error: `invalid YAML after splice: ${err.message}` }, origin);
-      return;
-    }
-
-    const tmp = `${LLAMA_SWAP_CONFIG}.tmp`;
-    await writeFile(tmp, nextText, 'utf-8');
-    await rename(tmp, LLAMA_SWAP_CONFIG);
-    json(res, 200, { ok: true, path: LLAMA_SWAP_CONFIG, id }, origin);
-    return;
-  }
-
-  json(res, 405, { error: 'method not allowed' }, origin);
 }
 
 async function handleModelParams(req, res, url) {
@@ -386,7 +282,6 @@ export async function handleServerRequest(req, res) {
         {
           ok: true,
           llamaSwapUrl: LLAMA_SWAP_URL,
-          configPath: LLAMA_SWAP_CONFIG,
           dataDir: DATA_DIR,
         },
         origin,
@@ -404,10 +299,6 @@ export async function handleServerRequest(req, res) {
     }
     if (url.pathname.startsWith('/api/llamaswap')) {
       await proxy(req, res, url.pathname.slice('/api/llamaswap'.length) + url.search);
-      return true;
-    }
-    if (url.pathname.startsWith('/api/config')) {
-      await handleConfig(req, res, url);
       return true;
     }
     if (url.pathname === '/api/model-params') {

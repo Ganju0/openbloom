@@ -8,6 +8,7 @@
 import { DEFAULT_WALLPAPER } from './appearance';
 import { DEFAULT_AUDREY } from './audreyCharacter';
 import { DEFAULT_SAKURA } from './sakuraCharacter';
+import { DEFAULT_DEEPSEEK_WHALE } from './deepseekWhaleCharacter';
 import type { ThemePalette } from './themes';
 
 // ---------------------------------------------------------------------------
@@ -66,10 +67,15 @@ export interface CharacterConfig {
   /** Message bubble opacity (0–100) and blur in pixels. */
   bubble_opacity?: number;
   bubble_blur?: number;
-  /** Generate/show starting follow-up suggestions. */
+  /** Separate Immersion mode message bubble opacity (0–100) and blur (px). */
+  immersion_bubble_opacity?: number;
+  immersion_bubble_blur?: number;
+  /** Generate/show starting follow-up suggestions (off by default). */
   suggested_replies_enabled?: boolean;
   /** Desktop app ids hidden for this character. */
   disabled_apps?: string[];
+  /** Default-hidden desktop app ids explicitly enabled for this character. */
+  enabled_apps?: string[];
   /** Wallpaper crop center and zoom (percent / scale). */
   wallpaper_x?: number;
   wallpaper_y?: number;
@@ -84,11 +90,25 @@ export interface CharacterConfig {
   themePalette?: ThemePalette;
   /** Story mod explicitly attached to this character; null means no story mod. */
   mod_id?: string | null;
-  /** Per-character scene wallpaper. */
+  /** Per-character scene wallpaper (fallback for both orientations). */
   wallpaper?: string;
+  /** Optional orientation-specific wallpapers. */
+  desktop_wallpaper?: string;
+  mobile_wallpaper?: string;
   wallpaperFit?: 'cover' | 'contain';
   /** CSS background-position value, e.g. "center", "50% 20%". */
   wallpaperPosition?: string;
+  /** Allow video wallpapers to play audio (off by default). */
+  allow_wallpaper_audio?: boolean;
+  /** Play animated emotion portrait videos as full-bleed background wallpaper (e.g. Aoi). */
+  animated_bg_enabled?: boolean;
+  /** Optional interactive Live2D Cubism 4 model ID (served from /api/live2d). */
+  live2d_model_id?: string;
+  /** Live2D stage scale multiplier (default 1). */
+  live2d_scale?: number;
+  /** Live2D horizontal/vertical offset in percent of viewport (-50..50). */
+  live2d_offset_x?: number;
+  live2d_offset_y?: number;
 }
 
 /** Collection stored on disk */
@@ -239,11 +259,12 @@ export const DEFAULT_COLLECTION: CharacterCollection = {
     [DEFAULT_CHARACTER_ID]: DEFAULT_CHARACTER,
     [DEFAULT_AUDREY.id]: DEFAULT_AUDREY,
     [DEFAULT_SAKURA.id]: DEFAULT_SAKURA,
+    [DEFAULT_DEEPSEEK_WHALE.id]: DEFAULT_DEEPSEEK_WHALE,
   },
-  defaultsVersion: 8,
+  defaultsVersion: 9,
 };
 
-const DEFAULTS_VERSION = 8;
+const DEFAULTS_VERSION = 9;
 
 /**
  * Add bundled defaults that were introduced after a collection was created and

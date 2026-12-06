@@ -242,6 +242,13 @@ export function appGeneratorPlugin(options: AppGeneratorOptions): Plugin {
     configureServer(server) {
       viteServer = server;
       server.middlewares.use('/api/generate-apps', async (req, res) => {
+        const user = (req as { openroomUser?: { role?: string; primary?: boolean } | null })
+          .openroomUser;
+        if (user && !user.primary && user.role !== 'admin') {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Admin privileges required' }));
+          return;
+        }
         if (req.method !== 'POST') {
           res.writeHead(405, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'Method not allowed' }));

@@ -43,20 +43,22 @@ Prerequisites: Node.js 18+ and pnpm 9+.
 git clone https://github.com/Ganju0/openbloom.git
 cd openbloom
 pnpm install
-./run.sh
+./dev.sh            # solo / live-editing mode (default, single-user on :3000)
 ```
 
 Open <http://localhost:3000>. On the first run, create the password from the host machine, then open
 **Settings** and point the LLM provider at your backend.
 
-Production build and preview:
+Hosting / multi-user mode (compiled bundle, fast on mobile, unlocks guest accounts with per-user
+isolated folders and 500 MB default guest storage quota; pass `--no-build` to skip rebuilding):
 
 ```bash
-./run-prod.sh
+./start.sh
 ```
 
-`run.sh` and `run-prod.sh` load `.env.local` when present and force the correct `NODE_ENV`. Use them
-rather than a bare `pnpm dev` if you rely on the `/api` middleware.
+`dev.sh` (alias `run.sh`) and `start.sh` (alias `run-prod.sh`) load `.env.local` when present,
+support `PORT`, `OPENROOM_DATA_DIR`, and `OPENROOM_GUEST_QUOTA_MB` overrides, and force the correct
+`NODE_ENV`. Use them rather than a bare `pnpm dev` if you rely on the `/api` middleware.
 
 ## Backends
 
@@ -82,16 +84,18 @@ explicit value in **Request Params** if a backend needs one.
 
 ## Environment
 
-| Variable                         | Default                 | Purpose                                                                                                  |
-| -------------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------- |
-| `LLAMA_SWAP_URL`                 | `http://127.0.0.1:8888` | llama-swap control and chat endpoint                                                                     |
-| `LLAMA_SWAP_CONFIG`              | local config path       | YAML file the Backend app edits; set this to your llama-swap config                                      |
-| `COMFY_URL`                      | `http://127.0.0.1:8189` | ComfyUI endpoint for the `/api/comfy` proxy; Settings image base URL defaults to `http://127.0.0.1:8188` |
-| `OPENROOM_AUTH_PASSWORD`         | unset                   | Single-user password; otherwise set it from the host on first run                                        |
-| `OPENROOM_TERMINAL_ENABLED`      | off                     | Set to `1` to enable the terminal app                                                                    |
-| `OPENROOM_TERMINAL_ALLOW_REMOTE` | off                     | Set to `1` to allow non-loopback terminal clients                                                        |
-| `OPENROOM_TERMINAL_ALLOWED_IPS`  | empty                   | Comma-separated IPs/CIDRs allowed to use the remote terminal                                             |
-| `OPENROOM_TERMINAL_CWD`          | `$HOME`                 | Starting directory for new terminal sessions                                                             |
+| Variable                         | Default                 | Purpose                                                                                             |
+| -------------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------- |
+| `PORT`                           | `3000`                  | HTTP port for the web app and `/api` routes                                                         |
+| `OPENROOM_DATA_DIR`              | `~/.openroom`           | Root data directory (auto-created per instance)                                                     |
+| `OPENROOM_GUEST_QUOTA_MB`        | `500`                   | Per-guest total disk quota in MB (`0` = unlimited; admin is always unlimited)                       |
+| `LLAMA_SWAP_URL`                 | `http://127.0.0.1:8888` | Optional llama-swap control and chat endpoint                                                       |
+| `COMFY_URL`                      | `http://127.0.0.1:8188` | ComfyUI endpoint for the `/api/comfy` proxy                                                         |
+| `OPENROOM_AUTH_PASSWORD`         | unset                   | Single-user password; otherwise set it from the host on first run                                   |
+| `OPENROOM_TERMINAL_ENABLED`      | off                     | Set to `1` to enable the terminal app (admin-only)                                                  |
+| `OPENROOM_TERMINAL_ALLOW_REMOTE` | off                     | Set to `1` to allow non-loopback admin terminal clients                                             |
+| `OPENROOM_TERMINAL_ALLOWED_IPS`  | empty                   | Comma-separated IPs/CIDRs allowed to use the remote terminal                                        |
+| `OPENROOM_TERMINAL_CWD`          | `$HOME`                 | Starting directory for new terminal sessions                                                        |
 
 Put overrides in `.env.local` at the repo root; the launchers and the auth/terminal servers read it.
 

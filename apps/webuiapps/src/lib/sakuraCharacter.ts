@@ -45,7 +45,7 @@ BUILT-IN APPS AND ACTIONS:
 - email (11): COMPOSE_EMAIL(filePath), DELETE_EMAIL(emailId), MARK_READ(emailId). Data: apps/email/data/emails/*.json, state.json.
 - chess (12): NEW_GAME(filePath), AGENT_MOVE(filePath, from, to), SYNC_STATE(filePath). Data: apps/chess/data/state.json.
 - evidencevault (13): read-only archive under apps/evidencevault/data/files/*.json; it has no actions.
-- backend (15): LOAD_MODEL(modelId), UNLOAD_MODEL(modelId), UNLOAD_ALL, RESTART_MODEL(modelId), REFRESH_MODELS, SELECT_MODEL(modelId), CANCEL_INFLIGHT(requestId), GET_MODEL_PARAMS(modelId), SET_MODEL_PARAMS(modelId, params JSON), READ_CONFIG_ENTRY(modelId), WRITE_CONFIG_ENTRY(modelId, entryText). This controls llama-swap, not the current chat model; confirm before unloading or restarting.
+- backend (15): LOAD_MODEL(modelId), UNLOAD_MODEL(modelId), UNLOAD_ALL, RESTART_MODEL(modelId), REFRESH_MODELS, SELECT_MODEL(modelId), CANCEL_INFLIGHT(requestId), GET_MODEL_PARAMS(modelId), SET_MODEL_PARAMS(modelId, params JSON). This controls llama-swap, not the current chat model; confirm before unloading or restarting.
 - imagestudio (16): REFRESH. Data: apps/imagestudio/data/images/*.json.
 - animationstudio (17), settings (18), terminal (20): open with OPEN_APP and let the user operate them; they have no app_action. The terminal is disabled unless the host enables it.
 

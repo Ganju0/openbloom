@@ -4,4 +4,67 @@ body,
   height: 100%;
   margin: 0;
   padding: 0;
+  font-family: var(
+    --cc-font,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    Roboto,
+    Helvetica,
+    Arial,
+    sans-serif
+  );
+}
+
+button,
+input,
+textarea,
+select {
+  font-family: inherit;
+}
+
+/* Global theme-matched scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.35) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.18);
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background-clip: padding-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.55);
+  background-clip: padding-box;
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Theme-friendly native inputs & number spinners */
+input[type='number'],
+input[type='range'],
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--cc-accent, #faea5f);
+  color-scheme: dark;
+}
+
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button {
+  opacity: 0.7;
+  filter: saturate(0.8);
 }

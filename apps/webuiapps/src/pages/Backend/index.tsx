@@ -8,8 +8,6 @@ import {
   fetchRunning,
   fetchActivity,
   fetchLogsSnapshot,
-  fetchConfigModel,
-  saveConfigModel,
   loadModel,
   unloadModel,
   unloadAll,
@@ -36,18 +34,16 @@ import {
   ScrollText,
   Activity,
   Network,
-  FileText,
   SlidersHorizontal,
 } from 'lucide-react';
 import styles from './index.module.scss';
 
-type Tab = 'logs' | 'activity' | 'inflight' | 'config' | 'params';
+type Tab = 'logs' | 'activity' | 'inflight' | 'params';
 
 const TABS: Array<{ id: Tab; icon: React.ReactNode }> = [
   { id: 'logs', icon: <ScrollText size={12} /> },
   { id: 'activity', icon: <Activity size={12} /> },
   { id: 'inflight', icon: <Network size={12} /> },
-  { id: 'config', icon: <FileText size={12} /> },
   { id: 'params', icon: <SlidersHorizontal size={12} /> },
 ];
 
@@ -73,8 +69,6 @@ const Backend: React.FC = () => {
   const [logs, setLogs] = useState('');
   const [activity, setActivity] = useState<ActivityRow[]>([]);
   const [inflight, setInflight] = useState<InflightRequest[]>([]);
-  const [configEntry, setConfigEntry] = useState('');
-  const [configPath, setConfigPath] = useState('');
   const [paramsText, setParamsText] = useState('{}');
   const [filter, setFilter] = useState('');
   const [listOpen, setListOpen] = useState(() =>
@@ -109,6 +103,7 @@ const Backend: React.FC = () => {
           reportAction(APP_ID, ActionTypes.UNLOAD_MODEL, { modelId: id });
           await unloadModel(id);
         } else {
+          setSelectedId(id);
           reportAction(APP_ID, ActionTypes.LOAD_MODEL, { modelId: id });
           await loadModel(id);
           await updateSelectedModel(id);
@@ -241,24 +236,20 @@ const Backend: React.FC = () => {
   }, [refresh]);
 
   useEffect(() => {
-    if (!selectedId) return;
     let cancelled = false;
     const load = async () => {
       setError(null);
       try {
         if (activeTab === 'logs') {
-          const text = await fetchLogsSnapshot(selectedId);
+          const text = await fetchLogsSnapshot(undefined);
           if (!cancelled) setLogs(text);
         } else if (activeTab === 'activity') {
-          const page = await fetchActivity({ model: selectedId, limit: 50 });
+          const page = await fetchActivity({
+            ...(selectedId ? { model: selectedId } : {}),
+            limit: 50,
+          });
           if (!cancelled) setActivity(page.data);
-        } else if (activeTab === 'config') {
-          const info = await fetchConfigModel(selectedId);
-          if (!cancelled) {
-            setConfigEntry(info.entryText);
-            setConfigPath(info.path);
-          }
-        } else if (activeTab === 'params') {
+        } else if (activeTab === 'params' && selectedId) {
           const params = await loadModelParams(selectedId);
           if (!cancelled) setParamsText(JSON.stringify(params, null, 2));
         }
@@ -332,16 +323,6 @@ const Backend: React.FC = () => {
         }
         await saveModelParams(params.modelId, parsed);
         return `saved params ${params.modelId}`;
-      }
-      case ActionTypes.READ_CONFIG_ENTRY: {
-        if (!params.modelId) return 'error: missing modelId';
-        const info = await fetchConfigModel(params.modelId);
-        return info.entryText;
-      }
-      case ActionTypes.WRITE_CONFIG_ENTRY: {
-        if (!params.modelId) return 'error: missing modelId';
-        await saveConfigModel(params.modelId, params.entryText ?? '');
-        return `saved config ${params.modelId}`;
       }
       default:
         return `error: unknown action ${action.action_type}`;
@@ -442,127 +423,118 @@ const Backend: React.FC = () => {
         </aside>
 
         <section className={styles.detailPane}>
-          {!selectedId ? (
-            <div className={styles.empty}>{t('noModel')}</div>
-          ) : (
-            <>
-              <div className={styles.detailHeader}>
-                <div className={styles.detailTitle}>{selectedId}</div>
-                <button
-                  type="button"
-                  className={styles.btn}
-                  disabled={busy === selectedId}
-                  onClick={() => void handleRestart(selectedId)}
-                >
-                  <RotateCw size={12} />
-                  {t('restart')}
-                </button>
-              </div>
+          <div className={styles.detailHeader}>
+            <div className={styles.detailTitle}>{selectedId || 'Router'}</div>
+            {selectedId && (
+              <button
+                type="button"
+                className={styles.btn}
+                disabled={busy === selectedId}
+                onClick={() => void handleRestart(selectedId)}
+              >
+                <RotateCw size={12} />
+                {t('restart')}
+              </button>
+            )}
+          </div>
 
-              <nav className={styles.tabs}>
-                {TABS.map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    className={`${styles.tab} ${activeTab === tab.id ? styles.active : ''}`}
-                    onClick={() => {
-                      setActiveTab(tab.id);
-                      if (tab.id === 'logs' || tab.id === 'activity') setListOpen(false);
-                    }}
-                  >
-                    {tab.icon}
-                    {t(tab.id)}
-                  </button>
-                ))}
-              </nav>
+          <nav className={styles.tabs}>
+            {TABS.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                className={`${styles.tab} ${activeTab === tab.id ? styles.active : ''}`}
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  if (tab.id === 'logs' || tab.id === 'activity') setListOpen(false);
+                }}
+              >
+                {tab.icon}
+                {t(tab.id)}
+              </button>
+            ))}
+          </nav>
 
-              <div className={styles.tabBody}>
-                {activeTab === 'logs' && <pre className={styles.logs}>{logs || t('empty')}</pre>}
+          <div className={styles.tabBody}>
+            {activeTab === 'logs' && <pre className={styles.logs}>{logs || t('empty')}</pre>}
 
-                {activeTab === 'activity' &&
-                  (activity.length ? (
-                    <table className={styles.table}>
-                      <thead>
-                        <tr>
-                          <th>id</th>
-                          <th>time</th>
-                          <th>path</th>
-                          <th>status</th>
-                          <th>ms</th>
-                          <th>tok/s</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {activity.map((row) => (
-                          <tr key={row.id}>
-                            <td>{row.id}</td>
-                            <td>{row.timestamp}</td>
-                            <td>{row.req_path}</td>
-                            <td>{row.resp_status_code}</td>
-                            <td>{row.duration_ms}</td>
-                            <td>{row.tokens?.tokens_per_second?.toFixed(1) ?? '-'}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  ) : (
-                    <div className={styles.empty}>{t('empty')}</div>
-                  ))}
+            {activeTab === 'activity' &&
+              (activity.length ? (
+                <table className={styles.table}>
+                  <thead>
+                    <tr>
+                      <th>id</th>
+                      <th>time</th>
+                      <th>path</th>
+                      <th>status</th>
+                      <th>ms</th>
+                      <th>tok/s</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activity.map((row) => (
+                      <tr key={row.id}>
+                        <td>{row.id}</td>
+                        <td>{row.timestamp}</td>
+                        <td>{row.req_path}</td>
+                        <td>{row.resp_status_code}</td>
+                        <td>{row.duration_ms}</td>
+                        <td>{row.tokens?.tokens_per_second?.toFixed(1) ?? '-'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <div className={styles.empty}>{t('empty')}</div>
+              ))}
 
-                {activeTab === 'inflight' &&
-                  (modelInflight.length ? (
-                    <div>
-                      {modelInflight.map((req) => (
-                        <div key={req.id} className={styles.inflightRow}>
-                          <span className={styles.inflightPath}>
-                            {req.method} {req.req_path}
-                          </span>
-                          <span>{req.elapsed_ms}ms</span>
-                          <button
-                            type="button"
-                            className={styles.smallBtn}
-                            onClick={() => void handleCancel(req.id)}
-                          >
-                            <X size={11} />
-                            {t('cancel')}
-                          </button>
-                        </div>
-                      ))}
+            {activeTab === 'inflight' &&
+              ((selectedId ? modelInflight : inflight).length ? (
+                <div>
+                  {(selectedId ? modelInflight : inflight).map((req) => (
+                    <div key={req.id} className={styles.inflightRow}>
+                      <span className={styles.inflightPath}>
+                        {req.method} {req.req_path}
+                      </span>
+                      <span>{req.elapsed_ms}ms</span>
+                      <button
+                        type="button"
+                        className={styles.smallBtn}
+                        onClick={() => void handleCancel(req.id)}
+                      >
+                        <X size={11} />
+                        {t('cancel')}
+                      </button>
                     </div>
-                  ) : (
-                    <div className={styles.empty}>{t('empty')}</div>
                   ))}
+                </div>
+              ) : (
+                <div className={styles.empty}>{t('empty')}</div>
+              ))}
 
-                {activeTab === 'config' && (
-                  <>
-                    <div className={styles.path}>{configPath}</div>
-                    <pre className={styles.configView} data-testid="backend-config-view">
-                      {configEntry || t('empty')}
-                    </pre>
-                  </>
-                )}
-
-                {activeTab === 'params' && (
-                  <>
-                    <textarea
-                      className={styles.textarea}
-                      value={paramsText}
-                      onChange={(e) => setParamsText(e.target.value)}
-                      spellCheck={false}
-                    />
-                    <button
-                      type="button"
-                      className={styles.btn}
-                      disabled={busy === selectedId}
-                      onClick={() => void handleSaveParams()}
-                    >
-                      {t('save')}
-                    </button>
-                  </>
-                )}
-              </div>
-            </>
-          )}
+            {activeTab === 'params' &&
+              (!selectedId ? (
+                <div className={styles.empty}>{t('noModel')}</div>
+              ) : (
+                <>
+                  <textarea
+                    className={styles.textarea}
+                    value={paramsText}
+                    onChange={(e) => setParamsText(e.target.value)}
+                    spellCheck={false}
+                  />
+                  <button
+                    type="button"
+                    className={styles.btn}
+                    disabled={busy === selectedId}
+                    onClick={() => void handleSaveParams()}
+                  >
+                    <Save size={12} />
+                    {t('save')}
+                  </button>
+                </>
+              ))}
+          </div>
         </section>
       </div>
     </div>

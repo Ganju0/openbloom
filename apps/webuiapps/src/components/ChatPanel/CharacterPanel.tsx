@@ -14,6 +14,8 @@ import { importCharacterCard, saveCharacterImage } from '@/lib/characterImport';
 import { DEFAULT_THEME_ID, getThemeList, type ThemePalette } from '@/lib/themes';
 import { DEFAULT_WALLPAPER } from '@/lib/appearance';
 import { extractPaletteFromImage } from '@/lib/palette';
+import { fetchLive2DModels, type Live2DModelInfo } from '@/lib/live2dManager';
+import PersonasTab from './PersonasTab';
 import styles from './panel.module.scss';
 
 const HISTORY_SOURCE_LABELS: Record<CharacterSaveSource, string> = {
@@ -48,6 +50,7 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
   const [importError, setImportError] = useState<string | null>(null);
   const [importWarning, setImportWarning] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [panelTab, setPanelTab] = useState<'characters' | 'personas'>('characters');
   const [showTrash, setShowTrash] = useState(false);
   const [emptyConfirm, setEmptyConfirm] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -303,149 +306,186 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
       >
         {!embedded && (
           <div className={styles.panelHeader}>
-            <span className={styles.panelTitle}>Characters</span>
+            <span className={styles.panelTitle}>Characters &amp; Personas</span>
             <button className={styles.closeBtn} onClick={onClose}>
               <X size={18} />
             </button>
           </div>
         )}
 
-        <div className={styles.panelBody}>
-          {importWarning && <div className={styles.importWarning}>{importWarning}</div>}
-          {importError && <div className={styles.importError}>{importError}</div>}
-          <div className={styles.searchWrap}>
-            <Search size={14} className={styles.searchIcon} />
-            <input
-              className={styles.searchInput}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search characters or tags"
-              data-testid="character-search"
-            />
-          </div>
-          <div className={styles.listView}>
-            {filteredCharacters.length === 0 && (
-              <div className={styles.emptyList}>No characters match “{search.trim()}”.</div>
-            )}
-            {filteredCharacters.map((char) => (
-              <div
-                key={char.id}
-                className={`${styles.listItem} ${char.id === activeId ? styles.listItemActive : ''}`}
-                onClick={() => handleSelect(char.id)}
-              >
-                <div className={styles.listItemAvatar}>
-                  {char.character_meta_info?.base_image_url ? (
-                    <img src={char.character_meta_info.base_image_url} alt={char.character_name} />
-                  ) : (
-                    <span>{char.character_name.charAt(0)}</span>
-                  )}
-                </div>
-                <div className={styles.listItemInfo}>
-                  <div className={styles.listItemName}>{char.character_name}</div>
-                  {char.tags && char.tags.length > 0 && (
-                    <div className={styles.tagRow}>
-                      {char.tags.slice(0, 4).map((tag) => (
-                        <button
-                          key={tag}
-                          className={styles.tagChip}
-                          title={tag}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSearch(tag);
-                          }}
-                        >
-                          {tag}
-                        </button>
-                      ))}
-                      {char.tags.length > 4 && (
-                        <span className={styles.tagMore}>+{char.tags.length - 4}</span>
-                      )}
-                    </div>
-                  )}
-                </div>
-                <div className={styles.listItemActions}>
-                  {char.id === activeId && (
-                    <span className={styles.activeBadge}>
-                      <Check size={12} />
-                    </span>
-                  )}
-                  <button
-                    className={`${styles.listItemBtn} ${
-                      char.favorite ? styles.favoriteActive : ''
-                    }`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleToggleFavorite(char.id);
-                    }}
-                    title={char.favorite ? 'Remove from favorites' : 'Favorite'}
-                  >
-                    <Star size={14} fill={char.favorite ? 'currentColor' : 'none'} />
-                  </button>
-                  <button
-                    className={styles.listItemBtn}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openEditor(char.id);
-                    }}
-                    title="Edit"
-                  >
-                    Edit
-                  </button>
-                  {visibleCharacters.length > 1 && (
+        <div
+          style={{
+            display: 'flex',
+            gap: 6,
+            padding: '8px 16px 0',
+            borderBottom: '1px solid var(--cc-border, rgba(255,255,255,0.1))',
+          }}
+        >
+          <button
+            type="button"
+            className={panelTab === 'characters' ? styles.saveBtn : styles.cancelBtn}
+            style={{ borderRadius: '8px 8px 0 0', padding: '6px 14px' }}
+            onClick={() => setPanelTab('characters')}
+            data-testid="characters-tab-btn"
+          >
+            Characters
+          </button>
+          <button
+            type="button"
+            className={panelTab === 'personas' ? styles.saveBtn : styles.cancelBtn}
+            style={{ borderRadius: '8px 8px 0 0', padding: '6px 14px' }}
+            onClick={() => setPanelTab('personas')}
+            data-testid="personas-tab-btn"
+          >
+            Personas
+          </button>
+        </div>
+
+        {panelTab === 'personas' ? (
+          <PersonasTab activeCharacter={col.items[activeId] ?? visibleCharacters[0]} />
+        ) : (
+          <div className={styles.panelBody}>
+            {importWarning && <div className={styles.importWarning}>{importWarning}</div>}
+            {importError && <div className={styles.importError}>{importError}</div>}
+            <div className={styles.searchWrap}>
+              <Search size={14} className={styles.searchIcon} />
+              <input
+                className={styles.searchInput}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search characters or tags"
+                data-testid="character-search"
+              />
+            </div>
+            <div className={styles.listView}>
+              {filteredCharacters.length === 0 && (
+                <div className={styles.emptyList}>No characters match “{search.trim()}”.</div>
+              )}
+              {filteredCharacters.map((char) => (
+                <div
+                  key={char.id}
+                  className={`${styles.listItem} ${char.id === activeId ? styles.listItemActive : ''}`}
+                  onClick={() => handleSelect(char.id)}
+                >
+                  <div className={styles.listItemAvatar}>
+                    {char.character_meta_info?.base_image_url ? (
+                      <img
+                        src={char.character_meta_info.base_image_url}
+                        alt={char.character_name}
+                      />
+                    ) : (
+                      <span>{char.character_name.charAt(0)}</span>
+                    )}
+                  </div>
+                  <div className={styles.listItemInfo}>
+                    <div className={styles.listItemName}>{char.character_name}</div>
+                    {char.tags && char.tags.length > 0 && (
+                      <div className={styles.tagRow}>
+                        {char.tags.slice(0, 4).map((tag) => (
+                          <button
+                            key={tag}
+                            className={styles.tagChip}
+                            title={tag}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSearch(tag);
+                            }}
+                          >
+                            {tag}
+                          </button>
+                        ))}
+                        {char.tags.length > 4 && (
+                          <span className={styles.tagMore}>+{char.tags.length - 4}</span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <div className={styles.listItemActions}>
+                    {char.id === activeId && (
+                      <span className={styles.activeBadge}>
+                        <Check size={12} />
+                      </span>
+                    )}
+                    <button
+                      className={`${styles.listItemBtn} ${
+                        char.favorite ? styles.favoriteActive : ''
+                      }`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleToggleFavorite(char.id);
+                      }}
+                      title={char.favorite ? 'Remove from favorites' : 'Favorite'}
+                    >
+                      <Star size={14} fill={char.favorite ? 'currentColor' : 'none'} />
+                    </button>
                     <button
                       className={styles.listItemBtn}
                       onClick={(e) => {
                         e.stopPropagation();
-                        handleTrash(char.id);
+                        openEditor(char.id);
                       }}
-                      title="Move to trash"
+                      title="Edit"
                     >
-                      <Trash2 size={14} />
+                      Edit
                     </button>
-                  )}
+                    {visibleCharacters.length > 1 && (
+                      <button
+                        className={styles.listItemBtn}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleTrash(char.id);
+                        }}
+                        title="Move to trash"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
-        </div>
+        )}
 
-        <div className={styles.panelFooter}>
-          <button className={styles.addBtn} onClick={handleAdd}>
-            <Plus size={14} /> New Character
-          </button>
-          <button
-            className={styles.addBtn}
-            onClick={() => fileInputRef.current?.click()}
-            disabled={importing}
-          >
-            <Upload size={14} /> {importing ? 'Importing…' : 'Import Card'}
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".png,.zip"
-            hidden
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) void handleImport(file);
-              e.target.value = '';
-            }}
-          />
-          <button
-            className={styles.addBtn}
-            onClick={() => {
-              setEmptyConfirm(false);
-              setShowTrash(true);
-            }}
-          >
-            <Trash2 size={14} /> Trash
-            {trashedCharacters.length > 0 ? ` (${trashedCharacters.length})` : ''}
-          </button>
-          <div style={{ flex: 1 }} />
-          <button className={styles.saveBtn} onClick={handleSave}>
-            Select
-          </button>
-        </div>
+        {panelTab === 'characters' && (
+          <div className={styles.panelFooter}>
+            <button className={styles.addBtn} onClick={handleAdd}>
+              <Plus size={14} /> New Character
+            </button>
+            <button
+              className={styles.addBtn}
+              onClick={() => fileInputRef.current?.click()}
+              disabled={importing}
+            >
+              <Upload size={14} /> {importing ? 'Importing…' : 'Import Card'}
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".png,.zip"
+              hidden
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void handleImport(file);
+                e.target.value = '';
+              }}
+            />
+            <button
+              className={styles.addBtn}
+              onClick={() => {
+                setEmptyConfirm(false);
+                setShowTrash(true);
+              }}
+            >
+              <Trash2 size={14} /> Trash
+              {trashedCharacters.length > 0 ? ` (${trashedCharacters.length})` : ''}
+            </button>
+            <div style={{ flex: 1 }} />
+            <button className={styles.saveBtn} onClick={handleSave}>
+              Select
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -476,10 +516,14 @@ const CharacterEditor: React.FC<{
     character.avatar_mode ?? (character.character_meta_info?.emotion_videos ? 'animated' : 'card'),
   );
   const [imageUrl, setImageUrl] = useState(character.character_meta_info?.base_image_url || '');
-  const [imageUploading, setImageUploading] = useState<'avatar' | 'wallpaper' | null>(null);
+  const [imageUploading, setImageUploading] = useState<
+    'avatar' | 'wallpaper' | 'desktop_wallpaper' | 'mobile_wallpaper' | null
+  >(null);
   const [imageUploadError, setImageUploadError] = useState<string | null>(null);
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const wallpaperInputRef = useRef<HTMLInputElement>(null);
+  const desktopWallpaperInputRef = useRef<HTMLInputElement>(null);
+  const mobileWallpaperInputRef = useRef<HTMLInputElement>(null);
   const [theme, setTheme] = useState(character.theme || DEFAULT_THEME_ID);
   const [customPalette, setCustomPalette] = useState<ThemePalette | null>(
     character.themePalette ?? null,
@@ -487,12 +531,28 @@ const CharacterEditor: React.FC<{
   const [paletteBusy, setPaletteBusy] = useState(false);
   const [paletteError, setPaletteError] = useState<string | null>(null);
   const [wallpaper, setWallpaper] = useState(character.wallpaper || '');
+  const [desktopWallpaper, setDesktopWallpaper] = useState(character.desktop_wallpaper || '');
+  const [mobileWallpaper, setMobileWallpaper] = useState(character.mobile_wallpaper || '');
   const [wallpaperFit, setWallpaperFit] = useState<'cover' | 'contain'>(
     character.wallpaperFit === 'contain' ? 'contain' : 'cover',
   );
   const [wallpaperPosition, setWallpaperPosition] = useState(
     character.wallpaperPosition || 'center',
   );
+  const [allowWallpaperAudio, setAllowWallpaperAudio] = useState(
+    Boolean(character.allow_wallpaper_audio),
+  );
+  const [animatedBgEnabled, setAnimatedBgEnabled] = useState(
+    Boolean(character.animated_bg_enabled),
+  );
+  const [live2dModelId, setLive2dModelId] = useState(character.live2d_model_id || '');
+  const [live2dScale, setLive2dScale] = useState(character.live2d_scale ?? 1);
+  const [live2dOffsetX, setLive2dOffsetX] = useState(character.live2d_offset_x ?? 0);
+  const [live2dOffsetY, setLive2dOffsetY] = useState(character.live2d_offset_y ?? 0);
+  const [live2dModels, setLive2dModels] = useState<Live2DModelInfo[]>([]);
+  useEffect(() => {
+    void fetchLive2DModels().then(setLive2dModels);
+  }, []);
   const [emotions, setEmotions] = useState<string[]>([...character.character_emotion_list]);
   const [emotionImages, setEmotionImages] = useState<Record<string, string>>(() => {
     const images: Record<string, string> = { ...character.character_meta_info?.emotion_images };
@@ -562,7 +622,10 @@ const CharacterEditor: React.FC<{
     }
   };
 
-  const handleUploadImage = async (file: File, kind: 'avatar' | 'wallpaper') => {
+  const handleUploadImage = async (
+    file: File,
+    kind: 'avatar' | 'wallpaper' | 'desktop_wallpaper' | 'mobile_wallpaper',
+  ) => {
     setImageUploading(kind);
     setImageUploadError(null);
     try {
@@ -570,6 +633,10 @@ const CharacterEditor: React.FC<{
       if (kind === 'avatar') {
         setImageUrl(url);
         if (!wallpaper.trim()) setWallpaper(url);
+      } else if (kind === 'desktop_wallpaper') {
+        setDesktopWallpaper(url);
+      } else if (kind === 'mobile_wallpaper') {
+        setMobileWallpaper(url);
       } else {
         setWallpaper(url);
       }
@@ -603,6 +670,7 @@ const CharacterEditor: React.FC<{
     }
 
     onSave({
+      ...character,
       id: character.id,
       character_name: name.trim() || 'Unnamed',
       character_desc: desc.trim(),
@@ -631,8 +699,16 @@ const CharacterEditor: React.FC<{
       theme,
       themePalette: customPalette ?? undefined,
       wallpaper: wallpaper.trim() || imageUrl.trim() || undefined,
+      desktop_wallpaper: desktopWallpaper.trim() || undefined,
+      mobile_wallpaper: mobileWallpaper.trim() || undefined,
       wallpaperFit,
       wallpaperPosition,
+      allow_wallpaper_audio: allowWallpaperAudio,
+      animated_bg_enabled: animatedBgEnabled,
+      live2d_model_id: live2dModelId || undefined,
+      live2d_scale: live2dModelId ? live2dScale : undefined,
+      live2d_offset_x: live2dModelId ? live2dOffsetX : undefined,
+      live2d_offset_y: live2dModelId ? live2dOffsetY : undefined,
     });
   };
 
@@ -837,7 +913,7 @@ const CharacterEditor: React.FC<{
                 ref={wallpaperInputRef}
                 data-testid="character-wallpaper-upload"
                 type="file"
-                accept="image/*"
+                accept="image/*,video/*"
                 hidden
                 onChange={(e) => {
                   const file = e.target.files?.[0];
@@ -869,6 +945,151 @@ const CharacterEditor: React.FC<{
                 <option value="right">Right</option>
               </select>
             </div>
+            <label className={styles.checkboxRow} style={{ marginTop: 8 }}>
+              <input
+                type="checkbox"
+                checked={allowWallpaperAudio}
+                onChange={(e) => setAllowWallpaperAudio(e.target.checked)}
+                data-testid="allow-wallpaper-audio"
+              />
+              <span>Allowed to play background audio</span>
+            </label>
+            <label className={styles.checkboxRow} style={{ marginTop: 6 }}>
+              <input
+                type="checkbox"
+                checked={animatedBgEnabled}
+                onChange={(e) => setAnimatedBgEnabled(e.target.checked)}
+                data-testid="animated-bg-enabled"
+              />
+              <span>Use animated portrait clips as background wallpaper</span>
+            </label>
+          </div>
+
+          <div className={styles.field}>
+            <label className={styles.label}>Desktop Wallpaper (optional landscape override)</label>
+            <div className={styles.uploadRow}>
+              <input
+                className={styles.input}
+                value={desktopWallpaper}
+                onChange={(e) => setDesktopWallpaper(e.target.value)}
+                placeholder="Blank = use Scene Wallpaper above"
+                data-testid="character-desktop-wallpaper"
+              />
+              <button
+                className={styles.addBtn}
+                onClick={() => desktopWallpaperInputRef.current?.click()}
+                disabled={imageUploading !== null}
+              >
+                <Upload size={14} />{' '}
+                {imageUploading === 'desktop_wallpaper' ? 'Uploading…' : 'Upload'}
+              </button>
+              <input
+                ref={desktopWallpaperInputRef}
+                data-testid="character-desktop-wallpaper-upload"
+                type="file"
+                accept="image/*,video/*"
+                hidden
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void handleUploadImage(file, 'desktop_wallpaper');
+                  e.target.value = '';
+                }}
+              />
+            </div>
+          </div>
+
+          <div className={styles.field}>
+            <label className={styles.label}>Mobile Wallpaper (optional portrait override)</label>
+            <div className={styles.uploadRow}>
+              <input
+                className={styles.input}
+                value={mobileWallpaper}
+                onChange={(e) => setMobileWallpaper(e.target.value)}
+                placeholder="Blank = use Scene Wallpaper above"
+                data-testid="character-mobile-wallpaper"
+              />
+              <button
+                className={styles.addBtn}
+                onClick={() => mobileWallpaperInputRef.current?.click()}
+                disabled={imageUploading !== null}
+              >
+                <Upload size={14} />{' '}
+                {imageUploading === 'mobile_wallpaper' ? 'Uploading…' : 'Upload'}
+              </button>
+              <input
+                ref={mobileWallpaperInputRef}
+                data-testid="character-mobile-wallpaper-upload"
+                type="file"
+                accept="image/*,video/*"
+                hidden
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void handleUploadImage(file, 'mobile_wallpaper');
+                  e.target.value = '';
+                }}
+              />
+            </div>
+          </div>
+
+          <div className={styles.field}>
+            <label className={styles.label}>Interactive Live2D Model (Cubism 4)</label>
+            <select
+              className={styles.input}
+              value={live2dModelId}
+              onChange={(e) => setLive2dModelId(e.target.value)}
+              data-testid="character-live2d-select"
+            >
+              <option value="">None (use wallpaper / portrait)</option>
+              {live2dModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name} ({m.expressions.length} expr · {m.motions.length} motions)
+                </option>
+              ))}
+            </select>
+            {live2dModelId && (
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '1fr 1fr 1fr',
+                  gap: 8,
+                  marginTop: 8,
+                }}
+              >
+                <label className={styles.label}>
+                  Scale ({live2dScale.toFixed(2)}x)
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={2}
+                    step={0.05}
+                    value={live2dScale}
+                    onChange={(e) => setLive2dScale(Number(e.target.value))}
+                  />
+                </label>
+                <label className={styles.label}>
+                  Offset X ({live2dOffsetX}%)
+                  <input
+                    type="range"
+                    min={-40}
+                    max={40}
+                    step={1}
+                    value={live2dOffsetX}
+                    onChange={(e) => setLive2dOffsetX(Number(e.target.value))}
+                  />
+                </label>
+                <label className={styles.label}>
+                  Offset Y ({live2dOffsetY}%)
+                  <input
+                    type="range"
+                    min={-40}
+                    max={40}
+                    step={1}
+                    value={live2dOffsetY}
+                    onChange={(e) => setLive2dOffsetY(Number(e.target.value))}
+                  />
+                </label>
+              </div>
+            )}
           </div>
 
           <div className={styles.field}>

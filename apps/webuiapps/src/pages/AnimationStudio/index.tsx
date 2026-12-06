@@ -7,7 +7,13 @@ import {
   loadImageGenConfig,
   type ImageGenConfig,
 } from '@/lib/imageGenClient';
-import { generateH3Video } from '@/lib/videoGenClient';
+import {
+  cancelServerJob,
+  fetchActiveJob,
+  followServerJob,
+  listServerJobs,
+  startVideoJob,
+} from '@/lib/serverJobsClient';
 import {
   DEFAULT_COLLECTION,
   getActiveCharacter,
@@ -70,10 +76,51 @@ const AnimationStudio: React.FC = () => {
   const [status, setStatus] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
-  const [videoBase64, setVideoBase64] = useState<string | null>(null);
   const [videoName, setVideoName] = useState<string | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
-  const objectUrlRef = useRef<string | null>(null);
+  const activeJobIdRef = useRef<string | null>(null);
+  const detachRef = useRef<AbortController | null>(null);
+
+  const attachToVideoJob = useCallback(async (jobId: string) => {
+    if (activeJobIdRef.current === jobId) return;
+    detachRef.current?.abort();
+    const detach = new AbortController();
+    detachRef.current = detach;
+    activeJobIdRef.current = jobId;
+    setBusy(true);
+    setError(null);
+    setStatus('Rendering with MiniMax H3 (a few minutes)…');
+    try {
+      const done = await followServerJob(
+        jobId,
+        {
+          onStatus: (stage) => setStatus(stage),
+        },
+        detach.signal,
+      );
+      if (done.status === 'done' && done.result) {
+        const res = done.result as { src?: string; filename?: string; emotion?: string };
+        if (res.src) setVideoUrl(res.src);
+        if (res.filename) setVideoName(res.filename);
+        if (res.emotion) setEmotion(res.emotion);
+        setStatus('Ready (saved on server)');
+      } else if (done.status === 'cancelled') {
+        setStatus('Cancelled');
+      } else if (done.status === 'error') {
+        setError(done.error || 'Video generation failed.');
+        setStatus('');
+      }
+    } catch (err) {
+      if (!detach.signal.aborted) {
+        setError(err instanceof Error ? err.message : String(err));
+        setStatus('');
+      }
+    } finally {
+      if (activeJobIdRef.current === jobId) {
+        activeJobIdRef.current = null;
+        setBusy(false);
+      }
+    }
+  }, []);
 
   useEffect(() => {
     reportLifecycle(AppLifecycle.READY);
@@ -97,11 +144,29 @@ const AnimationStudio: React.FC = () => {
         if (cfg?.provider === 'comfyui') setConfig(cfg);
       })
       .catch(() => {});
+
+    void (async () => {
+      const active = await fetchActiveJob({ kind: 'video' });
+      if (active && active.status === 'running') {
+        void attachToVideoJob(active.id);
+        return;
+      }
+      const recent = await listServerJobs({ kind: 'video', status: 'done' });
+      const latest = recent[0];
+      const res = latest?.result as { src?: string; filename?: string; emotion?: string } | null;
+      if (res?.src) {
+        setVideoUrl(res.src);
+        if (res.filename) setVideoName(res.filename);
+        if (res.emotion) setEmotion(res.emotion);
+        setStatus('Loaded latest rendered video');
+      }
+    })();
+
     return () => {
-      if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
-      abortRef.current?.abort();
+      // Detach SSE listener without cancelling the background H3 render
+      detachRef.current?.abort();
     };
-  }, []);
+  }, [attachToVideoJob]);
 
   const pickEmotion = useCallback((id: string) => {
     const e = EMOTIONS.find((x) => x.id === id);
@@ -128,72 +193,51 @@ const AnimationStudio: React.FC = () => {
     }
     setBusy(true);
     setError(null);
-    setStatus('Uploading source image…');
-    const controller = new AbortController();
-    abortRef.current = controller;
+    setVideoName(null);
+    setStatus('Submitting background H3 job…');
     try {
-      setVideoBase64(null);
-      setVideoName(null);
-      setStatus('Rendering with MiniMax H3 (a few minutes)…');
-      const result = await generateH3Video({
-        config,
+      const collection = loadCharacterCollectionSync() ?? DEFAULT_COLLECTION;
+      const active = collection.items[collection.activeId];
+      const { jobId } = await startVideoJob({
+        sessionPath: getSessionPath(),
+        characterId: active?.id,
         imageUrl,
         prompt,
         seconds,
-        signal: controller.signal,
+        emotion,
+        config,
       });
-      const bytes = Uint8Array.from(atob(result.base64), (c) => c.charCodeAt(0));
-      const blob = new Blob([bytes], { type: result.mimeType || 'video/mp4' });
-      if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
-      const url = URL.createObjectURL(blob);
-      objectUrlRef.current = url;
-      setVideoUrl(url);
-      setVideoBase64(result.base64);
-      setVideoName(result.filename);
-      setStatus('Ready');
+      await attachToVideoJob(jobId);
     } catch (err) {
-      if (controller.signal.aborted) {
-        setStatus('Cancelled');
-      } else {
-        setError(err instanceof Error ? err.message : String(err));
-        setStatus('');
-      }
-    } finally {
-      abortRef.current = null;
+      setError(err instanceof Error ? err.message : String(err));
+      setStatus('');
       setBusy(false);
     }
-  }, [imageUrl, config, prompt, seconds]);
+  }, [imageUrl, config, prompt, seconds, emotion, attachToVideoJob]);
 
   const handleCancel = useCallback(() => {
-    abortRef.current?.abort();
+    const id = activeJobIdRef.current;
+    if (id) void cancelServerJob(id);
+    detachRef.current?.abort();
+    activeJobIdRef.current = null;
+    setBusy(false);
+    setStatus('Cancelled');
   }, []);
 
   const handleSaveVideo = useCallback(async () => {
-    if (!videoBase64 || !videoName) return;
+    if (!videoUrl) return;
     try {
-      const name = `h3-${Date.now()}.mp4`;
       const collection = loadCharacterCollectionSync() ?? DEFAULT_COLLECTION;
       const active = collection.items[collection.activeId];
-      const session = getSessionPath();
-      const path = active
-        ? `_characters/${active.id}/apps/videos/${name}`
-        : session
-          ? `${session}/apps/videos/${name}`
-          : `apps/videos/${name}`;
-      const bytes = Uint8Array.from(atob(videoBase64), (c) => c.charCodeAt(0));
-      const saveRes = await fetch(`/api/session-data?path=${encodeURIComponent(path)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'video/mp4' },
-        body: bytes,
-      });
-      if (!saveRes.ok) throw new Error(`video save failed (${saveRes.status})`);
-      const url = `/api/session-data?path=${encodeURIComponent(path)}`;
 
-      // Map the clip to the selected emotion on the active character.
+      // Map the already-persisted server video URL to the selected emotion on the active character.
       if (active) {
         const meta = active.character_meta_info ?? {};
         const videos = { ...(meta.emotion_videos ?? {}) };
-        videos[emotion] = [url, ...(videos[emotion] ?? [])].slice(0, 3);
+        videos[emotion] = [
+          videoUrl,
+          ...(videos[emotion] ?? []).filter((u) => u !== videoUrl),
+        ].slice(0, 3);
         const updated = {
           ...collection,
           items: {
@@ -208,12 +252,12 @@ const AnimationStudio: React.FC = () => {
         window.dispatchEvent(new CustomEvent('openroom-character-changed', { detail: updated }));
         setStatus(`Saved and mapped to ${emotion} for ${active.character_name}`);
       } else {
-        setStatus(`Saved to ${url}`);
+        setStatus(`Saved to ${videoUrl}`);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, [videoBase64, videoName, emotion]);
+  }, [videoUrl, emotion]);
 
   return (
     <div className={styles.app}>

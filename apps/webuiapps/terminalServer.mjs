@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { isAuthenticatedRequest } from './authServer.mjs';
+import { isAdminRequest, isAuthenticatedRequest } from './authServer.mjs';
+import { getRootDataDir } from './dataStore.mjs';
 
 const attached = new WeakSet();
 
@@ -36,12 +36,15 @@ function loadLocalEnv() {
 
 loadLocalEnv();
 
-const TERMINAL_CONFIG_FILE = join(homedir(), '.openroom', 'terminal.json');
+function terminalConfigFile() {
+  return join(getRootDataDir(), 'terminal.json');
+}
 
 function readFileConfig() {
-  if (!existsSync(TERMINAL_CONFIG_FILE)) return {};
+  const file = terminalConfigFile();
+  if (!existsSync(file)) return {};
   try {
-    const parsed = JSON.parse(readFileSync(TERMINAL_CONFIG_FILE, 'utf8'));
+    const parsed = JSON.parse(readFileSync(file, 'utf8'));
     return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
     return {};
@@ -100,7 +103,7 @@ export function getTerminalStatus(req) {
   const enabled =
     typeof fileConfig.enabled === 'boolean'
       ? fileConfig.enabled
-      : process.env.OPENROOM_TERMINAL_ENABLED === '1';
+      : process.env.OPENROOM_TERMINAL_ENABLED !== '0';
   const allowRemote =
     typeof fileConfig.allowRemote === 'boolean'
       ? fileConfig.allowRemote
@@ -114,7 +117,9 @@ export function getTerminalStatus(req) {
     .filter(Boolean);
   let allowed = false;
   let reason = '';
-  if (!enabled) {
+  if (!isAdminRequest(req)) {
+    reason = 'Terminal is restricted to admin accounts';
+  } else if (!enabled) {
     reason = 'Terminal disabled on host (set OPENROOM_TERMINAL_ENABLED=1)';
   } else if (!loopback && !allowRemote) {
     reason = 'Remote terminal disabled on host (set OPENROOM_TERMINAL_ALLOW_REMOTE=1)';

@@ -1,18 +1,24 @@
-import React, { useState, useRef, useEffect, useCallback, memo } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo, memo } from 'react';
 import {
   Trash2,
-  Minus,
   ChevronDown,
   ChevronRight,
   Pencil,
   List,
   Menu,
   Brain,
-  Zap,
   Download,
   Plus,
   X,
   Upload,
+  Copy,
+  Check,
+  GitBranch,
+  ArrowRightToLine,
+  Sparkles,
+  FileText,
+  Settings,
+  Play,
 } from 'lucide-react';
 import {
   chat,
@@ -32,12 +38,7 @@ import {
   chatModeMaxIterations,
   type ChatMode,
 } from '@/lib/chatMode';
-import {
-  PROVIDER_MODELS,
-  getDefaultProviderConfig,
-  type LLMConfig,
-  type LLMProvider,
-} from '@/lib/llmModels';
+import { type LLMConfig, type LLMProvider } from '@/lib/llmModels';
 import {
   loadImageGenConfig,
   loadImageGenConfigSync,
@@ -53,34 +54,25 @@ import {
   executeListApps,
   APP_REGISTRY,
   getDesktopApps,
+  isAppHiddenByDefault,
+  isDesktopAppVisible,
   loadActionsFromMeta,
 } from '@/lib/appRegistry';
 import { seedMetaFiles } from '@/lib/seedMeta';
 import { dispatchAgentAction, onUserAction } from '@/lib/vibeContainerMock';
-import { closeAllWindows } from '@/lib/windowManager';
-import { getFileToolDefinitions, isFileTool, executeFileTool } from '@/lib/fileTools';
+import { closeAllWindows, openWindow, renameWindow } from '@/lib/windowManager';
+import { getFileToolDefinitions } from '@/lib/fileTools';
 import { setSessionPath } from '@/lib/sessionPath';
 import {
   getMemoryToolDefinitions,
-  isMemoryTool,
-  executeMemoryTool,
   loadMemories,
   buildMemoryPrompt,
   type MemoryEntry,
 } from '@/lib/memoryManager';
 import { logger } from '@/lib/logger';
-import {
-  getImageGenToolDefinitions,
-  isImageGenTool,
-  executeImageGenTool,
-} from '@/lib/imageGenTools';
-import { getHtmlAppToolDefinitions, isHtmlAppTool, executeHtmlAppTool } from '@/lib/htmlAppTools';
-import {
-  getCanvasToolDefinitions,
-  isCanvasTool,
-  parseCanvasArgs,
-  type CanvasPayload,
-} from '@/lib/canvasTools';
+import { getImageGenToolDefinitions } from '@/lib/imageGenTools';
+import { getHtmlAppToolDefinitions } from '@/lib/htmlAppTools';
+import { getCanvasToolDefinitions, type CanvasPayload } from '@/lib/canvasTools';
 import { SANDBOX_BRIDGE } from '@/lib/sandboxBridge';
 import {
   createCanvasEntry,
@@ -88,17 +80,73 @@ import {
   getCanvasEntries,
   type CanvasEntry,
 } from '@/lib/canvasStore';
-import { getSandboxApps } from '@/lib/sandboxApps';
-import { getH3EditToolDefinitions, isH3EditTool, executeH3EditTool } from '@/lib/h3EditTools';
+import { getSandboxApps, loadSandboxApps } from '@/lib/sandboxApps';
+import { getH3EditToolDefinitions } from '@/lib/h3EditTools';
+import { getVideoToolDefinitions } from '@/lib/videoTools';
+import {
+  cancelAllServerJobs,
+  cancelServerJob,
+  fetchActiveJob,
+  followServerJob,
+  startChatJob,
+  submitClientToolResults,
+  type ServerAssistantMessage,
+  type ServerJobSideEffect,
+} from '@/lib/serverJobsClient';
+import {
+  clearLocalUserCaches,
+  fetchAuthStatus,
+  isAdminStatus,
+  type AuthStatus,
+} from '@/lib/authClient';
 import { useIsMobile } from '@/lib/useIsMobile';
-import { loadModelParams, saveModelParams } from '@/lib/backend/modelParams';
+import {
+  UI_FONT_PRESETS,
+  loadUiFontSettings,
+  saveUiFontSettings,
+  fetchUploadedFonts,
+  uploadFontFile,
+  deleteUploadedFont,
+  UI_FONT_CHANGED_EVENT,
+  type UiFontSettings,
+  type UploadedFont,
+} from '@/lib/uiFonts';
+import {
+  MODELS_REGISTRY_CHANGED_EVENT,
+  discoverAllModels,
+  loadModelsRegistry,
+  loadModelsRegistrySync,
+  resolveActiveModel,
+  sanitizeSamplersForBackend,
+  saveModelsRegistry,
+  type CustomModelPreset,
+  type DiscoveredModelEntry,
+  type ModelsRegistryData,
+  type ActiveModelSelection,
+} from '@/lib/modelRegistry';
+import {
+  PERSONAS_CHANGED_EVENT,
+  formatPersonaPromptBlock,
+  getActivePersona,
+  loadPersonas,
+  loadPersonasSync,
+  type PersonaCollection,
+} from '@/lib/personaManager';
+import {
+  LOREBOOKS_CHANGED_EVENT,
+  loadLorebooks,
+  loadLorebooksSync,
+  scanLorebooks,
+  type LorebookCollection,
+} from '@/lib/lorebookManager';
 import {
   loadChatHistorySync,
-  clearChatHistory,
   buildSessionPath,
   type ChatHistoryData,
   type ChatSwipe,
   type DisplayMessage,
+  type MessageStats,
+  type ReplayAction,
 } from '@/lib/chatHistoryStorage';
 import {
   activeChatKey,
@@ -366,20 +414,66 @@ const StageIndicator: React.FC<{ modManager: ModManager | null }> = ({ modManage
 // Actions Taken (collapsible)
 // ---------------------------------------------------------------------------
 
-const ActionsTaken: React.FC<{ calls: string[] }> = ({ calls }) => {
+const ActionsTaken: React.FC<{
+  calls?: string[];
+  replayActions?: ReplayAction[];
+  canvas?: { id?: string; title: string; html: string };
+  onReplay: (action: ReplayAction) => void;
+}> = ({ calls = [], replayActions = [], canvas, onReplay }) => {
   const [open, setOpen] = useState(false);
-  if (calls.length === 0) return null;
+
+  const actions: ReplayAction[] = [...replayActions];
+  if (canvas && !actions.some((a) => a.kind === 'canvas' && a.canvas?.title === canvas.title)) {
+    actions.push({
+      kind: 'canvas',
+      label: `Open canvas: ${canvas.title || 'Canvas'}`,
+      canvas,
+    });
+  }
+
+  if (calls.length === 0 && actions.length === 0) return null;
 
   return (
-    <div className={styles.actionsTaken}>
-      <button className={styles.actionsTakenToggle} onClick={() => setOpen(!open)}>
-        Actions taken
+    <div className={styles.actionsTaken} data-testid="actions-taken">
+      <button
+        type="button"
+        className={styles.actionsTakenToggle}
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen(!open);
+        }}
+      >
+        <span>
+          Actions taken
+          {actions.length > 0
+            ? ` (${actions.length})`
+            : calls.length > 0
+              ? ` (${calls.length})`
+              : ''}
+        </span>
         {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
       </button>
       {open && (
         <div className={styles.actionsTakenList}>
+          {actions.map((act, i) => (
+            <button
+              key={`act-${i}`}
+              type="button"
+              className={styles.replayActionBtn}
+              onClick={(e) => {
+                e.stopPropagation();
+                onReplay(act);
+              }}
+              data-testid={`replay-action-${act.kind}`}
+            >
+              <Play size={11} />
+              <span>{act.label}</span>
+            </button>
+          ))}
           {calls.map((c, i) => (
-            <div key={i}>{c}</div>
+            <div key={`call-${i}`} className={styles.actionCallTag}>
+              {c}
+            </div>
           ))}
         </div>
       )}
@@ -487,11 +581,26 @@ const CharacterAvatar: React.FC<{
 // ---------------------------------------------------------------------------
 
 const ChatPanel: React.FC<{
-  onClose: () => void;
+  onClose?: () => void;
   visible?: boolean;
   zIndex?: number;
   onFocus?: () => void;
-}> = ({ onClose, visible = true, zIndex, onFocus }) => {
+  immersion?: boolean;
+  onToggleImmersion?: () => void;
+  onResetScene?: () => void;
+  onOpenSettings?: () => void;
+  chatMode?: ChatMode;
+  onCycleChatMode?: () => void;
+  mobileCollapsed?: boolean;
+  onMobileCollapsedChange?: (collapsed: boolean) => void;
+}> = ({
+  visible = true,
+  zIndex,
+  onFocus,
+  immersion = false,
+  mobileCollapsed = false,
+  onMobileCollapsedChange,
+}) => {
   // Character + Mod state (collection-based)
   const [charCollection, setCharCollection] = useState<CharacterCollection>(
     () => loadCharacterCollectionSync() ?? DEFAULT_CHAR_COLLECTION,
@@ -556,6 +665,9 @@ const ChatPanel: React.FC<{
   const savedMobileChat = readMobileChatSize();
   const [mobileChatHeight, setMobileChatHeight] = useState(savedMobileChat.height);
   const [mobileChatFull, setMobileChatFull] = useState(savedMobileChat.full);
+  const [mobileDragPx, setMobileDragPx] = useState<number | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLDivElement>(null);
   const [chatIndex, setChatIndex] = useState<ChatEntry[]>([]);
   const [activeChatId, setActiveChatId] = useState('');
   const [showChatList, setShowChatList] = useState(false);
@@ -697,6 +809,77 @@ const ChatPanel: React.FC<{
   const [chatImportError, setChatImportError] = useState<string | null>(null);
   const [chatSearch, setChatSearch] = useState('');
   const [swipeState, setSwipeState] = useState<ChatSwipe | null>(null);
+  const [authorsNote, setAuthorsNote] = useState('');
+  const [authorsNoteDepth, setAuthorsNoteDepth] = useState(4);
+  const [systemPromptOverride, setSystemPromptOverride] = useState('');
+  const [openBubbleMenuId, setOpenBubbleMenuId] = useState<string | null>(null);
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
+  const [showComposerMenu, setShowComposerMenu] = useState(false);
+  const [composerMenuPos, setComposerMenuPos] = useState<{ left: number; bottom: number } | null>(
+    null,
+  );
+  const composerMenuBtnRef = useRef<HTMLButtonElement>(null);
+  const [showModelSwitcher, setShowModelSwitcher] = useState(false);
+  const [modelSwitcherPos, setModelSwitcherPos] = useState<{ left: number; top: number } | null>(
+    null,
+  );
+  const modelSwitchBtnRef = useRef<HTMLButtonElement>(null);
+  const [modelSwitcherSearch, setModelSwitcherSearch] = useState('');
+  const [modelsRegistry, setModelsRegistry] = useState<ModelsRegistryData>(() =>
+    loadModelsRegistrySync(),
+  );
+  const [personaCollection, setPersonaCollection] = useState<PersonaCollection>(() =>
+    loadPersonasSync(),
+  );
+  const [lorebookCollection, setLorebookCollection] = useState<LorebookCollection>(() =>
+    loadLorebooksSync(),
+  );
+  const [compareTargets, setCompareTargets] = useState<
+    Array<{ key: string; label: string; selection: ActiveModelSelection }>
+  >([]);
+  const [compareRun, setCompareRun] = useState<{
+    prompt: string;
+    results: Array<{
+      key: string;
+      label: string;
+      modelId: string;
+      backend?: string;
+      status: 'running' | 'done' | 'error';
+      content: string;
+      reasoning?: string;
+      error?: string;
+      stats?: MessageStats;
+    }>;
+  } | null>(null);
+  const turnMetaRef = useRef<{
+    startedAt: number;
+    promptTokens: number;
+    modelId: string;
+    modelLabel: string;
+    backend?: string;
+    completionMode: 'chat' | 'text';
+    samplers?: Record<string, number | string>;
+  } | null>(null);
+  const [quickDiscovered, setQuickDiscovered] = useState<DiscoveredModelEntry[]>([]);
+  const [quickModels, setQuickModels] = useState<string[]>([]);
+  const [quickModelsLoading, setQuickModelsLoading] = useState(false);
+  const [quickModelsError, setQuickModelsError] = useState<string | null>(null);
+  const [guidedModal, setGuidedModal] = useState<{
+    mode: 'correction' | 'guided';
+  } | null>(null);
+  const [guidedInstruction, setGuidedInstruction] = useState('');
+  const [showPromptsModal, setShowPromptsModal] = useState(false);
+  const [immersionHeightDvh, setImmersionHeightDvh] = useState<number>(() => {
+    try {
+      const raw = Number(localStorage.getItem('openroom-mobile-immersion-h'));
+      if (Number.isFinite(raw) && raw >= 26 && raw <= 86) return Math.round(raw);
+    } catch {
+      // ignore
+    }
+    return 52;
+  });
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const turnReplayActionsRef = useRef<ReplayAction[]>([]);
   const importInputRef = useRef<HTMLInputElement>(null);
 
   const [messages, setMessages] = useState<CharacterDisplayMessage[]>(() => {
@@ -709,15 +892,35 @@ const ChatPanel: React.FC<{
   });
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [streamingText, setStreamingText] = useState('');
+  const [streamingReasoning, setStreamingReasoning] = useState('');
+  const [activeToolStatus, setActiveToolStatus] = useState<string | null>(null);
+  const [videoProgress, setVideoProgress] = useState<{
+    label: string;
+    percent: number;
+  } | null>(null);
+  const activeJobIdRef = useRef<string | null>(null);
+  const streamDetachRef = useRef<AbortController | null>(null);
+  const activeChatIdRef = useRef<string | null>(null);
+  activeChatIdRef.current = activeChatId;
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
+  const [editReasoningDraft, setEditReasoningDraft] = useState('');
+  const bubbleSwipeRef = useRef<{
+    msgId: string;
+    startX: number;
+    startY: number;
+  } | null>(null);
   const [imageStatus, setImageStatus] = useState<{
     status: 'queued' | 'generating' | 'done' | 'error';
     prompt?: string;
     src?: string;
     error?: string;
   } | null>(null);
-  const [showThinking, setShowThinking] = useState(false);
+  const [expandedThinkingIds, setExpandedThinkingIds] = useState<Record<string, boolean>>({});
+  const toggleThinkingBlock = useCallback((key: string) => {
+    setExpandedThinkingIds((prev) => ({ ...prev, [key]: !prev[key] }));
+  }, []);
   const [modelThinking, setModelThinking] = useState(() => {
     try {
       return localStorage.getItem('openroom-model-thinking') !== 'off';
@@ -757,9 +960,6 @@ const ChatPanel: React.FC<{
   // Memories loaded for SP injection
   const [memories, setMemories] = useState<MemoryEntry[]>([]);
 
-  // Pending tool calls for current response (grouped per assistant turn)
-  const pendingToolCallsRef = useRef<string[]>([]);
-
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
@@ -779,6 +979,7 @@ const ChatPanel: React.FC<{
 
   useEffect(() => {
     if (!activeChatId) return;
+    if (activeJobIdRef.current) return;
     if (messages.length === 0 && chatHistory.length === 0) return;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
@@ -848,7 +1049,7 @@ const ChatPanel: React.FC<{
       setChatHistory([]);
     }
     const hasCardGreeting = (character.greetings?.length ?? 0) > 0;
-    const enabled = character.suggested_replies_enabled !== false;
+    const enabled = character.suggested_replies_enabled === true;
     const openingReplies = characterModEntry?.config.opening_rec_replies;
     setSuggestedReplies(
       enabled && !hasCardGreeting && openingReplies?.length
@@ -919,14 +1120,20 @@ const ChatPanel: React.FC<{
         return;
       }
 
+      suppressNextNotifyRef.current = true;
       setMessages(data.messages as CharacterDisplayMessage[]);
       setChatHistory(data.chatHistory);
       setSuggestedReplies(data.suggestedReplies ?? []);
       setSwipeState(data.swipe ?? null);
       setCurrentEmotion(undefined);
 
+      const activeJob = await fetchActiveJob({ kind: 'chat', sessionPath, chatId: id });
+      if (!cancelled && activeJob && activeJob.status === 'running') {
+        void attachToChatJobRef.current?.(activeJob.id, { chatId: id });
+      }
+
       const hasCardGreeting = (character.greetings?.length ?? 0) > 0;
-      const enabled = character.suggested_replies_enabled !== false;
+      const enabled = character.suggested_replies_enabled === true;
       const openingReplies = characterModEntry?.config.opening_rec_replies ?? [];
       const modReplies = openingReplies.map((r) => r.reply_text);
       const onlyModReplies =
@@ -986,27 +1193,6 @@ const ChatPanel: React.FC<{
     window.addEventListener('mod-collection-changed', handler);
     return () => window.removeEventListener('mod-collection-changed', handler);
   }, []);
-
-  const handleClearHistory = useCallback(async () => {
-    if (activeChatId) {
-      await saveChatSnapshot(
-        sessionPathRef.current,
-        activeChatId,
-        {
-          version: 1,
-          savedAt: Date.now(),
-          messages: [],
-          chatHistory: [],
-          suggestedReplies: [],
-        },
-        'New Chat',
-      );
-      setChatIndex(await loadChatIndex(sessionPathRef.current));
-    } else {
-      await clearChatHistory(sessionPathRef.current);
-    }
-    seedPrologue();
-  }, [seedPrologue, activeChatId]);
 
   /** Reset entire session — clears chat, memories, app data, and mod state */
   const handleResetSession = useCallback(async () => {
@@ -1077,9 +1263,64 @@ const ChatPanel: React.FC<{
     await seedMetaFiles();
   }, [modCollection, seedPrologue]);
 
+  // Persist immersion height and broadcast character emotion for animated background mode
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, loading]);
+    try {
+      localStorage.setItem('openroom-mobile-immersion-h', String(immersionHeightDvh));
+    } catch {
+      // ignore
+    }
+  }, [immersionHeightDvh]);
+
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent('openroom-character-emotion', { detail: { emotion: currentEmotion } }),
+    );
+  }, [currentEmotion]);
+
+  // Listen for desktop swipe-up (maximize regular chat) and above-chat vertical drag (immersion)
+  useEffect(() => {
+    if (!isMobile) return undefined;
+    const onSwipeUp = () => {
+      onMobileCollapsedChange?.(false);
+      setMobileChatFull(true);
+      setMobileChatHeight(93);
+    };
+    const onImmersionDelta = (e: Event) => {
+      const deltaPx = (e as CustomEvent<{ deltaPx?: number }>).detail?.deltaPx ?? 0;
+      if (!deltaPx) return;
+      if (mobileCollapsed && deltaPx > 8) {
+        onMobileCollapsedChange?.(false);
+      }
+      setImmersionHeightDvh((prev) => {
+        const next = prev + (deltaPx / Math.max(300, window.innerHeight)) * 100;
+        if (next < 18) {
+          onMobileCollapsedChange?.(true);
+          return 48;
+        }
+        return Math.max(26, Math.min(86, next));
+      });
+    };
+    window.addEventListener('openroom-mobile-swipe-up-chat', onSwipeUp);
+    window.addEventListener('openroom-immersion-drag-delta', onImmersionDelta);
+    return () => {
+      window.removeEventListener('openroom-mobile-swipe-up-chat', onSwipeUp);
+      window.removeEventListener('openroom-immersion-drag-delta', onImmersionDelta);
+    };
+  }, [isMobile, mobileCollapsed, onMobileCollapsedChange]);
+
+  // Auto-scroll smoothly when new messages arrive OR while text/reasoning streams in
+  useEffect(() => {
+    const el = messagesContainerRef.current;
+    if (!el) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      return;
+    }
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distanceFromBottom < 180 || !loading) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [messages, loading, streamingText, streamingReasoning, videoProgress]);
 
   const handleExportChat = useCallback(() => {
     try {
@@ -1114,8 +1355,18 @@ const ChatPanel: React.FC<{
       chatHistory,
       suggestedReplies,
       swipe: swipeState ?? undefined,
+      ...(authorsNote.trim() ? { authorsNote, authorsNoteDepth } : {}),
+      ...(systemPromptOverride.trim() ? { systemPromptOverride } : {}),
     }),
-    [messages, chatHistory, suggestedReplies, swipeState],
+    [
+      messages,
+      chatHistory,
+      suggestedReplies,
+      swipeState,
+      authorsNote,
+      authorsNoteDepth,
+      systemPromptOverride,
+    ],
   );
 
   const persistCurrentChat = useCallback(async () => {
@@ -1125,10 +1376,18 @@ const ChatPanel: React.FC<{
   }, [activeChatId, sessionPath, currentSnapshot]);
 
   const applySnapshot = useCallback((data: ChatHistoryData) => {
+    suppressNextNotifyRef.current = true;
     setMessages(data.messages as CharacterDisplayMessage[]);
     setChatHistory(data.chatHistory);
     setSuggestedReplies(data.suggestedReplies ?? []);
     setSwipeState(data.swipe ?? null);
+    setAuthorsNote(data.authorsNote ?? '');
+    setAuthorsNoteDepth(
+      typeof data.authorsNoteDepth === 'number' && Number.isFinite(data.authorsNoteDepth)
+        ? Math.max(0, Math.min(50, Math.round(data.authorsNoteDepth)))
+        : 4,
+    );
+    setSystemPromptOverride(data.systemPromptOverride ?? '');
     setCurrentEmotion(undefined);
   }, []);
 
@@ -1164,6 +1423,10 @@ const ChatPanel: React.FC<{
         return;
       }
       applySnapshot(data);
+      const activeJob = await fetchActiveJob({ kind: 'chat', sessionPath, chatId: id });
+      if (activeJob && activeJob.status === 'running') {
+        void attachToChatJobRef.current?.(activeJob.id, { chatId: id });
+      }
     },
     [sessionPath, seedPrologue, applySnapshot],
   );
@@ -1184,7 +1447,7 @@ const ChatPanel: React.FC<{
     setChatIndex(await loadChatIndex(sessionPath));
     setShowChatList(false);
     const token = ++seedTokenRef.current;
-    if (character.suggested_replies_enabled !== false && (character.greetings?.length ?? 0) > 0) {
+    if (character.suggested_replies_enabled === true && (character.greetings?.length ?? 0) > 0) {
       const greeting = getSeedGreetings(character, characterModEntry?.config.prologue)[0];
       if (greeting) void generateOpeningReplies(greeting, token);
     }
@@ -1332,11 +1595,303 @@ const ChatPanel: React.FC<{
     });
   }, []);
 
+  const [chatInputFocused, setChatInputFocused] = useState(false);
+  const [mobileViewport, setMobileViewport] = useState<{
+    height: number;
+    offsetTop: number;
+    keyboardOpen: boolean;
+    baselineHeight: number;
+  } | null>(null);
+  const [mobileUnread, setMobileUnread] = useState(false);
+  const [mobileToast, setMobileToast] = useState<{
+    id: string;
+    characterName: string;
+    text: string;
+  } | null>(null);
+  const mobileToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastNotifiedAssistantIdRef = useRef<string | null>(null);
+  const suppressNextNotifyRef = useRef(true);
+  const chatInputRef = useRef<HTMLTextAreaElement>(null);
+
+  // Desktop floating/resizable chat state
+  const DESKTOP_CHAT_WIDTH_KEY = 'openroom-desktop-chat-width';
+  const [desktopWidth, setDesktopWidth] = useState<number | null>(() => {
+    try {
+      const raw = localStorage.getItem(DESKTOP_CHAT_WIDTH_KEY);
+      const n = raw ? Number(raw) : NaN;
+      return Number.isFinite(n) && n >= 300 && n <= 900 ? n : null;
+    } catch {
+      return null;
+    }
+  });
+  const [desktopFloat, setDesktopFloat] = useState<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const [desktopSnapPreview, setDesktopSnapPreview] = useState(false);
+
+  useEffect(() => {
+    if (!isMobile) {
+      setMobileViewport(null);
+      setChatInputFocused(false);
+      return undefined;
+    }
+    const vv = window.visualViewport;
+    let lastWidth = window.innerWidth;
+    let baselineHeight = Math.max(window.innerHeight, vv?.height ?? window.innerHeight);
+    let wasShrunk = false;
+    const update = () => {
+      const h = vv ? vv.height : window.innerHeight;
+      const offsetTop = vv ? vv.offsetTop : 0;
+      const w = window.innerWidth;
+      if (Math.abs(w - lastWidth) > 40) {
+        lastWidth = w;
+        baselineHeight = Math.max(window.innerHeight, h);
+        wasShrunk = false;
+      }
+      if (h > baselineHeight) baselineHeight = h;
+      const shrunk = baselineHeight - h > 110;
+      if (shrunk) {
+        wasShrunk = true;
+      } else if (wasShrunk && h >= baselineHeight - 60) {
+        wasShrunk = false;
+        setChatInputFocused(false);
+      }
+      const keyboardOpen = shrunk;
+      if (!keyboardOpen && (window.scrollY !== 0 || offsetTop !== 0)) {
+        window.scrollTo(0, 0);
+      }
+      setMobileViewport({
+        height: Math.round(h),
+        offsetTop: Math.round(offsetTop),
+        keyboardOpen,
+        baselineHeight: Math.round(baselineHeight),
+      });
+    };
+    update();
+    vv?.addEventListener('resize', update);
+    vv?.addEventListener('scroll', update);
+    window.addEventListener('resize', update);
+    return () => {
+      vv?.removeEventListener('resize', update);
+      vv?.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+      window.dispatchEvent(
+        new CustomEvent('openroom-mobile-keyboard', { detail: { open: false } }),
+      );
+    };
+  }, [isMobile]);
+
+  const mobileKeyboardActive = isMobile && (!!mobileViewport?.keyboardOpen || chatInputFocused);
+  const isMobileCollapsed = isMobile && mobileCollapsed && !mobileKeyboardActive;
+
+  // Clear mobile unread & toast as soon as user expands chat.
+  useEffect(() => {
+    if (!isMobileCollapsed) {
+      setMobileUnread(false);
+      setMobileToast(null);
+    }
+  }, [isMobileCollapsed]);
+
+  // Broadcast live typing activity to Shell (for desktop dock morphing).
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent('openroom-chat-activity', {
+        detail: { generating: loading, characterName: character.character_name },
+      }),
+    );
+  }, [loading, character.character_name]);
+
+  // Auto-expand chat textarea as the user types (up to ~6 lines)
+  useEffect(() => {
+    const el = chatInputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(168, Math.max(38, el.scrollHeight))}px`;
+  }, [input]);
+
+  // Detect genuinely new assistant messages and emit notifications for mobile toast & desktop dock.
+  useEffect(() => {
+    const lastAssistant = [...messages]
+      .reverse()
+      .find((m) => m.role === 'assistant' && m.content?.trim());
+    if (suppressNextNotifyRef.current) {
+      suppressNextNotifyRef.current = false;
+      lastNotifiedAssistantIdRef.current = lastAssistant?.id ?? null;
+      return;
+    }
+    if (!lastAssistant || lastAssistant.id === lastNotifiedAssistantIdRef.current) return;
+    lastNotifiedAssistantIdRef.current = lastAssistant.id;
+    // Ignore seeded prologue greeting
+    if (lastAssistant.id === 'prologue') return;
+
+    const cleanText = lastAssistant.content.trim();
+    window.dispatchEvent(
+      new CustomEvent('openroom-chat-notify', {
+        detail: {
+          id: lastAssistant.id,
+          characterName: character.character_name,
+          text: cleanText,
+        },
+      }),
+    );
+    if (isMobile && isMobileCollapsed) {
+      setMobileUnread(true);
+      setMobileToast({
+        id: lastAssistant.id,
+        characterName: character.character_name,
+        text: cleanText,
+      });
+      if (mobileToastTimerRef.current) clearTimeout(mobileToastTimerRef.current);
+      mobileToastTimerRef.current = setTimeout(() => {
+        setMobileToast(null);
+      }, 7500);
+    }
+  }, [messages, character.character_name, isMobile, isMobileCollapsed]);
+
+  useEffect(
+    () => () => {
+      if (mobileToastTimerRef.current) clearTimeout(mobileToastTimerRef.current);
+    },
+    [],
+  );
+
+  // Persist custom desktop chat width and inform Shell (for dock & tiling layout).
+  const defaultDesktopWidth =
+    character.avatar_mode === 'card' || !!character.live2d_model_id ? 360 : 600;
+  const effectiveDesktopWidth = desktopFloat
+    ? desktopFloat.width
+    : (desktopWidth ?? defaultDesktopWidth);
+
+  useEffect(() => {
+    if (isMobile) return;
+    try {
+      if (desktopWidth === null) localStorage.removeItem(DESKTOP_CHAT_WIDTH_KEY);
+      else localStorage.setItem(DESKTOP_CHAT_WIDTH_KEY, String(Math.round(desktopWidth)));
+    } catch {
+      // ignore
+    }
+  }, [isMobile, desktopWidth]);
+
+  useEffect(() => {
+    if (isMobile) return;
+    window.dispatchEvent(
+      new CustomEvent('openroom-desktop-chat-layout', {
+        detail: {
+          open: visible,
+          docked: !desktopFloat,
+          width: effectiveDesktopWidth,
+        },
+      }),
+    );
+  }, [isMobile, visible, desktopFloat, effectiveDesktopWidth]);
+
+  const handleDesktopResizeStart = useCallback(
+    (e: React.PointerEvent) => {
+      if (isMobile) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const startX = e.clientX;
+      const startW = panelRef.current?.getBoundingClientRect().width ?? effectiveDesktopWidth;
+      const startLeft = desktopFloat?.x ?? window.innerWidth - 12 - startW;
+      const minW = 300;
+      const maxW = Math.min(860, Math.round(window.innerWidth * 0.72));
+
+      const onMove = (ev: PointerEvent) => {
+        const dx = startX - ev.clientX; // dragging left edge left increases width
+        const nextW = Math.max(minW, Math.min(maxW, Math.round(startW + dx)));
+        if (desktopFloat) {
+          const rightEdge = startLeft + startW;
+          setDesktopFloat({
+            ...desktopFloat,
+            x: Math.max(12, rightEdge - nextW),
+            width: nextW,
+          });
+        } else {
+          setDesktopWidth(nextW);
+        }
+      };
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    },
+    [isMobile, effectiveDesktopWidth, desktopFloat],
+  );
+
+  const handleDesktopHeaderDragStart = useCallback(
+    (e: React.PointerEvent) => {
+      if (isMobile) return;
+      if ((e.target as HTMLElement).closest('button')) return;
+      e.preventDefault();
+      onFocus?.();
+      const rect = panelRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const origX = rect.left;
+      const origY = rect.top;
+      const origW = rect.width;
+      const origH = rect.height;
+      let moved = false;
+      let snapping = false;
+
+      const onMove = (ev: PointerEvent) => {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        if (!moved && Math.hypot(dx, dy) < 6) return;
+        moved = true;
+        const nextX = Math.max(8, Math.min(window.innerWidth - origW - 8, origX + dx));
+        const nextY = Math.max(8, Math.min(window.innerHeight - 120, origY + dy));
+        const nextH = Math.min(origH, window.innerHeight - 96);
+        const nearRight = nextX + origW >= window.innerWidth - 48;
+        snapping = nearRight;
+        setDesktopSnapPreview(nearRight);
+        setDesktopFloat({
+          x: Math.round(nextX),
+          y: Math.round(nextY),
+          width: Math.round(origW),
+          height: Math.round(nextH),
+        });
+      };
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        setDesktopSnapPreview(false);
+        if (moved && snapping) {
+          // Snap back to default right-docked position and default width
+          setDesktopFloat(null);
+          setDesktopWidth(null);
+        }
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    },
+    [isMobile, onFocus],
+  );
+
+  useEffect(() => {
+    if (!isMobile) return;
+    window.dispatchEvent(
+      new CustomEvent('openroom-mobile-keyboard', {
+        detail: { open: mobileKeyboardActive, fromChat: chatInputFocused },
+      }),
+    );
+  }, [isMobile, mobileKeyboardActive, chatInputFocused]);
+
   useEffect(() => {
     if (isMobile) {
       document.documentElement.style.setProperty(
         '--mobile-chat-h',
-        mobileChatFull ? 'calc(100dvh - 56px)' : `${mobileChatHeight}dvh`,
+        mobileChatFull ? 'calc(100dvh - 64px)' : `${mobileChatHeight}dvh`,
       );
     } else {
       document.documentElement.style.removeProperty('--mobile-chat-h');
@@ -1361,28 +1916,92 @@ const ChatPanel: React.FC<{
       e.preventDefault();
       (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
       const startY = e.clientY;
-      const startH = mobileChatFull
-        ? ((window.innerHeight - 56) / window.innerHeight) * 100
-        : mobileChatHeight;
+      const collapsedPx = Math.max(42, headerRef.current?.getBoundingClientRect().height ?? 46);
+      const maxPx = Math.max(collapsedPx + 80, window.innerHeight - 64);
+      const startPx =
+        panelRef.current?.getBoundingClientRect().height ??
+        (isMobileCollapsed
+          ? collapsedPx
+          : mobileChatFull
+            ? maxPx
+            : (mobileChatHeight / 100) * window.innerHeight);
+      let moved = false;
+      let lastPx = startPx;
+      let lastY = startY;
+      const samples: Array<{ y: number; t: number }> = [{ y: startY, t: performance.now() }];
+
       const onMove = (ev: PointerEvent) => {
-        const delta = ((startY - ev.clientY) / window.innerHeight) * 100;
-        const next = Math.max(20, startH + delta);
-        if (ev.clientY <= 32 || next >= 88) {
-          setMobileChatFull(true);
-          setMobileChatHeight(93);
-        } else {
-          setMobileChatFull(false);
-          setMobileChatHeight(Math.min(78, next));
+        const now = performance.now();
+        lastY = ev.clientY;
+        samples.push({ y: ev.clientY, t: now });
+        while (samples.length > 2 && now - samples[0].t > 95) {
+          samples.shift();
+        }
+        const dy = startY - ev.clientY;
+        if (!moved && Math.abs(dy) >= 6) {
+          moved = true;
+        }
+        if (!moved) return;
+        const nextPx = Math.max(collapsedPx, Math.min(maxPx, startPx + dy));
+        lastPx = nextPx;
+        setMobileDragPx(nextPx);
+        if (nextPx > collapsedPx + 12) {
+          onMobileCollapsedChange?.(false);
         }
       };
       const onUp = () => {
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        setMobileDragPx(null);
+        if (!moved) {
+          onMobileCollapsedChange?.(!isMobileCollapsed);
+          return;
+        }
+        const first = samples[0];
+        const last = samples[samples.length - 1];
+        const dt = Math.max(1, last.t - first.t);
+        const vy = (last.y - first.y) / dt; // negative = flick up, positive = flick down
+        const totalDy = startY - lastY; // positive = dragged up, negative = dragged down
+
+        if (vy < -0.45 && totalDy >= 22) {
+          // Light flick up from collapsed -> stop at minimum partial height (~34%);
+          // longer swipe past minimum height (or a second flick from partial) -> maximize.
+          const minPartialPx = Math.max(200, Math.round(window.innerHeight * 0.34));
+          onMobileCollapsedChange?.(false);
+          if (isMobileCollapsed && lastPx <= minPartialPx) {
+            setMobileChatFull(false);
+            setMobileChatHeight(34);
+          } else {
+            setMobileChatFull(true);
+            setMobileChatHeight(93);
+          }
+          return;
+        }
+        if (vy > 0.45 && totalDy <= -22) {
+          // Flick down -> minimize to docked bar
+          onMobileCollapsedChange?.(true);
+          return;
+        }
+
+        const finalPct = (lastPx / window.innerHeight) * 100;
+        if (lastPx <= collapsedPx + 40 || finalPct < 16) {
+          onMobileCollapsedChange?.(true);
+        } else if (lastPx >= maxPx - 36 || finalPct >= 86) {
+          onMobileCollapsedChange?.(false);
+          setMobileChatFull(true);
+          setMobileChatHeight(93);
+        } else {
+          onMobileCollapsedChange?.(false);
+          setMobileChatFull(false);
+          setMobileChatHeight(Math.max(20, Math.min(78, Math.round(finalPct))));
+        }
       };
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
     },
-    [isMobile, mobileChatHeight, mobileChatFull],
+    [isMobile, isMobileCollapsed, mobileChatHeight, mobileChatFull, onMobileCollapsedChange],
   );
 
   const handleHeaderPointerDown = useCallback(
@@ -1539,35 +2158,273 @@ const ChatPanel: React.FC<{
   }, [processActionQueue]);
 
   // Send message
+  // Active user persona (per-character lock or global default)
+  const activePersona = useMemo(
+    () => getActivePersona(personaCollection, character.id),
+    [personaCollection, character.id],
+  );
+
+  // Load & subscribe to Personas and Lorebooks
+  useEffect(() => {
+    void loadPersonas().then(setPersonaCollection);
+    void loadLorebooks().then(setLorebookCollection);
+    const onPersona = (e: Event) => {
+      const next = (e as CustomEvent<PersonaCollection>).detail;
+      if (next) setPersonaCollection(next);
+    };
+    const onLore = (e: Event) => {
+      const next = (e as CustomEvent<LorebookCollection>).detail;
+      if (next) setLorebookCollection(next);
+    };
+    window.addEventListener(PERSONAS_CHANGED_EVENT, onPersona);
+    window.addEventListener(LOREBOOKS_CHANGED_EVENT, onLore);
+    return () => {
+      window.removeEventListener(PERSONAS_CHANGED_EVENT, onPersona);
+      window.removeEventListener(LOREBOOKS_CHANGED_EVENT, onLore);
+    };
+  }, []);
+
+  // Allow external Chats Manager app to switch active chat/branch
+  useEffect(() => {
+    const onSelectChat = (e: Event) => {
+      const chatId = (e as CustomEvent<{ chatId?: string }>).detail?.chatId;
+      if (!chatId) return;
+      void loadChatSnapshot(sessionPathRef.current, chatId).then((snap) => {
+        if (!snap) return;
+        setActiveChatId(chatId);
+        try {
+          localStorage.setItem(activeChatKey(sessionPathRef.current), chatId);
+        } catch {
+          // ignore
+        }
+        applySnapshot(snap);
+      });
+    };
+    window.addEventListener('openroom-select-chat', onSelectChat);
+    return () => window.removeEventListener('openroom-select-chat', onSelectChat);
+  }, [applySnapshot]);
+
+  // Helper to toggle a model in/out of Multi-Model Compare
+  const toggleCompareTarget = useCallback(
+    (item: { key: string; label: string; selection: ActiveModelSelection }) => {
+      setCompareTargets((prev) =>
+        prev.some((t) => t.key === item.key)
+          ? prev.filter((t) => t.key !== item.key)
+          : [...prev, item].slice(0, 4),
+      );
+    },
+    [],
+  );
+
+  const handlePickCompareWinner = useCallback(
+    (winnerIndex: number) => {
+      if (!compareRun) return;
+      const doneItems = compareRun.results.filter((r) => r.status === 'done' && r.content);
+      const winner = compareRun.results[winnerIndex];
+      if (!winner || winner.status !== 'done') return;
+
+      const msg: CharacterDisplayMessage = {
+        id: String(Date.now()),
+        role: 'assistant',
+        content: winner.content,
+        reasoning: winner.reasoning,
+        modelId: winner.modelId,
+        stats: winner.stats,
+      };
+      const nextHistory: ChatMessage[] = [
+        ...chatHistoryRef.current,
+        { role: 'assistant', content: winner.content },
+      ];
+      setMessages((prev) => [...prev, msg]);
+      setChatHistory(nextHistory);
+      if (doneItems.length > 1) {
+        const winIdxInDone = Math.max(
+          0,
+          doneItems.findIndex((d) => d.key === winner.key),
+        );
+        setSwipeState({
+          historyIndex: nextHistory.length - 1,
+          index: winIdxInDone,
+          contents: doneItems.map((d) => d.content),
+          reasonings: doneItems.map((d) => d.reasoning),
+          modelIds: doneItems.map((d) => d.modelId),
+        });
+      }
+      setCompareRun(null);
+    },
+    [compareRun],
+  );
+
   const handleSend = useCallback(
     async (overrideText?: string) => {
       const text = overrideText ?? input.trim();
       if (!text || loading) return;
       hardStopRef.current = false;
-      if (!hasUsableLLMConfig(config)) {
-        setShowSettings(true);
+      const resolvedActive = resolveActiveModel(modelsRegistry, config);
+      const activeCfg = resolvedActive?.config ?? config;
+      if (!hasUsableLLMConfig(activeCfg)) {
+        openWindow(24);
         return;
       }
 
       if (!overrideText) setInput('');
       setSuggestedReplies([]);
       setSwipeState(null);
+      setCompareRun(null);
 
       const userDisplay: CharacterDisplayMessage = {
         id: String(Date.now()),
         role: 'user',
         content: text,
+        ...(activePersona?.name ? { authorName: activePersona.name } : {}),
+        ...(activePersona?.avatarUrl ? { authorAvatar: activePersona.avatarUrl } : {}),
       };
       addMessage(userDisplay);
 
       const newHistory: ChatMessage[] = [...chatHistory, { role: 'user', content: text }];
       setChatHistory(newHistory);
 
+      // Multi-Model Compare mode (non-immersion, 2+ models selected)
+      if (!immersion && compareTargets.length >= 2) {
+        const char = characterRef.current;
+        const mm = modManagerRef.current;
+        const igCfg = imageGenConfigRef.current;
+        const hasImageGen = !!igCfg && (igCfg.provider === 'comfyui' || !!igCfg.apiKey);
+        const baseSys = buildSystemPrompt(char, mm, hasImageGen, memoriesRef.current);
+        const personaBlock = formatPersonaPromptBlock(activePersona);
+        const lore = scanLorebooks(
+          lorebookCollection,
+          char.id,
+          newHistory.map((m) => m.content),
+        );
+        const sysParts = [
+          ...lore.beforeChar,
+          baseSys,
+          personaBlock,
+          ...lore.afterChar,
+          systemPromptOverride.trim()
+            ? `[Chat System Prompt Override]\n${systemPromptOverride.trim()}`
+            : '',
+        ].filter(Boolean);
+        const sharedSys = sysParts
+          .join('\n\n')
+          .replace(/\{\{user\}\}/gi, activePersona?.name || 'User');
+
+        const initialResults = compareTargets.map((t) => {
+          const resolved = resolveActiveModel(
+            { ...modelsRegistry, activeSelection: t.selection },
+            config,
+          );
+          return {
+            key: t.key,
+            label: t.label,
+            modelId: resolved?.config.model || t.label,
+            backend: resolved?.backend,
+            status: 'running' as const,
+            content: '',
+          };
+        });
+        setCompareRun({ prompt: text, results: initialResults });
+        setLoading(true);
+        const controller = new AbortController();
+        abortRef.current = controller;
+
+        try {
+          await Promise.all(
+            compareTargets.map(async (t) => {
+              const startedAt = Date.now();
+              const resolved = resolveActiveModel(
+                { ...modelsRegistry, activeSelection: t.selection },
+                config,
+              );
+              const targetCfg = resolved?.config ?? activeCfg;
+              const sysText = resolved?.systemPrompt
+                ? `${resolved.systemPrompt}\n\n${sharedSys}`
+                : sharedSys;
+              const reqMsgs: ChatMessage[] = [{ role: 'system', content: sysText }, ...newHistory];
+              const promptTok = Math.round(
+                reqMsgs.reduce((acc, m) => acc + (m.content?.length || 0), 0) / 4,
+              );
+              const mergedSamplers = sanitizeSamplersForBackend(
+                { ...(char.sampler_overrides ?? {}), ...(resolved?.samplers ?? {}) },
+                resolved?.backend ?? 'llama.cpp',
+              );
+              try {
+                const res = await chat(reqMsgs, [], targetCfg, controller.signal, {
+                  disableThinking: !modelThinkingRef.current,
+                  requestOverrides:
+                    Object.keys(mergedSamplers).length > 0 ? mergedSamplers : undefined,
+                });
+                const reply = res.content || '';
+                const durationMs = Date.now() - startedAt;
+                const compTok = Math.max(
+                  1,
+                  Math.round(((reply.length || 0) + (res.reasoning?.length || 0)) / 4),
+                );
+                const stats: MessageStats = {
+                  modelId: targetCfg.model,
+                  modelLabel: t.label,
+                  backend: resolved?.backend,
+                  completionMode: resolved?.completionMode || 'chat',
+                  samplers: Object.keys(mergedSamplers).length > 0 ? mergedSamplers : undefined,
+                  promptTokens: promptTok,
+                  completionTokens: compTok,
+                  totalTokens: promptTok + compTok,
+                  durationMs,
+                  generatedAt: Date.now(),
+                };
+                setCompareRun((cur) =>
+                  cur
+                    ? {
+                        ...cur,
+                        results: cur.results.map((r) =>
+                          r.key === t.key
+                            ? {
+                                ...r,
+                                status: 'done',
+                                content: reply,
+                                reasoning: res.reasoning,
+                                stats,
+                              }
+                            : r,
+                        ),
+                      }
+                    : null,
+                );
+              } catch (err) {
+                setCompareRun((cur) =>
+                  cur
+                    ? {
+                        ...cur,
+                        results: cur.results.map((r) =>
+                          r.key === t.key
+                            ? {
+                                ...r,
+                                status: 'error',
+                                error: err instanceof Error ? err.message : String(err),
+                              }
+                            : r,
+                        ),
+                      }
+                    : null,
+                );
+              }
+            }),
+          );
+        } finally {
+          abortRef.current = null;
+          setLoading(false);
+        }
+        return;
+      }
+
       const controller = new AbortController();
       abortRef.current = controller;
       setLoading(true);
       try {
-        await runConversation(newHistory, config, controller.signal);
+        await runConversation(newHistory, activeCfg, controller.signal, {
+          userMessage: userDisplay,
+        });
       } catch (err) {
         if (!controller.signal.aborted) {
           logger.error('ChatPanel', 'Error:', err);
@@ -1582,15 +2439,58 @@ const ChatPanel: React.FC<{
         setLoading(false);
       }
     },
-    [input, loading, config, chatHistory, addMessage],
+    [
+      input,
+      loading,
+      config,
+      chatHistory,
+      addMessage,
+      activePersona,
+      immersion,
+      compareTargets,
+      modelsRegistry,
+      lorebookCollection,
+      systemPromptOverride,
+    ],
   );
 
   const handleStop = useCallback(() => {
     hardStopRef.current = true;
     actionQueueRef.current = [];
+    const jobId = activeJobIdRef.current;
+    if (jobId) {
+      void cancelServerJob(jobId);
+    }
     abortRef.current?.abort();
+    streamDetachRef.current?.abort();
+    activeJobIdRef.current = null;
+    setStreamingText('');
+    setStreamingReasoning('');
+    setActiveToolStatus(null);
     setLoading(false);
   }, []);
+
+  const findHistoryIndexForMessage = useCallback(
+    (
+      msg: CharacterDisplayMessage,
+      msgs: CharacterDisplayMessage[],
+      history: ChatMessage[],
+    ): number => {
+      const role = msg.role === 'assistant' ? 'assistant' : msg.role === 'user' ? 'user' : null;
+      if (!role) return -1;
+      const roleIndex = msgs.filter((m) => m.role === role).findIndex((m) => m.id === msg.id);
+      if (roleIndex < 0) return -1;
+      let seen = -1;
+      for (let i = 0; i < history.length; i++) {
+        if (history[i].role === role) {
+          seen++;
+          if (seen === roleIndex) return i;
+        }
+      }
+      return -1;
+    },
+    [],
+  );
 
   // Continue the last assistant message with a raw text completion (appends in place).
   const handleContinue = useCallback(async () => {
@@ -1601,15 +2501,32 @@ const ChatPanel: React.FC<{
     abortRef.current = controller;
     setLoading(true);
     try {
+      const char = characterRef.current;
+      const mm = modManagerRef.current;
+      const igCfg = imageGenConfigRef.current;
+      const hasImageGen = !!igCfg && (igCfg.provider === 'comfyui' || !!igCfg.apiKey);
+      const sysBase = buildSystemPrompt(char, mm, hasImageGen, memoriesRef.current);
+      const sysPrompt = systemPromptOverride.trim()
+        ? `${sysBase}\n\n[Chat System Override]\n${systemPromptOverride.trim()}`
+        : sysBase;
+      const promptMessages: ChatMessage[] = [
+        { role: 'system', content: sysPrompt },
+        ...chatHistory.slice(0, lastAssistant + 1),
+      ];
       const extra = await completeText(
-        chatHistory.slice(0, lastAssistant + 1),
+        promptMessages,
         config,
         controller.signal,
         256,
-        characterRef.current.sampler_overrides,
+        char.sampler_overrides,
+        { characterName: char.character_name, userName: 'You' },
       );
       if (!extra) return;
-      const join = (base: string) => `${base}${base.endsWith(' ') ? '' : ' '}${extra}`;
+      const join = (base: string) => {
+        if (!base) return extra.trimStart();
+        const needsSpace = !/\s$/.test(base) && !/^[\s.,!?;:)'"\]\n]/.test(extra);
+        return `${base}${needsSpace ? ' ' : ''}${extra}`;
+      };
       if (swipeState && swipeState.historyIndex === lastAssistant) {
         const contents = [...swipeState.contents];
         contents[swipeState.index] = join(contents[swipeState.index] ?? '');
@@ -1637,29 +2554,295 @@ const ChatPanel: React.FC<{
       abortRef.current = null;
       setLoading(false);
     }
-  }, [loading, config, chatHistory, addMessage, swipeState]);
+  }, [loading, config, chatHistory, addMessage, swipeState, systemPromptOverride]);
+
+  const handleCopyMessage = useCallback((msg: CharacterDisplayMessage) => {
+    void navigator.clipboard?.writeText(msg.content).catch(() => {});
+    setCopiedMessageId(msg.id);
+    setTimeout(() => {
+      setCopiedMessageId((cur) => (cur === msg.id ? null : cur));
+    }, 1500);
+  }, []);
+
+  const handleDeleteMessage = useCallback(
+    (msg: CharacterDisplayMessage) => {
+      const histIdx = findHistoryIndexForMessage(msg, messages, chatHistory);
+      setMessages((prev) => prev.filter((m) => m.id !== msg.id));
+      if (histIdx >= 0) {
+        setChatHistory((prev) => prev.filter((_, i) => i !== histIdx));
+      }
+      if (swipeState && histIdx >= 0 && swipeState.historyIndex >= histIdx) {
+        setSwipeState(null);
+      }
+      setOpenBubbleMenuId(null);
+    },
+    [findHistoryIndexForMessage, messages, chatHistory, swipeState],
+  );
+
+  const handleBranchFromMessage = useCallback(
+    async (msg: CharacterDisplayMessage) => {
+      const msgIdx = messages.findIndex((m) => m.id === msg.id);
+      if (msgIdx < 0) return;
+      const slicedMessages = messages.slice(0, msgIdx + 1);
+      const histIdx = findHistoryIndexForMessage(msg, messages, chatHistory);
+      const slicedHistory =
+        histIdx >= 0
+          ? chatHistory.slice(0, histIdx + 1)
+          : slicedMessages
+              .filter((m) => m.role === 'user' || m.role === 'assistant')
+              .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }));
+      const branchId = newChatId();
+      const snippet = msg.content.replace(/\s+/g, ' ').trim().slice(0, 36);
+      const branchTitle = `Branch: ${snippet || 'Conversation'}${msg.content.trim().length > 36 ? '…' : ''}`;
+      const snapshot: ChatHistoryData = {
+        version: 1,
+        savedAt: Date.now(),
+        messages: slicedMessages as DisplayMessage[],
+        chatHistory: slicedHistory,
+        suggestedReplies: [],
+        ...(authorsNote.trim() ? { authorsNote, authorsNoteDepth } : {}),
+        ...(systemPromptOverride.trim() ? { systemPromptOverride } : {}),
+        parentChatId: activeChatId || undefined,
+        branchPointMessageId: msg.id,
+      };
+      const entry = await saveChatSnapshot(sessionPath, branchId, snapshot, branchTitle, {
+        parentChatId: activeChatId || undefined,
+        branchPointMessageId: msg.id,
+      });
+      if (entry) {
+        setChatIndex((prev) => [entry, ...prev.filter((e) => e.id !== entry.id)]);
+      }
+      setActiveChatId(branchId);
+      try {
+        localStorage.setItem(activeChatKey(sessionPath), branchId);
+      } catch {
+        // storage unavailable
+      }
+      applySnapshot(snapshot);
+      setOpenBubbleMenuId(null);
+    },
+    [
+      messages,
+      chatHistory,
+      findHistoryIndexForMessage,
+      authorsNote,
+      authorsNoteDepth,
+      systemPromptOverride,
+      activeChatId,
+      sessionPath,
+      applySnapshot,
+    ],
+  );
+
+  useEffect(() => {
+    void loadModelsRegistry().then(setModelsRegistry);
+    const onRegChanged = (e: Event) => {
+      const next = (e as CustomEvent<ModelsRegistryData>).detail;
+      if (next) setModelsRegistry(next);
+    };
+    window.addEventListener(MODELS_REGISTRY_CHANGED_EVENT, onRegChanged);
+    return () => window.removeEventListener(MODELS_REGISTRY_CHANGED_EVENT, onRegChanged);
+  }, []);
+
+  const handleOpenModelSwitcher = useCallback(async () => {
+    setShowModelSwitcher((prev) => {
+      const opening = !prev;
+      if (opening) {
+        setModelSwitcherSearch('');
+        const rect = modelSwitchBtnRef.current?.getBoundingClientRect();
+        if (rect && rect.width > 0) {
+          const left = Math.max(8, Math.min(window.innerWidth - 332, Math.round(rect.left)));
+          const top = Math.min(window.innerHeight - 280, Math.round(rect.bottom + 6));
+          setModelSwitcherPos({ left, top });
+        } else {
+          // Opened from hamburger menu in Immersion mode -> center nicely above composer
+          setModelSwitcherPos({
+            left: Math.max(
+              8,
+              Math.round((window.innerWidth - Math.min(320, window.innerWidth - 16)) / 2),
+            ),
+            top: Math.max(48, Math.round(window.innerHeight * 0.2)),
+          });
+        }
+        const enabledConns = modelsRegistry.connections.filter((c) => c.enabled);
+        if (enabledConns.length > 0) {
+          setQuickModelsLoading(true);
+          setQuickModelsError(null);
+          void discoverAllModels(enabledConns)
+            .then(({ models, errors }) => {
+              setQuickDiscovered(models);
+              setQuickModels(models.map((m) => m.modelId));
+              const errList = Object.values(errors);
+              if (models.length === 0 && errList.length > 0) {
+                setQuickModelsError(errList[0]);
+              }
+            })
+            .finally(() => {
+              setQuickModelsLoading(false);
+            });
+        } else if (config && hasUsableLLMConfig(config)) {
+          setQuickModelsLoading(true);
+          setQuickModelsError(null);
+          void fetchAvailableModels(config)
+            .then((list) => {
+              setQuickModels(list);
+              setQuickDiscovered([]);
+            })
+            .catch((err) => {
+              setQuickModelsError(err instanceof Error ? err.message : 'Failed to load models');
+            })
+            .finally(() => {
+              setQuickModelsLoading(false);
+            });
+        }
+      }
+      return opening;
+    });
+  }, [config, modelsRegistry.connections]);
+
+  const handleToggleComposerMenu = useCallback(() => {
+    setShowComposerMenu((prev) => {
+      const opening = !prev;
+      if (opening) {
+        const rect = composerMenuBtnRef.current?.getBoundingClientRect();
+        if (rect) {
+          const left = Math.max(8, Math.min(window.innerWidth - 246, Math.round(rect.left)));
+          const bottom = Math.max(70, Math.round(window.innerHeight - rect.top + 8));
+          setComposerMenuPos({ left, bottom });
+        }
+      }
+      return opening;
+    });
+  }, []);
+
+  const handleSelectQuickModel = useCallback(
+    (modelId: string, entry?: DiscoveredModelEntry) => {
+      if (entry) {
+        const nextReg: ModelsRegistryData = {
+          ...modelsRegistry,
+          activeSelection: {
+            kind: 'raw',
+            connectionId: entry.connectionId,
+            modelId: entry.modelId,
+          },
+        };
+        setModelsRegistry(nextReg);
+        void saveModelsRegistry(nextReg);
+        const resolved = resolveActiveModel(nextReg, config);
+        if (resolved) {
+          setConfig(resolved.config);
+          void saveConfig(resolved.config, imageGenConfigRef.current);
+          window.dispatchEvent(
+            new CustomEvent(LLM_CONFIG_CHANGED_EVENT, { detail: resolved.config }),
+          );
+        }
+        setShowModelSwitcher(false);
+        return;
+      }
+      if (!config) return;
+      const next: LLMConfig = { ...config, model: modelId };
+      setConfig(next);
+      void saveConfig(next, imageGenConfigRef.current);
+      window.dispatchEvent(new CustomEvent(LLM_CONFIG_CHANGED_EVENT, { detail: next }));
+      setShowModelSwitcher(false);
+    },
+    [config, modelsRegistry],
+  );
+
+  const handleSelectCustomModel = useCallback(
+    (preset: CustomModelPreset) => {
+      const nextReg: ModelsRegistryData = {
+        ...modelsRegistry,
+        activeSelection: { kind: 'custom', customModelId: preset.id },
+      };
+      setModelsRegistry(nextReg);
+      void saveModelsRegistry(nextReg);
+      const resolved = resolveActiveModel(nextReg, config);
+      if (resolved) {
+        setConfig(resolved.config);
+        void saveConfig(resolved.config, imageGenConfigRef.current);
+        window.dispatchEvent(
+          new CustomEvent(LLM_CONFIG_CHANGED_EVENT, { detail: resolved.config }),
+        );
+      }
+      setShowModelSwitcher(false);
+    },
+    [config, modelsRegistry],
+  );
+
+  const handleImmersionDragStart = useCallback(
+    (e: React.PointerEvent) => {
+      if (!isMobile || !immersion) return;
+      e.preventDefault();
+      e.stopPropagation();
+      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+      const startY = e.clientY;
+      const startH = mobileCollapsed ? 6 : immersionHeightDvh;
+      let moved = false;
+      let latestH = startH;
+      const onMove = (ev: PointerEvent) => {
+        if (!moved && Math.abs(ev.clientY - startY) > 6) {
+          moved = true;
+        }
+        if (!moved) return;
+        const dyPct = ((startY - ev.clientY) / Math.max(300, window.innerHeight)) * 100;
+        latestH = Math.max(6, Math.min(86, Math.round(startH + dyPct)));
+        if (latestH > 16) {
+          onMobileCollapsedChange?.(false);
+          setImmersionHeightDvh(Math.max(26, latestH));
+        }
+      };
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        if (!moved) {
+          onMobileCollapsedChange?.(!mobileCollapsed);
+          return;
+        }
+        if (latestH <= 18) {
+          onMobileCollapsedChange?.(true);
+        }
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    },
+    [isMobile, immersion, immersionHeightDvh, mobileCollapsed, onMobileCollapsedChange],
+  );
 
   const startEditMessage = useCallback((msg: CharacterDisplayMessage) => {
     setEditingMessageId(msg.id);
     setEditDraft(msg.content);
+    setEditReasoningDraft(msg.reasoning || '');
   }, []);
 
   const cancelEditMessage = useCallback(() => {
     setEditingMessageId(null);
     setEditDraft('');
+    setEditReasoningDraft('');
   }, []);
 
   const saveEditedMessage = useCallback(() => {
     if (!editingMessageId) return;
     const nextContent = editDraft.trim();
     if (!nextContent) return;
+    const nextReasoning = editReasoningDraft.trim();
     const target = messages.find((m) => m.id === editingMessageId);
     const role = target?.role === 'assistant' ? 'assistant' : 'user';
     const roleIndex = messages
       .filter((m) => m.role === role)
       .findIndex((m) => m.id === editingMessageId);
     setMessages((prev) =>
-      prev.map((m) => (m.id === editingMessageId ? { ...m, content: nextContent } : m)),
+      prev.map((m) =>
+        m.id === editingMessageId
+          ? {
+              ...m,
+              content: nextContent,
+              ...(role === 'assistant' ? { reasoning: nextReasoning || undefined } : {}),
+            }
+          : m,
+      ),
     );
     setChatHistory((prev) => {
       let seen = -1;
@@ -1671,7 +2854,8 @@ const ChatPanel: React.FC<{
     });
     setEditingMessageId(null);
     setEditDraft('');
-  }, [editingMessageId, editDraft, messages]);
+    setEditReasoningDraft('');
+  }, [editingMessageId, editDraft, editReasoningDraft, messages]);
 
   // Bottom-bar hard stop (Shell) and generation-state broadcast for its button.
   useEffect(() => {
@@ -1701,9 +2885,424 @@ const ChatPanel: React.FC<{
     );
   }, [loading]);
 
-  // Core conversation loop
-  const runConversation = async (history: ChatMessage[], cfg: LLMConfig, signal?: AbortSignal) => {
-    if (hardStopRef.current) return;
+  const handleReplayAction = useCallback(
+    (action: ReplayAction) => {
+      if (action.kind === 'canvas' && action.canvas) {
+        openCanvas(action.canvas);
+        return;
+      }
+      if (action.kind === 'wallpaper' && action.wallpaperUrl) {
+        void dispatchAgentAction({
+          app_id: 1,
+          action_type: 'SET_WALLPAPER',
+          params: {
+            wallpaper_url: action.wallpaperUrl,
+            loop: String(action.loop !== false),
+            title: action.label.replace(/^Play video:\s*/i, ''),
+          },
+        });
+        return;
+      }
+      if (action.kind === 'open_app' && typeof action.appId === 'number') {
+        openWindow(action.appId);
+      }
+    },
+    [openCanvas],
+  );
+
+  const applyJobSideEffect = useCallback(
+    (effect: ServerJobSideEffect) => {
+      if (effect.kind === 'html_apps_changed') {
+        if (typeof effect.openAppId === 'number') {
+          turnReplayActionsRef.current.push({
+            kind: 'open_app',
+            label: `Open app: ${effect.title || 'HTML App'}`,
+            appId: effect.openAppId,
+          });
+        }
+        void loadSandboxApps().then(() => {
+          if (typeof effect.openAppId === 'number') openWindow(effect.openAppId);
+          if (typeof effect.renameAppId === 'number' && effect.title) {
+            renameWindow(effect.renameAppId, effect.title);
+          }
+        });
+        return;
+      }
+      if (effect.kind === 'gallery_updated') {
+        window.dispatchEvent(new CustomEvent('openroom-gallery-updated'));
+        return;
+      }
+      if (effect.kind === 'set_wallpaper' && effect.wallpaperUrl) {
+        turnReplayActionsRef.current.push({
+          kind: 'wallpaper',
+          label: `Play video: ${effect.title || 'Background Video'}`,
+          wallpaperUrl: effect.wallpaperUrl,
+          loop: effect.loop !== false,
+        });
+        void dispatchAgentAction({
+          app_id: 1,
+          action_type: 'SET_WALLPAPER',
+          params: {
+            wallpaper_url: effect.wallpaperUrl,
+            loop: String(effect.loop !== false),
+            ...(effect.title ? { title: effect.title } : {}),
+          },
+        });
+        return;
+      }
+      if (effect.kind === 'memory_saved') {
+        void loadMemories(sessionPathRef.current).then(setMemories);
+        return;
+      }
+      if (effect.kind === 'canvas' && effect.canvas) {
+        const entry = createCanvasEntry(
+          characterRef.current.id,
+          effect.canvas.title,
+          effect.canvas.html,
+        );
+        const stored = { ...effect.canvas, id: entry.id };
+        turnReplayActionsRef.current.push({
+          kind: 'canvas',
+          label: `Open canvas: ${stored.title || 'Canvas'}`,
+          canvas: stored,
+        });
+        setCanvasHistory(getCanvasEntries(characterRef.current.id));
+        lastAttachedCanvasRef.current = stored;
+        openCanvas(stored);
+      }
+    },
+    [openCanvas],
+  );
+
+  const executeClientToolBatch = useCallback(
+    async (
+      jobId: string,
+      batch: {
+        batchId: string;
+        toolCalls: Array<{ id: string; function: { name: string; arguments: string } }>;
+      },
+    ) => {
+      const mm = modManagerRef.current;
+      const results: Array<{ tool_call_id: string; content: string }> = [];
+      for (const tc of batch.toolCalls) {
+        let params: Record<string, unknown> = {};
+        try {
+          params = JSON.parse(tc.function.arguments || '{}');
+        } catch {
+          params = {};
+        }
+        const name = tc.function.name;
+        if (name === 'list_apps') {
+          results.push({ tool_call_id: tc.id, content: executeListApps() });
+          continue;
+        }
+        if (name === 'finish_target') {
+          const targetIds = (params.target_ids as number[]) ?? [];
+          if (mm) {
+            const result = mm.finishTarget(targetIds);
+            const updatedEntry = { config: mm.getConfig(), state: mm.getState() };
+            setModCollection((prev) => {
+              const updated = {
+                ...prev,
+                items: { ...prev.items, [updatedEntry.config.id]: updatedEntry },
+              };
+              saveModCollection(updated);
+              return updated;
+            });
+            setModManager(new ModManager(mm.getConfig(), mm.getState()));
+            results.push({ tool_call_id: tc.id, content: JSON.stringify(result) });
+          } else {
+            results.push({ tool_call_id: tc.id, content: 'No mod loaded.' });
+          }
+          continue;
+        }
+        if (name === 'app_action') {
+          const strParams = params as Record<string, string>;
+          const resolved = resolveAppAction(strParams.app_name, strParams.action_type);
+          if (typeof resolved === 'string') {
+            results.push({ tool_call_id: tc.id, content: resolved });
+            continue;
+          }
+          let actionParams: Record<string, string> = {};
+          if (strParams.params) {
+            try {
+              actionParams = JSON.parse(strParams.params);
+            } catch {
+              actionParams = {};
+            }
+          }
+          try {
+            const result = await dispatchAgentAction({
+              app_id: resolved.appId,
+              action_type: resolved.actionType,
+              params: actionParams,
+            });
+            results.push({ tool_call_id: tc.id, content: result });
+          } catch (err) {
+            results.push({
+              tool_call_id: tc.id,
+              content: `error: ${err instanceof Error ? err.message : String(err)}`,
+            });
+          }
+          continue;
+        }
+        results.push({ tool_call_id: tc.id, content: 'error: unsupported client tool' });
+      }
+      try {
+        await submitClientToolResults(jobId, batch.batchId, results);
+      } catch (err) {
+        logger.warn('ChatPanel', 'Failed to submit client tool results:', err);
+      }
+    },
+    [],
+  );
+
+  const attachToChatJob = useCallback(
+    async (
+      jobId: string,
+      opts?: { chatId?: string; signal?: AbortSignal; replaceLastAssistant?: boolean },
+    ): Promise<string | null> => {
+      if (activeJobIdRef.current === jobId) return null;
+      streamDetachRef.current?.abort();
+      const detachController = new AbortController();
+      streamDetachRef.current = detachController;
+      activeJobIdRef.current = jobId;
+      setLoading(true);
+      setStreamingText('');
+      setStreamingReasoning('');
+      setActiveToolStatus(null);
+
+      const onOuterAbort = () => {
+        detachController.abort();
+      };
+      opts?.signal?.addEventListener('abort', onOuterAbort, { once: true });
+
+      try {
+        const done = await followServerJob(
+          jobId,
+          {
+            onDelta: (delta) => {
+              const text = delta.reply ?? delta.content;
+              if (text) setStreamingText((prev) => prev + text);
+              if (delta.reasoning) setStreamingReasoning((prev) => prev + delta.reasoning);
+            },
+            onResetStream: () => {
+              setStreamingText('');
+            },
+            onToolStart: (ev) => {
+              setActiveToolStatus(`Running ${ev.name}…`);
+            },
+            onToolResult: () => {
+              setActiveToolStatus(null);
+              setVideoProgress(null);
+            },
+            onSideEffect: (effect) => {
+              applyJobSideEffect(effect);
+            },
+            onImageState: (state) => {
+              window.dispatchEvent(new CustomEvent('openroom-image-state', { detail: state }));
+            },
+            onVideoState: (state) => {
+              if (state.status === 'done' || state.status === 'error') {
+                setVideoProgress(null);
+                return;
+              }
+              const verb =
+                state.stage === 'merging'
+                  ? 'Merging video'
+                  : state.status === 'downloading'
+                    ? 'Saving to library'
+                    : 'Loading 1080p stream';
+              const titlePart = state.title ? ` "${state.title.slice(0, 42)}"` : '';
+              const metaPart = [state.speed, state.eta ? `ETA ${state.eta}` : '']
+                .filter(Boolean)
+                .join(' · ');
+              setVideoProgress({
+                label: `${verb}${titlePart}${state.percent ? ` (${state.percent}%)` : ''}${metaPart ? ` · ${metaPart}` : ''}`,
+                percent: Math.max(5, Math.min(100, state.percent ?? 15)),
+              });
+            },
+            onClientTools: (batch) => {
+              void executeClientToolBatch(jobId, batch);
+            },
+          },
+          detachController.signal,
+        );
+
+        const targetChatId = opts?.chatId ?? activeChatIdRef.current;
+        if (targetChatId && activeChatIdRef.current && targetChatId !== activeChatIdRef.current) {
+          return done.assistantMessage?.content ?? null;
+        }
+
+        const msg: ServerAssistantMessage | null = done.assistantMessage;
+        const capturedActions = turnReplayActionsRef.current;
+        turnReplayActionsRef.current = [];
+        const meta = turnMetaRef.current;
+        turnMetaRef.current = null;
+        if (msg) {
+          const compTok = Math.max(
+            1,
+            Math.round(((msg.content?.length || 0) + (msg.reasoning?.length || 0)) / 4),
+          );
+          const stats: MessageStats | undefined = meta
+            ? {
+                modelId: meta.modelId,
+                modelLabel: meta.modelLabel,
+                backend: meta.backend,
+                completionMode: meta.completionMode,
+                samplers: meta.samplers,
+                promptTokens: meta.promptTokens,
+                completionTokens: compTok,
+                totalTokens: meta.promptTokens + compTok,
+                durationMs: Math.max(1, Date.now() - meta.startedAt),
+                generatedAt: Date.now(),
+              }
+            : undefined;
+          const enrichedMsg: CharacterDisplayMessage = {
+            ...msg,
+            ...(capturedActions.length > 0 ? { replayActions: capturedActions } : {}),
+            ...(stats ? { modelId: stats.modelId, stats } : {}),
+          };
+          setMessages((prev) => {
+            if (prev.some((m) => m.id === enrichedMsg.id)) return prev;
+            if (
+              opts?.replaceLastAssistant &&
+              prev.length > 0 &&
+              prev[prev.length - 1].role === 'assistant'
+            ) {
+              return [...prev.slice(0, -1), enrichedMsg];
+            }
+            return [...prev, enrichedMsg];
+          });
+          setChatHistory((prev) => {
+            if (
+              prev.length > 0 &&
+              prev[prev.length - 1].role === 'assistant' &&
+              prev[prev.length - 1].content === msg.content
+            ) {
+              return prev;
+            }
+            if (
+              opts?.replaceLastAssistant &&
+              prev.length > 0 &&
+              prev[prev.length - 1].role === 'assistant'
+            ) {
+              return [...prev.slice(0, -1), { role: 'assistant', content: msg.content }];
+            }
+            return [...prev, { role: 'assistant', content: msg.content }];
+          });
+          if (msg.suggestedReplies) setSuggestedReplies(msg.suggestedReplies);
+          if (msg.emotion) {
+            clearEmotionVideoCache(characterRef.current.id);
+            setCurrentEmotion(msg.emotion);
+          }
+          if (msg.canvas) {
+            lastAttachedCanvasRef.current = msg.canvas;
+          }
+          void loadChatIndex(sessionPathRef.current).then(setChatIndex);
+        } else if (done.status === 'error' && done.error) {
+          addMessage({
+            id: String(Date.now()),
+            role: 'assistant',
+            content: `Error: ${done.error}`,
+          });
+        }
+        return msg?.content ?? null;
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError' || detachController.signal.aborted) {
+          return null;
+        }
+        throw err;
+      } finally {
+        opts?.signal?.removeEventListener('abort', onOuterAbort);
+        if (activeJobIdRef.current === jobId) {
+          activeJobIdRef.current = null;
+          setStreamingText('');
+          setStreamingReasoning('');
+          setActiveToolStatus(null);
+          setLoading(false);
+        }
+      }
+    },
+    [addMessage, applyJobSideEffect, executeClientToolBatch],
+  );
+
+  const attachToChatJobRef = useRef<typeof attachToChatJob | null>(null);
+  attachToChatJobRef.current = attachToChatJob;
+
+  // Detach SSE listener cleanly on unmount without cancelling the server job.
+  useEffect(() => {
+    return () => {
+      streamDetachRef.current?.abort();
+    };
+  }, []);
+
+  // On phone wake / tab focus: re-attach to any running job and pull latest messages, config, & characters.
+  useEffect(() => {
+    const syncOnWake = async () => {
+      if (document.visibilityState !== 'visible') return;
+      void loadSandboxApps();
+      void loadConfig().then((latestCfg) => {
+        if (latestCfg) setConfig(latestCfg);
+      });
+      void loadCharacterCollection()
+        .then((latestCol) => {
+          if (latestCol) setCharCollection(latestCol);
+        })
+        .catch(() => {});
+
+      const chatId = activeChatIdRef.current;
+      const session = sessionPathRef.current;
+      if (!chatId || !session) return;
+      const active = await fetchActiveJob({ kind: 'chat', sessionPath: session, chatId });
+      if (active && active.status === 'running') {
+        if (activeJobIdRef.current !== active.id) {
+          void attachToChatJobRef.current?.(active.id, { chatId });
+        }
+        return;
+      }
+      if (!activeJobIdRef.current) {
+        const latest = await loadChatSnapshot(session, chatId);
+        if (latest) {
+          const cur = messagesRef.current;
+          const lastCur = cur[cur.length - 1];
+          const lastNew = latest.messages[latest.messages.length - 1];
+          const changed =
+            latest.messages.length !== cur.length ||
+            lastNew?.id !== lastCur?.id ||
+            lastNew?.content !== lastCur?.content;
+          if (changed) {
+            setMessages(latest.messages as CharacterDisplayMessage[]);
+            setChatHistory(latest.chatHistory);
+            setSuggestedReplies(latest.suggestedReplies ?? []);
+            setSwipeState(latest.swipe ?? null);
+          }
+        }
+      }
+    };
+    const handler = () => {
+      void syncOnWake();
+    };
+    document.addEventListener('visibilitychange', handler);
+    window.addEventListener('focus', handler);
+    return () => {
+      document.removeEventListener('visibilitychange', handler);
+      window.removeEventListener('focus', handler);
+    };
+  }, []);
+
+  // Core conversation loop — executed durably on the server via /api/jobs/chat
+  const runConversation = async (
+    history: ChatMessage[],
+    cfg: LLMConfig,
+    signal?: AbortSignal,
+    options?: {
+      userMessage?: CharacterDisplayMessage;
+      replaceLastAssistant?: boolean;
+      extraSystemMessages?: ChatMessage[];
+    },
+  ) => {
+    if (hardStopRef.current) return null;
     await seedMetaFiles();
     await loadActionsFromMeta();
     const igCfg = imageGenConfigRef.current;
@@ -1723,6 +3322,7 @@ const ChatPanel: React.FC<{
       ...(hasComfy ? getH3EditToolDefinitions() : []),
       ...getHtmlAppToolDefinitions(),
       ...getCanvasToolDefinitions(),
+      ...getVideoToolDefinitions(),
     ];
 
     const currentMemories = memoriesRef.current;
@@ -1732,485 +3332,123 @@ const ChatPanel: React.FC<{
     } catch {
       // storage unavailable
     }
+    const resolvedModel = resolveActiveModel(modelsRegistry, cfg);
+    const effectiveCfg = resolvedModel?.config ?? cfg;
+    const personaBlock = formatPersonaPromptBlock(activePersona);
+    const lore = scanLorebooks(
+      lorebookCollection,
+      char.id,
+      history.map((m) => m.content),
+    );
+    const baseSys = buildSystemPrompt(char, mm, hasImageGen, currentMemories);
+    const sysSections = [
+      resolvedModel?.systemPrompt || '',
+      ...lore.beforeChar,
+      baseSys,
+      personaBlock,
+      ...lore.afterChar,
+      systemPromptOverride.trim()
+        ? `[Chat System Prompt Override]\n${systemPromptOverride.trim()}`
+        : '',
+    ].filter(Boolean);
+    const combinedSys = sysSections
+      .join('\n\n')
+      .replace(/\{\{user\}\}/gi, activePersona?.name || 'User');
+
+    // Insert SillyTavern-style Author's Note & at-depth Lorebook entries
+    const historyWithNotes: ChatMessage[] = [...history];
+    for (const item of lore.atDepth) {
+      const insertAt = Math.max(0, historyWithNotes.length - Math.max(0, item.depth));
+      historyWithNotes.splice(insertAt, 0, {
+        role: 'system',
+        content: `[World Info]\n${item.content}`,
+      });
+    }
+    if (authorsNote.trim()) {
+      const insertAt = Math.max(0, historyWithNotes.length - Math.max(0, authorsNoteDepth));
+      historyWithNotes.splice(insertAt, 0, {
+        role: 'system',
+        content: `[Author's Note]\n${authorsNote.trim()}`,
+      });
+    }
+
     const fullMessages: ChatMessage[] = [
-      { role: 'system', content: buildSystemPrompt(char, mm, hasImageGen, currentMemories) },
-      ...history,
+      { role: 'system', content: combinedSys },
+      ...historyWithNotes,
       ...(postHistory.trim()
-        ? [{ role: 'system' as const, content: `Post-history instructions:\n${postHistory}` }]
+        ? [
+            {
+              role: 'system' as const,
+              content: `Post-history instructions:
+${postHistory}`,
+            },
+          ]
         : []),
+      ...(options?.extraSystemMessages ?? []),
     ];
 
-    let currentMessages = fullMessages;
-    let iterations = 0;
-    const maxIterations = chatModeMaxIterations(chatModeRef.current);
-    let deliveredToUser = false;
-    let deliveredContent: string | null = null;
-    let emptyRounds = 0;
-    let lastToolResult = '';
-    let pendingReply: {
-      content: string;
-      emotion?: string;
-      replies: string[];
-      reasoning?: string;
-    } | null = null;
-    const signatureCounts = new Map<string, number>();
-    pendingToolCallsRef.current = [];
+    const mergedRequestOverrides = sanitizeSamplersForBackend(
+      {
+        ...(char.sampler_overrides ?? {}),
+        ...(resolvedModel?.samplers ?? {}),
+      },
+      resolvedModel?.backend ?? 'llama.cpp',
+    );
 
-    const forceReply = async () => {
-      const nudge: ChatMessage = {
-        role: 'system',
-        content:
-          'You have finished the actions. Reply to the user now using the respond_to_user tool. Do not call any other tool.',
-      };
-      try {
-        const res = await chat(
-          [...currentMessages, nudge],
-          [getRespondToUserToolDef()],
-          cfg,
-          signal,
-          {
-            disableThinking: !modelThinkingRef.current,
-            requestOverrides: characterRef.current.sampler_overrides,
-          },
-        );
-        const tc = res.toolCalls.find((t) => t.function.name === 'respond_to_user');
-        if (tc) {
-          let params: Record<string, unknown> = {};
-          try {
-            params = JSON.parse(tc.function.arguments);
-          } catch {
-            // ignore
-          }
-          const expr =
-            (params.character_expression as { content?: string; emotion?: string }) ?? {};
-          const interaction = (params.user_interaction as { suggested_replies?: string[] }) ?? {};
-          const content = expr.content ?? '';
-          addMessage({
-            id: String(Date.now()),
-            role: 'assistant',
-            content,
-            reasoning: res.reasoning,
-            emotion: expr.emotion,
-            suggestedReplies: interaction.suggested_replies ?? [],
-            toolCalls:
-              pendingToolCallsRef.current.length > 0 ? [...pendingToolCallsRef.current] : undefined,
-          });
-          setSuggestedReplies(interaction.suggested_replies ?? []);
-          if (expr.emotion) {
-            clearEmotionVideoCache(character.id);
-            setCurrentEmotion(expr.emotion);
-          }
-          setChatHistory((prev) => [...prev, { role: 'assistant', content }]);
-          pendingToolCallsRef.current = [];
-          deliveredContent = content;
-          return;
-        }
-        if (res.content?.trim()) {
-          addMessage({
-            id: String(Date.now()),
-            role: 'assistant',
-            content: res.content,
-            reasoning: res.reasoning,
-            toolCalls:
-              pendingToolCallsRef.current.length > 0 ? [...pendingToolCallsRef.current] : undefined,
-          });
-          setChatHistory((prev) => [...prev, { role: 'assistant', content: res.content }]);
-          pendingToolCallsRef.current = [];
-          deliveredContent = res.content;
-          return;
-        }
-      } catch {
-        // fall through to a synthesized reply
-      }
-      const fallback = lastToolResult ? `Done. ${lastToolResult.slice(0, 200)}` : 'Done.';
-      addMessage({
-        id: String(Date.now()),
-        role: 'assistant',
-        content: fallback,
-        toolCalls:
-          pendingToolCallsRef.current.length > 0 ? [...pendingToolCallsRef.current] : undefined,
-      });
-      setChatHistory((prev) => [...prev, { role: 'assistant', content: fallback }]);
-      pendingToolCallsRef.current = [];
-      deliveredContent = fallback;
+    const promptChars = fullMessages.reduce((acc, m) => acc + (m.content?.length || 0), 0);
+    turnMetaRef.current = {
+      startedAt: Date.now(),
+      promptTokens: Math.max(1, Math.round(promptChars / 4)),
+      modelId: effectiveCfg.model,
+      modelLabel: resolvedModel?.label || effectiveCfg.model,
+      backend: resolvedModel?.backend,
+      completionMode: resolvedModel?.completionMode || 'chat',
+      samplers: Object.keys(mergedRequestOverrides).length > 0 ? mergedRequestOverrides : undefined,
     };
 
-    while (iterations < maxIterations) {
-      if (signal?.aborted || hardStopRef.current) break;
-      iterations++;
-      const response = await chat(currentMessages, tools, cfg, signal, {
-        disableThinking: !modelThinkingRef.current,
-        requestOverrides: characterRef.current.sampler_overrides,
-      });
-
-      if (response.toolCalls.length === 0) {
-        if (response.content?.trim()) {
-          addMessage({
-            id: String(Date.now()),
-            role: 'assistant',
-            content: response.content,
-            reasoning: response.reasoning,
-            toolCalls:
-              pendingToolCallsRef.current.length > 0 ? [...pendingToolCallsRef.current] : undefined,
-          });
-          setChatHistory((prev) => [...prev, { role: 'assistant', content: response.content }]);
-          pendingToolCallsRef.current = [];
-          deliveredToUser = true;
-          deliveredContent = response.content;
-          break;
-        }
-        emptyRounds++;
-        if (emptyRounds >= 3) break;
-        currentMessages = [
-          ...currentMessages,
-          {
-            role: 'system',
-            content:
-              'You must reply to the user now using the respond_to_user tool. Do not return an empty response.',
-          },
-        ];
-        continue;
-      }
-      emptyRounds = 0;
-
-      // Has tool calls
-      const assistantMsg: ChatMessage = {
-        role: 'assistant',
-        content: response.content,
-        tool_calls: response.toolCalls,
-      };
-      currentMessages = [...currentMessages, assistantMsg];
-
-      // Execute each tool call
-      const toolResultStart = currentMessages.length;
-      for (const tc of response.toolCalls) {
-        if (signal?.aborted || hardStopRef.current) break;
-        let params: Record<string, unknown> = {};
-        try {
-          params = JSON.parse(tc.function.arguments);
-        } catch {
-          // ignore
-        }
-
-        // ---- respond_to_user ----
-        if (tc.function.name === 'respond_to_user') {
-          const expr =
-            (params.character_expression as { content?: string; emotion?: string }) ?? {};
-          const interaction = (params.user_interaction as { suggested_replies?: string[] }) ?? {};
-
-          const content = expr.content ?? '';
-          const emotion = expr.emotion;
-          const replies = interaction.suggested_replies ?? [];
-
-          pendingReply = { content, emotion, replies, reasoning: response.reasoning };
-          pendingToolCallsRef.current = [];
-          currentMessages = [
-            ...currentMessages,
-            { role: 'tool', content: 'Message delivered.', tool_call_id: tc.id },
-          ];
-          continue;
-        }
-
-        // ---- finish_target ----
-        if (tc.function.name === 'finish_target') {
-          const targetIds = (params.target_ids as number[]) ?? [];
-          if (mm) {
-            const result = mm.finishTarget(targetIds);
-            // Persist state via collection
-            const updatedEntry = { config: mm.getConfig(), state: mm.getState() };
-            setModCollection((prev) => {
-              const updated = {
-                ...prev,
-                items: { ...prev.items, [updatedEntry.config.id]: updatedEntry },
-              };
-              saveModCollection(updated);
-              return updated;
-            });
-            setModManager(new ModManager(mm.getConfig(), mm.getState()));
-
-            currentMessages = [
-              ...currentMessages,
-              { role: 'tool', content: JSON.stringify(result), tool_call_id: tc.id },
-            ];
-          } else {
-            currentMessages = [
-              ...currentMessages,
-              { role: 'tool', content: 'No mod loaded.', tool_call_id: tc.id },
-            ];
+    const chatId = activeChatIdRef.current || '';
+    const started = await startChatJob({
+      sessionPath: sessionPathRef.current,
+      chatId,
+      characterId: char.id,
+      fullMessages,
+      tools: resolvedModel?.completionMode === 'text' ? [] : tools,
+      config: effectiveCfg,
+      imageGenConfig: igCfg,
+      disableThinking: !modelThinkingRef.current,
+      requestOverrides:
+        Object.keys(mergedRequestOverrides).length > 0 ? mergedRequestOverrides : undefined,
+      ...(resolvedModel?.completionMode === 'text' && resolvedModel.instructTemplate
+        ? {
+            textCompletion: {
+              enabled: true,
+              template: resolvedModel.instructTemplate,
+              stopStrings: resolvedModel.stopStrings,
+            },
           }
-          continue;
-        }
+        : {}),
+      maxIterations: chatModeMaxIterations(chatModeRef.current),
+      baseImageUrl: char.character_meta_info?.base_image_url,
+      commitToChat: !!chatId,
+      replaceLastAssistant: !!options?.replaceLastAssistant,
+      userMessage: options?.userMessage
+        ? { id: options.userMessage.id, role: 'user', content: options.userMessage.content }
+        : undefined,
+      existingSnapshot: {
+        version: 1,
+        savedAt: Date.now(),
+        messages: messagesRef.current as DisplayMessage[],
+        chatHistory: chatHistoryRef.current,
+        suggestedReplies: suggestedRepliesRef.current,
+        swipe: swipeState ?? undefined,
+      },
+    });
 
-        // ---- list_apps ----
-        if (tc.function.name === 'list_apps') {
-          const result = executeListApps();
-          pendingToolCallsRef.current.push(`list_apps`);
-          currentMessages = [
-            ...currentMessages,
-            { role: 'tool', content: result, tool_call_id: tc.id },
-          ];
-          continue;
-        }
-
-        // ---- File tools ----
-        if (isFileTool(tc.function.name)) {
-          pendingToolCallsRef.current.push(
-            `${tc.function.name}(${JSON.stringify(params).slice(0, 60)})`,
-          );
-          try {
-            const result = await executeFileTool(
-              tc.function.name,
-              params as Record<string, string>,
-            );
-            currentMessages = [
-              ...currentMessages,
-              { role: 'tool', content: result, tool_call_id: tc.id },
-            ];
-          } catch (err) {
-            currentMessages = [
-              ...currentMessages,
-              {
-                role: 'tool',
-                content: `error: ${err instanceof Error ? err.message : String(err)}`,
-                tool_call_id: tc.id,
-              },
-            ];
-          }
-          continue;
-        }
-
-        // ---- Image gen ----
-        if (isImageGenTool(tc.function.name)) {
-          pendingToolCallsRef.current.push('generate_image');
-          try {
-            const { result } = await executeImageGenTool(
-              params as Record<string, string>,
-              imageGenConfigRef.current,
-              signal,
-            );
-            currentMessages = [
-              ...currentMessages,
-              { role: 'tool', content: result, tool_call_id: tc.id },
-            ];
-          } catch (err) {
-            currentMessages = [
-              ...currentMessages,
-              {
-                role: 'tool',
-                content: `error: ${err instanceof Error ? err.message : String(err)}`,
-                tool_call_id: tc.id,
-              },
-            ];
-          }
-          continue;
-        }
-
-        // ---- H3 reference image edit ----
-        if (isH3EditTool(tc.function.name)) {
-          pendingToolCallsRef.current.push('edit_image');
-          try {
-            const { result } = await executeH3EditTool(
-              params as Record<string, string>,
-              imageGenConfigRef.current,
-              characterRef.current.character_meta_info?.base_image_url,
-              signal,
-            );
-            currentMessages = [
-              ...currentMessages,
-              { role: 'tool', content: result, tool_call_id: tc.id },
-            ];
-          } catch (err) {
-            currentMessages = [
-              ...currentMessages,
-              {
-                role: 'tool',
-                content: `error: ${err instanceof Error ? err.message : String(err)}`,
-                tool_call_id: tc.id,
-              },
-            ];
-          }
-          continue;
-        }
-
-        // ---- Centered HTML canvas (not an app) ----
-        if (isCanvasTool(tc.function.name)) {
-          pendingToolCallsRef.current.push('show_canvas');
-          try {
-            const payload = parseCanvasArgs(params as Record<string, string>);
-            const entry = createCanvasEntry(character.id, payload.title, payload.html);
-            const stored = { ...payload, id: entry.id };
-            setCanvasHistory(getCanvasEntries(character.id));
-            pendingCanvasRef.current = stored;
-            openCanvas(stored);
-            currentMessages = [
-              ...currentMessages,
-              { role: 'tool', content: 'success: canvas shown to the user', tool_call_id: tc.id },
-            ];
-          } catch (err) {
-            currentMessages = [
-              ...currentMessages,
-              {
-                role: 'tool',
-                content: `error: ${err instanceof Error ? err.message : String(err)}`,
-                tool_call_id: tc.id,
-              },
-            ];
-          }
-          continue;
-        }
-
-        // ---- HTML sandbox apps ----
-        if (isHtmlAppTool(tc.function.name)) {
-          pendingToolCallsRef.current.push(tc.function.name);
-          try {
-            const result = await executeHtmlAppTool(
-              tc.function.name,
-              params as Record<string, string>,
-              character.id,
-            );
-            currentMessages = [
-              ...currentMessages,
-              { role: 'tool', content: result, tool_call_id: tc.id },
-            ];
-          } catch (err) {
-            currentMessages = [
-              ...currentMessages,
-              {
-                role: 'tool',
-                content: `error: ${err instanceof Error ? err.message : String(err)}`,
-                tool_call_id: tc.id,
-              },
-            ];
-          }
-          continue;
-        }
-
-        // ---- Memory tools ----
-        if (isMemoryTool(tc.function.name)) {
-          pendingToolCallsRef.current.push(`save_memory`);
-          try {
-            const result = await executeMemoryTool(
-              sessionPathRef.current,
-              params as Record<string, string>,
-            );
-            // Refresh memories for next turn's SP
-            loadMemories(sessionPathRef.current).then(setMemories);
-            currentMessages = [
-              ...currentMessages,
-              { role: 'tool', content: result, tool_call_id: tc.id },
-            ];
-          } catch (err) {
-            currentMessages = [
-              ...currentMessages,
-              {
-                role: 'tool',
-                content: `error: ${err instanceof Error ? err.message : String(err)}`,
-                tool_call_id: tc.id,
-              },
-            ];
-          }
-          continue;
-        }
-
-        // ---- app_action ----
-        if (tc.function.name === 'app_action') {
-          const strParams = params as Record<string, string>;
-          const resolved = resolveAppAction(strParams.app_name, strParams.action_type);
-          if (typeof resolved === 'string') {
-            currentMessages = [
-              ...currentMessages,
-              { role: 'tool', content: resolved, tool_call_id: tc.id },
-            ];
-            continue;
-          }
-
-          pendingToolCallsRef.current.push(`${strParams.app_name}/${strParams.action_type}`);
-
-          let actionParams: Record<string, string> = {};
-          if (strParams.params) {
-            try {
-              actionParams = JSON.parse(strParams.params);
-            } catch {
-              // empty
-            }
-          }
-
-          try {
-            const result = await dispatchAgentAction({
-              app_id: resolved.appId,
-              action_type: resolved.actionType,
-              params: actionParams,
-            });
-            currentMessages = [
-              ...currentMessages,
-              { role: 'tool', content: result, tool_call_id: tc.id },
-            ];
-          } catch (err) {
-            currentMessages = [
-              ...currentMessages,
-              {
-                role: 'tool',
-                content: `error: ${err instanceof Error ? err.message : String(err)}`,
-                tool_call_id: tc.id,
-              },
-            ];
-          }
-          continue;
-        }
-
-        // Unknown tool
-        currentMessages = [
-          ...currentMessages,
-          { role: 'tool', content: 'error: unknown tool', tool_call_id: tc.id },
-        ];
-      }
-
-      const appendedTools = currentMessages.slice(toolResultStart).filter((m) => m.role === 'tool');
-      if (appendedTools.length > 0) {
-        lastToolResult = appendedTools[appendedTools.length - 1].content;
-      }
-
-      if (signal?.aborted || hardStopRef.current) break;
-
-      if (pendingReply) {
-        addMessage({
-          id: String(Date.now()),
-          role: 'assistant',
-          content: pendingReply.content,
-          reasoning: pendingReply.reasoning,
-          emotion: pendingReply.emotion,
-          suggestedReplies: pendingReply.replies,
-          toolCalls:
-            pendingToolCallsRef.current.length > 0 ? [...pendingToolCallsRef.current] : undefined,
-        });
-        setSuggestedReplies(pendingReply.replies);
-        if (pendingReply.emotion) {
-          clearEmotionVideoCache(character.id);
-          setCurrentEmotion(pendingReply.emotion);
-        }
-        setChatHistory((prev) => [...prev, { role: 'assistant', content: pendingReply.content }]);
-        pendingToolCallsRef.current = [];
-        deliveredContent = pendingReply.content;
-        deliveredToUser = true;
-        break;
-      }
-
-      // Repeated identical tool batches (no progress) -> stop and force a reply.
-      const signature = response.toolCalls
-        .map((tc) => `${tc.function.name}:${tc.function.arguments}`)
-        .sort()
-        .join('|');
-      const signatureCount = (signatureCounts.get(signature) ?? 0) + 1;
-      signatureCounts.set(signature, signatureCount);
-      if (signatureCount >= 3) break;
-
-      setChatHistory(currentMessages.slice(1));
-    }
-
-    if (!deliveredToUser && !signal?.aborted && !hardStopRef.current) {
-      await forceReply();
-    }
-    return deliveredContent;
+    return attachToChatJob(started.jobId, {
+      chatId,
+      signal,
+      replaceLastAssistant: options?.replaceLastAssistant,
+    });
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -2220,68 +3458,184 @@ const ChatPanel: React.FC<{
     }
   };
 
-  // Drop the last assistant turn and let the model answer again. The previous
-  // reply is kept as a swipe alternative.
-  const handleRegenerate = useCallback(async () => {
-    if (loading || !hasUsableLLMConfig(config)) return;
-    const lastAssistant = chatHistory.map((m) => m.role).lastIndexOf('assistant');
-    if (lastAssistant < 0) return;
-    const oldContent = chatHistory[lastAssistant]?.content ?? '';
-    const oldCanvas = [...messages].reverse().find((m) => m.role === 'assistant')?.canvas ?? null;
-    const continuingSwipe = swipeState && swipeState.historyIndex === lastAssistant;
-    const baseContents = continuingSwipe
-      ? [...swipeState.contents]
-      : oldContent
-        ? [oldContent]
-        : [];
-    const baseCanvases = baseContents.map((_, i) =>
-      continuingSwipe
-        ? (swipeState.canvases?.[i] ?? (i === 0 ? oldCanvas : null))
-        : i === 0
-          ? oldCanvas
-          : null,
-    );
-    let newHistory = chatHistory.slice(0, lastAssistant);
-    while (newHistory.length > 0 && newHistory[newHistory.length - 1].role === 'tool') {
-      newHistory = newHistory.slice(0, -1);
-    }
-    setChatHistory(newHistory);
-    setMessages((prev) => {
-      const next = [...prev];
-      while (next.length > 0 && next[next.length - 1].role !== 'user') next.pop();
-      return next;
-    });
-    setSuggestedReplies([]);
-    lastAttachedCanvasRef.current = null;
-    const controller = new AbortController();
-    abortRef.current = controller;
-    setLoading(true);
-    try {
-      const newContent = await runConversation(newHistory, config, controller.signal);
-      if (newContent) {
-        // runConversation appends through its state closure; commit the trimmed
-        // history explicitly so swipe indices and the arrow row stay aligned.
-        setChatHistory([...newHistory, { role: 'assistant', content: newContent }]);
-        setSwipeState({
-          historyIndex: newHistory.length,
-          index: baseContents.length,
-          contents: [...baseContents, newContent],
-          canvases: [...baseCanvases, lastAttachedCanvasRef.current],
+  // Drop an assistant turn (default: the last one) and let the model answer again.
+  // When regenerating the last assistant message, the previous reply is kept as a swipe alternative.
+  const handleRegenerate = useCallback(
+    async (targetMsg?: CharacterDisplayMessage) => {
+      if (loading || !hasUsableLLMConfig(config)) return;
+      const targetHistIdx = targetMsg
+        ? findHistoryIndexForMessage(targetMsg, messages, chatHistory)
+        : chatHistory.map((m) => m.role).lastIndexOf('assistant');
+      if (targetHistIdx < 0) return;
+
+      const lastHistIdx = chatHistory.map((m) => m.role).lastIndexOf('assistant');
+      const isLast = targetHistIdx === lastHistIdx;
+      const oldContent = chatHistory[targetHistIdx]?.content ?? '';
+      const oldCanvas =
+        targetMsg?.canvas ??
+        [...messages].reverse().find((m) => m.role === 'assistant')?.canvas ??
+        null;
+      const continuingSwipe = isLast && swipeState && swipeState.historyIndex === targetHistIdx;
+      const baseContents = continuingSwipe
+        ? [...swipeState.contents]
+        : oldContent
+          ? [oldContent]
+          : [];
+      const baseCanvases = baseContents.map((_, i) =>
+        continuingSwipe
+          ? (swipeState.canvases?.[i] ?? (i === 0 ? oldCanvas : null))
+          : i === 0
+            ? oldCanvas
+            : null,
+      );
+      let newHistory = chatHistory.slice(0, targetHistIdx);
+      while (newHistory.length > 0 && newHistory[newHistory.length - 1].role === 'tool') {
+        newHistory = newHistory.slice(0, -1);
+      }
+      setChatHistory(newHistory);
+      if (targetMsg) {
+        const msgIdx = messages.findIndex((m) => m.id === targetMsg.id);
+        if (msgIdx >= 0) {
+          setMessages(messages.slice(0, msgIdx));
+        }
+      } else {
+        setMessages((prev) => {
+          const next = [...prev];
+          while (next.length > 0 && next[next.length - 1].role !== 'user') next.pop();
+          return next;
         });
       }
-    } catch (err) {
-      if (!controller.signal.aborted) {
-        addMessage({
-          id: String(Date.now()),
-          role: 'assistant',
-          content: `Regenerate failed: ${err instanceof Error ? err.message : String(err)}`,
+      setSuggestedReplies([]);
+      lastAttachedCanvasRef.current = null;
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setLoading(true);
+      try {
+        const newContent = await runConversation(newHistory, config, controller.signal, {
+          replaceLastAssistant: true,
+        });
+        if (newContent) {
+          setChatHistory([...newHistory, { role: 'assistant', content: newContent }]);
+          setSwipeState({
+            historyIndex: newHistory.length,
+            index: baseContents.length,
+            contents: [...baseContents, newContent],
+            canvases: [...baseCanvases, lastAttachedCanvasRef.current],
+            modelIds: [
+              ...(continuingSwipe && swipeState.modelIds
+                ? swipeState.modelIds
+                : baseContents.map(() => config.model)),
+              config.model,
+            ],
+          });
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          addMessage({
+            id: String(Date.now()),
+            role: 'assistant',
+            content: `Regenerate failed: ${err instanceof Error ? err.message : String(err)}`,
+          });
+        }
+      } finally {
+        abortRef.current = null;
+        setLoading(false);
+      }
+    },
+    [loading, config, chatHistory, addMessage, swipeState, messages, findHistoryIndexForMessage],
+  );
+
+  // Guided Generation (model does NOT see last reply + extra direction) &
+  // Correction (model SEES last reply + instruction to revise it).
+  const handleRunGuided = useCallback(
+    async (mode: 'correction' | 'guided', instruction: string) => {
+      const clean = instruction.trim();
+      if (!clean || loading || !hasUsableLLMConfig(config)) return;
+      const lastAssistant = chatHistory.map((m) => m.role).lastIndexOf('assistant');
+      const oldContent = lastAssistant >= 0 ? (chatHistory[lastAssistant]?.content ?? '') : '';
+      const oldCanvas = [...messages].reverse().find((m) => m.role === 'assistant')?.canvas ?? null;
+      const continuingSwipe = swipeState && swipeState.historyIndex === lastAssistant;
+      const baseContents = continuingSwipe
+        ? [...swipeState.contents]
+        : oldContent
+          ? [oldContent]
+          : [];
+      const baseCanvases = baseContents.map((_, i) =>
+        continuingSwipe
+          ? (swipeState.canvases?.[i] ?? (i === 0 ? oldCanvas : null))
+          : i === 0
+            ? oldCanvas
+            : null,
+      );
+
+      let baseHistory = lastAssistant >= 0 ? chatHistory.slice(0, lastAssistant) : [...chatHistory];
+      while (baseHistory.length > 0 && baseHistory[baseHistory.length - 1].role === 'tool') {
+        baseHistory = baseHistory.slice(0, -1);
+      }
+
+      const extraSystemMessages: ChatMessage[] =
+        mode === 'correction' && oldContent
+          ? [
+              {
+                role: 'system',
+                content: `[Correction Request]\nYour previous reply was:\n"""\n${oldContent}\n"""\nRewrite your reply following this correction instruction (output only the revised reply in character):\n${clean}`,
+              },
+            ]
+          : [
+              {
+                role: 'system',
+                content: `[Guided Generation Direction]\nFollow this extra direction for your next reply in character:\n${clean}`,
+              },
+            ];
+
+      setGuidedModal(null);
+      setGuidedInstruction('');
+      if (lastAssistant >= 0) {
+        setChatHistory(baseHistory);
+        setMessages((prev) => {
+          const next = [...prev];
+          while (next.length > 0 && next[next.length - 1].role !== 'user') next.pop();
+          return next;
         });
       }
-    } finally {
-      abortRef.current = null;
-      setLoading(false);
-    }
-  }, [loading, config, chatHistory, addMessage, swipeState, messages]);
+      setSuggestedReplies([]);
+      lastAttachedCanvasRef.current = null;
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setLoading(true);
+      try {
+        const newContent = await runConversation(baseHistory, config, controller.signal, {
+          replaceLastAssistant: lastAssistant >= 0,
+          extraSystemMessages,
+        });
+        if (newContent) {
+          setChatHistory([...baseHistory, { role: 'assistant', content: newContent }]);
+          if (lastAssistant >= 0) {
+            setSwipeState({
+              historyIndex: baseHistory.length,
+              index: baseContents.length,
+              contents: [...baseContents, newContent],
+              canvases: [...baseCanvases, lastAttachedCanvasRef.current],
+            });
+          }
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          addMessage({
+            id: String(Date.now()),
+            role: 'assistant',
+            content: `${mode === 'correction' ? 'Correction' : 'Guided generation'} failed: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          });
+        }
+      } finally {
+        abortRef.current = null;
+        setLoading(false);
+      }
+    },
+    [loading, config, chatHistory, messages, swipeState, addMessage],
+  );
 
   const handleSwipe = useCallback(
     (delta: number) => {
@@ -2315,11 +3669,14 @@ const ChatPanel: React.FC<{
   const chatScrim = (1 - chatTransparency / 100) * 0.94;
   const bubbleOpacity = Math.max(0, Math.min(100, character.bubble_opacity ?? 100));
   const bubbleBlur = Math.max(0, Math.min(30, character.bubble_blur ?? 0));
+  const immersionBubbleOpacity = Math.max(
+    10,
+    Math.min(100, character.immersion_bubble_opacity ?? 74),
+  );
+  const immersionBubbleBlur = Math.max(0, Math.min(30, character.immersion_bubble_blur ?? 16));
   const chatFontSize = Math.max(11, Math.min(20, character.chat_font_size ?? 13));
-  // Backdrop blur is only visible through a translucent surface. As blur rises,
-  // cap the effective bubble opacity so the frosted effect is actually visible.
-  const effectiveBubbleOpacity =
-    bubbleBlur > 0 ? Math.min(bubbleOpacity, Math.max(15, 100 - bubbleBlur * 1.5)) : bubbleOpacity;
+  // Respect user's exact opacity (so 100% can be fully opaque!).
+  const effectiveBubbleOpacity = bubbleOpacity;
 
   const canvasNode =
     canvas && canvasOpen ? (
@@ -2394,7 +3751,8 @@ const ChatPanel: React.FC<{
           className={styles.canvasFrame}
           title={canvas.title}
           srcDoc={SANDBOX_BRIDGE + canvas.html}
-          sandbox="allow-scripts allow-forms allow-modals"
+          sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox"
+          allow="clipboard-write; fullscreen"
           data-testid="canvas-frame"
         />
       </div>
@@ -2402,119 +3760,299 @@ const ChatPanel: React.FC<{
 
   if (!visible) return <>{canvasNode}</>;
 
+  const activeResolvedModel = resolveActiveModel(modelsRegistry, config);
+  const activeModelLabel = activeResolvedModel?.displayName || config?.model?.trim() || 'No model';
+  const approxTokenCount = Math.ceil(
+    chatHistory.reduce((n, m) => n + (m.content?.length || 0), 0) / 4,
+  );
+  const characterAvatarUrl =
+    character.character_meta_info?.avatar_img_url ||
+    character.character_meta_info?.base_image_url ||
+    '';
+  const characterInitial = (character.character_name || 'A').trim().charAt(0).toUpperCase();
+  const isMobileImmersion = isMobile && immersion;
+  const toggleModelThinking = () =>
+    setModelThinking((v) => {
+      const next = !v;
+      try {
+        localStorage.setItem('openroom-model-thinking', next ? 'on' : 'off');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  const collapsedBarActive = isMobileCollapsed && mobileDragPx === null;
+  const immersionCollapsed = isMobileImmersion && collapsedBarActive;
+  const mobileKeyboardStyle: React.CSSProperties = (() => {
+    const availH = mobileViewport ? mobileViewport.height : window.innerHeight;
+    if (mobileChatFull) {
+      return {
+        top: `${mobileViewport?.offsetTop ?? 0}px`,
+        bottom: 0,
+        height: `${availH}px`,
+        maxHeight: `${availH}px`,
+        borderRadius: 0,
+      };
+    }
+    const baseH = mobileViewport?.baselineHeight ?? window.innerHeight;
+    const desiredPx = Math.round((mobileChatHeight / 100) * baseH);
+    const clampedH = Math.min(availH, Math.max(Math.min(180, availH), desiredPx));
+    return {
+      top: 'auto',
+      bottom: 0,
+      height: `${clampedH}px`,
+      maxHeight: `${availH}px`,
+    };
+  })();
+
+  const desktopPanelStyle: React.CSSProperties = desktopFloat
+    ? {
+        left: `${desktopFloat.x}px`,
+        top: `${desktopFloat.y}px`,
+        right: 'auto',
+        bottom: 'auto',
+        width: `${desktopFloat.width}px`,
+        height: `${desktopFloat.height}px`,
+      }
+    : {
+        width: `${effectiveDesktopWidth}px`,
+      };
+
   return (
     <>
+      {!isMobile && desktopSnapPreview && (
+        <div
+          className={styles.desktopSnapGhost}
+          style={{ width: `${defaultDesktopWidth}px` }}
+          aria-hidden="true"
+        />
+      )}
+
+      {isMobile && collapsedBarActive && mobileToast && (
+        <div
+          className={styles.mobileToast}
+          onClick={() => {
+            setMobileToast(null);
+            setMobileUnread(false);
+            setMobileChatFull(false);
+            setMobileChatHeight((h) => Math.max(32, Math.min(42, h)));
+            onMobileCollapsedChange?.(false);
+          }}
+          data-testid="mobile-chat-toast"
+        >
+          <div className={styles.mobileToastHeader}>
+            <span className={styles.mobileToastName}>{mobileToast.characterName}</span>
+            <button
+              type="button"
+              className={styles.mobileToastClose}
+              onClick={(e) => {
+                e.stopPropagation();
+                setMobileToast(null);
+              }}
+              aria-label="Dismiss notification"
+            >
+              <X size={12} />
+            </button>
+          </div>
+          <div className={styles.mobileToastBody}>{mobileToast.text}</div>
+        </div>
+      )}
+
       <div
-        className={`${styles.panel} ${character.avatar_mode === 'card' ? styles.cardOnly : ''}`}
+        ref={panelRef}
+        className={`${styles.panel} ${
+          character.avatar_mode === 'card' || character.animated_bg_enabled ? styles.cardOnly : ''
+        } ${collapsedBarActive && !isMobileImmersion ? styles.mobileCollapsed : ''} ${
+          isMobileImmersion ? styles.mobileImmersion : ''
+        } ${immersionCollapsed ? styles.mobileImmersionCollapsed : ''} ${
+          !isMobile && desktopFloat ? styles.desktopFloating : ''
+        }`}
         data-testid="chat-panel"
         style={
           {
             ...(zIndex !== null && zIndex !== undefined ? { zIndex } : {}),
             ...(isMobile
-              ? {
-                  height: mobileChatFull ? 'calc(100dvh - 56px)' : `${mobileChatHeight}dvh`,
-                }
-              : {}),
-            '--chat-scrim': String(chatScrim),
-            '--chat-scrim-mid': String(chatScrim * 0.8),
-            '--chat-scrim-top': String(chatScrim * 0.4),
-            '--chat-blur': `${Math.max(0, Math.min(20, character.chat_blur ?? 10))}px`,
-            '--bubble-opacity': `${effectiveBubbleOpacity}%`,
-            '--bubble-blur': `${bubbleBlur}px`,
+              ? mobileKeyboardActive
+                ? mobileKeyboardStyle
+                : immersionCollapsed
+                  ? {
+                      height: '24px',
+                      minHeight: 0,
+                      maxHeight: '24px',
+                    }
+                  : isMobileImmersion
+                    ? {
+                        height: `${immersionHeightDvh}dvh`,
+                        minHeight: '200px',
+                        maxHeight: 'calc(100dvh - 64px)',
+                      }
+                    : mobileDragPx !== null
+                      ? {
+                          height: `${Math.round(mobileDragPx)}px`,
+                          minHeight: 0,
+                          maxHeight: 'calc(100dvh - 64px)',
+                        }
+                      : collapsedBarActive
+                        ? {
+                            height: 'auto',
+                            minHeight: 0,
+                            maxHeight: 'calc(100dvh - 64px)',
+                          }
+                        : {
+                            height: mobileChatFull
+                              ? 'calc(100dvh - 64px)'
+                              : `${mobileChatHeight}dvh`,
+                            maxHeight: 'calc(100dvh - 64px)',
+                          }
+              : desktopPanelStyle),
+            '--chat-scrim': String(isMobileImmersion ? 0 : chatScrim),
+            '--chat-scrim-mid': String(isMobileImmersion ? 0 : chatScrim * 0.8),
+            '--chat-scrim-top': String(isMobileImmersion ? 0 : chatScrim * 0.4),
+            '--chat-blur': `${isMobileImmersion ? 0 : Math.max(0, Math.min(20, character.chat_blur ?? 10))}px`,
+            '--bubble-opacity': `${isMobileImmersion ? immersionBubbleOpacity : effectiveBubbleOpacity}%`,
+            '--bubble-blur': `${isMobileImmersion ? immersionBubbleBlur : bubbleBlur}px`,
             '--chat-font-size': `${chatFontSize}px`,
           } as React.CSSProperties
         }
         onMouseDown={onFocus}
+        onClick={() => {
+          if (openBubbleMenuId) setOpenBubbleMenuId(null);
+          if (showComposerMenu) setShowComposerMenu(false);
+          if (showModelSwitcher) setShowModelSwitcher(false);
+        }}
       >
-        {/* Left: Character Avatar */}
-        <div className={styles.avatarSide}>
-          <CharacterAvatar
-            character={character}
-            emotion={currentEmotion}
-            onEmotionEnd={() => setCurrentEmotion(undefined)}
+        {!isMobile && (
+          <div
+            className={styles.desktopResizeHandle}
+            onPointerDown={handleDesktopResizeStart}
+            title="Drag to resize chat width"
+            data-testid="desktop-chat-resize"
           />
-        </div>
+        )}
+
+        {/* Left: Character Avatar (hidden when Live2D interactive stage is active) */}
+        {!character.live2d_model_id && (
+          <div className={styles.avatarSide}>
+            <CharacterAvatar
+              character={character}
+              emotion={currentEmotion}
+              onEmotionEnd={() => setCurrentEmotion(undefined)}
+            />
+          </div>
+        )}
 
         {/* Right: Chat */}
         <div className={styles.chatSide}>
-          <div
-            className={styles.header}
-            onPointerDown={handleHeaderPointerDown}
-            data-testid="chat-header"
-          >
-            <button
-              className={styles.iconBtn}
-              onClick={() => setShowChatList(true)}
-              title="Chats"
-              data-testid="chat-list-toggle"
+          {immersionCollapsed ? (
+            <div
+              className={styles.immersionCollapsedStrip}
+              onPointerDown={handleImmersionDragStart}
+              title="Tap or drag up to open immersion chat"
+              data-testid="immersion-collapsed-strip"
+            />
+          ) : isMobileImmersion ? (
+            <div
+              className={styles.immersionDragEdge}
+              onPointerDown={handleImmersionDragStart}
+              title="Drag down to collapse immersion chat"
+              data-testid="immersion-drag-edge"
             >
-              <List size={16} />
-            </button>
-            <button
-              className={styles.iconBtn}
-              onClick={() => void handleNewChat()}
-              title="New chat"
-              data-testid="new-chat-header"
+              <span className={styles.immersionDragPill} />
+            </div>
+          ) : isMobile ? (
+            <div
+              ref={headerRef}
+              className={`${styles.header} ${styles.mobileHeader}`}
+              onPointerDown={handleHeaderPointerDown}
+              data-testid="chat-header"
             >
-              <Plus size={16} />
-            </button>
-            <div className={styles.headerLeft}>
-              <span className={styles.characterName}>{character.character_name}</span>
-              <span className={styles.promptStats} title="Approximate prompt size (characters / 4)">
-                ~
-                {Math.ceil(
-                  chatHistory.reduce((n, m) => n + (m.content?.length || 0), 0) / 4,
-                ).toLocaleString()}{' '}
-                tok
+              <span className={styles.mobileGrabber} aria-hidden="true" />
+              <div className={styles.mobileHeaderRow}>
+                <div className={styles.mobileHeaderLeft}>
+                  <span
+                    className={`${styles.mobileStatusDot} ${
+                      loading
+                        ? styles.mobileStatusPulse
+                        : mobileUnread
+                          ? styles.mobileStatusActive
+                          : styles.mobileStatusIdle
+                    }`}
+                    title={
+                      loading
+                        ? `${character.character_name} is replying…`
+                        : mobileUnread
+                          ? 'New message'
+                          : 'No new messages'
+                    }
+                    data-testid="chat-status-dot"
+                  />
+                  <span
+                    className={styles.mobileModelName}
+                    title={character.character_name}
+                    data-testid="chat-header-character"
+                  >
+                    {character.character_name}
+                  </span>
+                </div>
+                {!collapsedBarActive && (
+                  <span
+                    className={styles.promptStats}
+                    title="Approximate prompt size (characters / 4)"
+                    data-testid="chat-token-count"
+                  >
+                    ~{approxTokenCount.toLocaleString()} tok
+                  </span>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div
+              className={`${styles.header} ${styles.desktopHeader}`}
+              onPointerDown={handleDesktopHeaderDragStart}
+              onDoubleClick={() => {
+                if (desktopFloat) {
+                  setDesktopFloat(null);
+                  setDesktopWidth(null);
+                }
+              }}
+              title="Drag to move chat; drag to right edge or double-click to dock"
+              data-testid="chat-header"
+            >
+              <div className={styles.headerLeft}>
+                <span className={styles.desktopCharName} data-testid="chat-header-character">
+                  {character.character_name}
+                </span>
+                <span
+                  className={styles.desktopActiveModelBadge}
+                  title={`Active model: ${activeModelLabel}`}
+                  data-testid="chat-active-model"
+                >
+                  {activeModelLabel}
+                </span>
+              </div>
+              <span
+                className={styles.promptStats}
+                title="Approximate prompt size (characters / 4)"
+                data-testid="chat-token-count"
+              >
+                ~{approxTokenCount.toLocaleString()} tok
               </span>
             </div>
-            {modManager && (
-              <div className={styles.stageCenter}>
-                <div onClick={() => setShowModPanel(true)} style={{ cursor: 'pointer' }}>
-                  <StageIndicator modManager={modManager} />
-                </div>
-              </div>
-            )}
-            <div className={styles.headerActions}>
-              <button
-                className={styles.iconBtn}
-                onClick={() => setShowThinking((v) => !v)}
-                title={showThinking ? 'Hide thinking' : 'Show thinking'}
-                data-testid="thinking-toggle"
-              >
-                <Brain size={16} />
-              </button>
-              <button
-                className={styles.iconBtn}
-                onClick={() =>
-                  setModelThinking((v) => {
-                    const next = !v;
-                    try {
-                      localStorage.setItem('openroom-model-thinking', next ? 'on' : 'off');
-                    } catch {
-                      // ignore
-                    }
-                    return next;
-                  })
-                }
-                title={`Model thinking: ${modelThinking ? 'ON' : 'OFF'}`}
-                data-testid="model-thinking-toggle"
-              >
-                <Zap size={16} style={{ opacity: modelThinking ? 1 : 0.45 }} />
-              </button>
-              <button
-                className={styles.iconBtn}
-                onClick={handleExportChat}
-                title="Export chat (JSON)"
-                data-testid="export-chat"
-              >
-                <Download size={16} />
-              </button>
-              <button className={styles.iconBtn} onClick={onClose} title="Minimize">
-                <Minus size={16} />
-              </button>
+          )}
+
+          {/* Story Mode stage strip — placed cleanly under the top bar so it never overlaps the model switcher */}
+          {modManager && !collapsedBarActive && !isMobileImmersion && (
+            <div
+              className={styles.stageSubBar}
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowModPanel(true);
+              }}
+              data-testid="stage-sub-bar"
+            >
+              <StageIndicator modManager={modManager} />
             </div>
-          </div>
+          )}
 
           {imageStatus && (
             <div className={styles.imageStatus} data-testid="image-status">
@@ -2536,7 +4074,11 @@ const ChatPanel: React.FC<{
             </div>
           )}
 
-          <div className={styles.messages} data-testid="chat-messages">
+          <div
+            ref={messagesContainerRef}
+            className={`${styles.messages} ${isMobileImmersion ? styles.immersionMessages : ''}`}
+            data-testid="chat-messages"
+          >
             {messages.length === 0 && (
               <div className={styles.emptyState}>
                 {hasUsableLLMConfig(config)
@@ -2544,133 +4086,453 @@ const ChatPanel: React.FC<{
                   : 'Open settings to configure your LLM connection'}
               </div>
             )}
-            {messages.map((msg) => (
-              <React.Fragment key={msg.id}>
-                {msg.role === 'assistant' && msg.reasoning && (
-                  <div className={styles.thinking}>
-                    <button
-                      className={styles.thinkingToggle}
-                      onClick={() => setShowThinking((v) => !v)}
-                      data-testid="thinking-block-toggle"
-                    >
-                      <Brain size={12} /> Thinking {showThinking ? '▾' : '▸'}
-                    </button>
-                    {showThinking && <pre className={styles.thinkingBody}>{msg.reasoning}</pre>}
+            {messages.map((msg, idx) => {
+              // Standard chat grouping: show avatar & author name only on first message
+              // of a consecutive run from that speaker (skipping tool info rows).
+              let prevSpeakerRole: string | null = null;
+              for (let p = idx - 1; p >= 0; p--) {
+                if (messages[p].role === 'user' || messages[p].role === 'assistant') {
+                  prevSpeakerRole = messages[p].role;
+                  break;
+                }
+              }
+              const isGroupStart =
+                (msg.role === 'assistant' || msg.role === 'user') && prevSpeakerRole !== msg.role;
+              const isLastAssistant = msg.role === 'assistant' && msg.id === lastAssistantId;
+              const hasActiveSwipe =
+                isLastAssistant && swipeState && swipeState.historyIndex === lastHistoryAssistant;
+              const swipeTotal = hasActiveSwipe ? swipeState.contents.length : 1;
+              const swipeCurrent = hasActiveSwipe ? swipeState.index + 1 : 1;
+
+              if (msg.role === 'tool') {
+                return (
+                  <div
+                    key={msg.id}
+                    data-testid="chat-message"
+                    className={`${styles.message} ${styles.toolInfo}`}
+                  >
+                    {msg.content}
                   </div>
-                )}
+                );
+              }
+
+              return (
                 <div
-                  data-testid="chat-message"
-                  className={`${styles.message} ${
-                    msg.role === 'user'
-                      ? styles.user
-                      : msg.role === 'tool'
-                        ? styles.toolInfo
-                        : styles.assistant
-                  }`}
+                  key={msg.id}
+                  className={`${styles.msgRow} ${
+                    msg.role === 'user' ? styles.msgRowUser : styles.msgRowAssistant
+                  } ${isGroupStart ? styles.msgRowGroupStart : styles.msgRowContinuation}`}
                 >
-                  {editingMessageId === msg.id ? (
-                    <div className={styles.editBox}>
-                      <textarea
-                        className={styles.editInput}
-                        value={editDraft}
-                        onChange={(e) => setEditDraft(e.target.value)}
-                        rows={3}
-                        data-testid="message-edit-input"
-                      />
-                      <div className={styles.editActions}>
-                        <button
-                          className={styles.actionBtn}
-                          onClick={saveEditedMessage}
-                          data-testid="message-edit-save"
-                        >
-                          Save
-                        </button>
-                        <button className={styles.actionBtn} onClick={cancelEditMessage}>
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
-                  ) : msg.role === 'assistant' ? (
-                    renderMessageContent(msg.content)
-                  ) : (
-                    msg.content
-                  )}
-                  {msg.imageUrl && (
-                    <img src={msg.imageUrl} alt="Generated" className={styles.messageImage} />
-                  )}
-                </div>
-                {msg.toolCalls && msg.toolCalls.length > 0 && (
-                  <ActionsTaken calls={msg.toolCalls} />
-                )}
-                {!loading &&
-                  (msg.role === 'user' || msg.role === 'assistant') &&
-                  editingMessageId !== msg.id && (
-                    <div className={styles.messageActions}>
-                      <button
-                        className={styles.actionBtn}
-                        onClick={() => startEditMessage(msg)}
-                        title="Edit message"
-                        data-testid="message-edit"
-                      >
-                        <Pencil size={11} /> Edit
-                      </button>
-                    </div>
-                  )}
-                {!loading && msg.role === 'assistant' && msg.id === lastAssistantId && (
-                  <div className={styles.messageActions}>
-                    {swipeState &&
-                      swipeState.historyIndex === lastHistoryAssistant &&
-                      swipeState.contents.length > 1 && (
-                        <div className={styles.swipeRow} data-testid="swipe-row">
-                          <button
-                            className={styles.actionBtn}
-                            onClick={() => handleSwipe(-1)}
-                            disabled={swipeState.index === 0}
-                            title="Previous reply"
+                  {msg.role === 'assistant' && (
+                    <div className={styles.avatarCol}>
+                      {isGroupStart ? (
+                        characterAvatarUrl ? (
+                          <img
+                            src={characterAvatarUrl}
+                            alt={character.character_name}
+                            className={styles.bubbleAvatar}
+                            data-testid="assistant-avatar"
+                          />
+                        ) : (
+                          <div
+                            className={styles.bubbleAvatarFallback}
+                            data-testid="assistant-avatar"
                           >
-                            ‹
-                          </button>
-                          <span className={styles.swipeCount}>
-                            {swipeState.index + 1}/{swipeState.contents.length}
+                            {characterInitial}
+                          </div>
+                        )
+                      ) : (
+                        <div className={styles.bubbleAvatarSpacer} />
+                      )}
+                    </div>
+                  )}
+
+                  <div
+                    className={`${styles.bubbleCol} ${
+                      msg.role === 'user' ? styles.bubbleColUser : styles.bubbleColAssistant
+                    }`}
+                  >
+                    <div
+                      data-testid="chat-message"
+                      className={`${styles.message} ${
+                        msg.role === 'user' ? styles.user : styles.assistant
+                      }`}
+                      onPointerDown={(e) => {
+                        if (!isLastAssistant || loading) return;
+                        bubbleSwipeRef.current = {
+                          msgId: msg.id,
+                          startX: e.clientX,
+                          startY: e.clientY,
+                        };
+                      }}
+                      onPointerUp={(e) => {
+                        const sw = bubbleSwipeRef.current;
+                        bubbleSwipeRef.current = null;
+                        if (!sw || sw.msgId !== msg.id || !isLastAssistant || loading) return;
+                        const dx = e.clientX - sw.startX;
+                        const dy = e.clientY - sw.startY;
+                        if (Math.abs(dx) < 54 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+                        if (dx < 0) {
+                          // Swipe left -> next swipe or generate new swipe (SillyTavern style)
+                          if (hasActiveSwipe && swipeState.index < swipeState.contents.length - 1) {
+                            handleSwipe(1);
+                          } else {
+                            void handleRegenerate(msg);
+                          }
+                        } else if (dx > 0 && hasActiveSwipe && swipeState.index > 0) {
+                          // Swipe right -> previous swipe
+                          handleSwipe(-1);
+                        }
+                      }}
+                      onPointerCancel={() => {
+                        bubbleSwipeRef.current = null;
+                      }}
+                    >
+                      <div className={styles.bubbleTopRow}>
+                        {isGroupStart ? (
+                          <span className={styles.bubbleAuthor} data-testid="bubble-author">
+                            {msg.role === 'assistant'
+                              ? character.character_name
+                              : msg.authorName || activePersona?.name || 'You'}
                           </span>
-                          <button
-                            className={styles.actionBtn}
-                            onClick={() => handleSwipe(1)}
-                            disabled={swipeState.index === swipeState.contents.length - 1}
-                            title="Next reply"
+                        ) : (
+                          <span />
+                        )}
+
+                        {!loading && isLastAssistant && (
+                          <div
+                            className={styles.bubbleSwipeBadge}
+                            data-testid="swipe-row"
+                            onClick={(e) => e.stopPropagation()}
                           >
-                            ›
+                            {!isMobileImmersion && (
+                              <button
+                                type="button"
+                                className={styles.swipeArrowBtn}
+                                onClick={() => handleSwipe(-1)}
+                                disabled={!hasActiveSwipe || swipeState.index === 0}
+                                title="Previous swipe"
+                                data-testid="swipe-prev"
+                              >
+                                ‹
+                              </button>
+                            )}
+                            <span
+                              className={styles.swipeCounterText}
+                              title="Swipe left on this bubble to generate a new reply"
+                              data-testid="swipe-counter"
+                            >
+                              {swipeCurrent}/{swipeTotal}
+                            </span>
+                            {!isMobileImmersion && (
+                              <button
+                                type="button"
+                                className={styles.swipeArrowBtn}
+                                onClick={() => {
+                                  if (
+                                    hasActiveSwipe &&
+                                    swipeState.index < swipeState.contents.length - 1
+                                  ) {
+                                    handleSwipe(1);
+                                  } else {
+                                    void handleRegenerate(msg);
+                                  }
+                                }}
+                                title={
+                                  hasActiveSwipe &&
+                                  swipeState.index < swipeState.contents.length - 1
+                                    ? 'Next swipe'
+                                    : 'Generate new swipe'
+                                }
+                                data-testid="swipe-next"
+                              >
+                                ›
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {msg.role === 'assistant' && msg.reasoning && (
+                        <div className={styles.inlineThinking}>
+                          <button
+                            type="button"
+                            className={styles.inlineThinkingToggle}
+                            onClick={() => toggleThinkingBlock(msg.id)}
+                            data-testid="thinking-block-toggle"
+                          >
+                            <Brain size={11} />
+                            <span>Thinking</span>
+                            {expandedThinkingIds[msg.id] ? (
+                              <ChevronDown size={11} />
+                            ) : (
+                              <ChevronRight size={11} />
+                            )}
                           </button>
+                          {expandedThinkingIds[msg.id] && (
+                            <pre className={styles.inlineThinkingBody}>{msg.reasoning}</pre>
+                          )}
                         </div>
                       )}
-                    <button
-                      className={styles.actionBtn}
-                      onClick={handleContinue}
-                      title="Continue this message using raw text completion"
-                      data-testid="continue-btn"
-                    >
-                      Continue
-                    </button>
-                    <button
-                      className={styles.actionBtn}
-                      onClick={handleRegenerate}
-                      title="Regenerate this reply"
-                      data-testid="regen-btn"
-                    >
-                      Regenerate
-                    </button>
+
+                      {msg.role === 'assistant' ? renderMessageContent(msg.content) : msg.content}
+                      {msg.imageUrl && (
+                        <img src={msg.imageUrl} alt="Generated" className={styles.messageImage} />
+                      )}
+                      {msg.role === 'assistant' &&
+                        ((msg.toolCalls && msg.toolCalls.length > 0) ||
+                          (msg.replayActions && msg.replayActions.length > 0) ||
+                          msg.canvas) && (
+                          <ActionsTaken
+                            calls={msg.toolCalls}
+                            replayActions={msg.replayActions}
+                            canvas={msg.canvas}
+                            onReplay={handleReplayAction}
+                          />
+                        )}
+
+                      {/* Bottom-left inline bubble actions (no popup menu!) */}
+                      {!loading && (
+                        <div
+                          className={styles.bubbleBottomActions}
+                          data-testid="bubble-action-strip"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            className={styles.bubbleInlineActionBtn}
+                            onClick={() => startEditMessage(msg)}
+                            title="Edit message"
+                            data-testid="message-edit"
+                          >
+                            <Pencil size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.bubbleInlineActionBtn}
+                            onClick={() => handleCopyMessage(msg)}
+                            title="Copy"
+                            data-testid="message-copy"
+                          >
+                            {copiedMessageId === msg.id ? <Check size={12} /> : <Copy size={12} />}
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.bubbleInlineActionBtn}
+                            onClick={() => void handleBranchFromMessage(msg)}
+                            title="Branch from here"
+                            data-testid="message-branch"
+                          >
+                            <GitBranch size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.bubbleInlineActionBtn}
+                            onClick={() => handleDeleteMessage(msg)}
+                            title="Delete"
+                            data-testid="message-delete"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                          {isLastAssistant && (
+                            <button
+                              type="button"
+                              className={styles.bubbleInlineActionBtn}
+                              onClick={() => void handleContinue()}
+                              title="Continue (raw text completion)"
+                              data-testid="continue-btn"
+                            >
+                              <ArrowRightToLine size={12} />
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
-                )}
-              </React.Fragment>
-            ))}
-            {loading && <div className={styles.loading}>Thinking...</div>}
+
+                  {msg.role === 'user' && (
+                    <div className={styles.avatarCol}>
+                      {isGroupStart ? (
+                        msg.authorAvatar || activePersona?.avatarUrl ? (
+                          <img
+                            src={msg.authorAvatar || activePersona?.avatarUrl}
+                            alt={msg.authorName || activePersona?.name || 'You'}
+                            className={styles.bubbleAvatar}
+                            data-testid="user-avatar"
+                          />
+                        ) : (
+                          <div
+                            className={`${styles.bubbleAvatarFallback} ${styles.userAvatarFallback}`}
+                            data-testid="user-avatar"
+                          >
+                            {(msg.authorName || activePersona?.name || 'Y')
+                              .slice(0, 1)
+                              .toUpperCase()}
+                          </div>
+                        )
+                      ) : (
+                        <div className={styles.bubbleAvatarSpacer} />
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            {loading && (
+              <div
+                className={`${styles.msgRow} ${styles.msgRowAssistant} ${styles.msgRowGroupStart}`}
+              >
+                <div className={styles.avatarCol}>
+                  {characterAvatarUrl ? (
+                    <img
+                      src={characterAvatarUrl}
+                      alt={character.character_name}
+                      className={styles.bubbleAvatar}
+                    />
+                  ) : (
+                    <div className={styles.bubbleAvatarFallback}>{characterInitial}</div>
+                  )}
+                </div>
+                <div className={`${styles.bubbleCol} ${styles.bubbleColAssistant}`}>
+                  <div
+                    data-testid="chat-streaming-message"
+                    className={`${styles.message} ${styles.assistant}`}
+                  >
+                    <div className={styles.bubbleTopRow}>
+                      <span className={styles.bubbleAuthor}>{character.character_name}</span>
+                    </div>
+                    {streamingReasoning ? (
+                      <div className={styles.inlineThinking}>
+                        <button
+                          type="button"
+                          className={`${styles.inlineThinkingToggle} ${styles.inlineThinkingLive}`}
+                          onClick={() => toggleThinkingBlock('__streaming__')}
+                          data-testid="thinking-block-toggle"
+                        >
+                          <Brain size={11} />
+                          <span>Thinking…</span>
+                          {expandedThinkingIds['__streaming__'] ? (
+                            <ChevronDown size={11} />
+                          ) : (
+                            <ChevronRight size={11} />
+                          )}
+                        </button>
+                        {expandedThinkingIds['__streaming__'] && (
+                          <pre className={styles.inlineThinkingBody}>{streamingReasoning}</pre>
+                        )}
+                      </div>
+                    ) : null}
+                    {streamingText ? (
+                      renderMessageContent(streamingText)
+                    ) : videoProgress ? (
+                      <div className={styles.videoProgressWrap}>
+                        <span>{videoProgress.label}</span>
+                        <div className={styles.videoProgressTrack}>
+                          <div
+                            className={styles.videoProgressFill}
+                            style={{ width: `${videoProgress.percent}%` }}
+                          />
+                        </div>
+                      </div>
+                    ) : !streamingReasoning ? (
+                      <span className={styles.streamingStatusText}>
+                        {activeToolStatus || 'Thinking…'}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+            )}
+            {/* Open WebUI-style Multi-Model Compare Columns */}
+            {compareRun && (
+              <div className={styles.compareWrap} data-testid="compare-grid">
+                <div className={styles.compareHeader}>
+                  <span>Multi-Model Compare ({compareRun.results.length} models)</span>
+                  <button
+                    type="button"
+                    className={styles.iconBtn}
+                    onClick={() => setCompareRun(null)}
+                    title="Dismiss compare"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+                <div className={styles.compareGrid}>
+                  {compareRun.results.map((res, idx) => (
+                    <div
+                      key={res.key}
+                      className={styles.compareCol}
+                      data-testid={`compare-col-${idx}`}
+                    >
+                      <div className={styles.compareColHead}>
+                        <span className={styles.compareModelName}>{res.label}</span>
+                        {res.stats && (
+                          <span className={styles.compareStats}>
+                            ~{res.stats.completionTokens} tok ·{' '}
+                            {((res.stats.durationMs || 0) / 1000).toFixed(1)}s
+                          </span>
+                        )}
+                      </div>
+                      <div className={styles.compareColBody}>
+                        {res.status === 'running' ? (
+                          <span className={styles.streamingStatusText}>Generating…</span>
+                        ) : res.status === 'error' ? (
+                          <span style={{ color: '#f87171', fontSize: 12 }}>Error: {res.error}</span>
+                        ) : (
+                          renderMessageContent(res.content)
+                        )}
+                      </div>
+                      {res.status === 'done' && (
+                        <button
+                          type="button"
+                          className={styles.comparePickBtn}
+                          onClick={() => handlePickCompareWinner(idx)}
+                          data-testid={`compare-pick-${idx}`}
+                        >
+                          <Check size={12} /> Keep this reply
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             <div ref={messagesEndRef} />
           </div>
 
-          {/* Suggested Replies */}
+          {/* Active Compare Bar (non-immersion, 2+ models selected) */}
+          {!immersion && compareTargets.length > 0 && (
+            <div className={styles.compareBar} data-testid="compare-bar">
+              <span className={styles.compareBarLabel}>
+                {compareTargets.length >= 2 ? 'Compare ON:' : 'Pick 1 more to compare:'}
+              </span>
+              <div className={styles.compareChips}>
+                {compareTargets.map((t) => (
+                  <button
+                    key={t.key}
+                    type="button"
+                    className={styles.compareChip}
+                    onClick={() => toggleCompareTarget(t)}
+                    title="Remove from compare"
+                  >
+                    {t.label} ×
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className={styles.compareClearBtn}
+                onClick={() => setCompareTargets([])}
+              >
+                Clear
+              </button>
+            </div>
+          )}
+
+          {/* Suggested Replies (off by default) */}
           {suggestedReplies.length > 0 &&
             !loading &&
-            character.suggested_replies_enabled !== false && (
+            character.suggested_replies_enabled === true && (
               <div className={styles.suggestedReplies}>
                 {suggestedReplies.map((reply, i) => (
                   <button
@@ -2684,12 +4546,43 @@ const ChatPanel: React.FC<{
               </div>
             )}
 
-          <div className={styles.inputArea}>
+          <div
+            className={styles.inputArea}
+            onClick={(e) => {
+              if (showComposerMenu) e.stopPropagation();
+            }}
+          >
+            <div className={styles.composerMenuWrap}>
+              <button
+                ref={composerMenuBtnRef}
+                type="button"
+                className={styles.composerSideBtn}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleToggleComposerMenu();
+                }}
+                title="Chat menu"
+                aria-label="Chat menu"
+                data-testid="composer-menu-btn"
+              >
+                <Menu size={17} />
+              </button>
+            </div>
             <textarea
+              ref={chatInputRef}
               className={styles.input}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
+              onFocus={() => {
+                if (isMobile) setChatInputFocused(true);
+              }}
+              onBlur={() => {
+                if (isMobile) {
+                  setChatInputFocused(false);
+                  setTimeout(() => window.scrollTo(0, 0), 50);
+                }
+              }}
               placeholder="Type a message..."
               rows={1}
               disabled={loading}
@@ -2709,19 +4602,493 @@ const ChatPanel: React.FC<{
                 Send
               </button>
             )}
+            <button
+              type="button"
+              className={styles.composerSideBtn}
+              onClick={() => setShowChatSettings((v) => !v)}
+              title="Chat appearance & samplers"
+              aria-label="Chat appearance and samplers"
+              data-testid="composer-settings-btn"
+            >
+              <Settings size={17} />
+            </button>
           </div>
         </div>
       </div>
 
+      {showComposerMenu && (
+        <div
+          className={styles.fixedPopoverBackdrop}
+          onClick={() => setShowComposerMenu(false)}
+          data-chat-modal="true"
+        >
+          <div
+            className={styles.composerPopoverFixed}
+            style={
+              composerMenuPos
+                ? { left: `${composerMenuPos.left}px`, bottom: `${composerMenuPos.bottom}px` }
+                : { left: '12px', bottom: '124px' }
+            }
+            onClick={(e) => e.stopPropagation()}
+            data-testid="composer-menu-popover"
+            data-chat-modal="true"
+          >
+            <button
+              type="button"
+              className={styles.composerMenuItem}
+              onClick={() => {
+                setShowComposerMenu(false);
+                void handleOpenModelSwitcher();
+              }}
+              data-testid="composer-model-switch"
+            >
+              <ChevronDown size={14} />
+              <span>Switch model ({activeModelLabel})</span>
+            </button>
+            <button
+              type="button"
+              className={styles.composerMenuItem}
+              onClick={() => {
+                toggleModelThinking();
+                setShowComposerMenu(false);
+              }}
+              data-testid="model-thinking-toggle"
+            >
+              <Brain size={14} style={{ opacity: modelThinking ? 1 : 0.45 }} />
+              <span>Thinking: {modelThinking ? 'ON' : 'OFF'}</span>
+            </button>
+            <button
+              type="button"
+              className={styles.composerMenuItem}
+              onClick={() => {
+                setShowComposerMenu(false);
+                setShowChatList(true);
+              }}
+              data-testid="chat-list-toggle"
+            >
+              <List size={14} />
+              <span>Chats &amp; branches</span>
+            </button>
+            <button
+              type="button"
+              className={styles.composerMenuItem}
+              onClick={() => {
+                setShowComposerMenu(false);
+                onMobileCollapsedChange?.(false);
+                void handleNewChat();
+              }}
+              data-testid="new-chat-header"
+            >
+              <Plus size={14} />
+              <span>New chat</span>
+            </button>
+            <div className={styles.composerMenuDivider} />
+            <button
+              type="button"
+              className={styles.composerMenuItem}
+              onClick={() => {
+                setShowComposerMenu(false);
+                setGuidedModal({ mode: 'correction' });
+              }}
+              data-testid="open-guided-modal"
+            >
+              <Sparkles size={14} />
+              <span>Correction / Guided gen…</span>
+            </button>
+            <button
+              type="button"
+              className={styles.composerMenuItem}
+              onClick={() => {
+                setShowComposerMenu(false);
+                setShowPromptsModal(true);
+              }}
+              data-testid="open-prompts-modal"
+            >
+              <FileText size={14} />
+              <span>System prompt &amp; Author&apos;s note…</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showModelSwitcher && (
+        <div
+          className={styles.fixedPopoverBackdrop}
+          onClick={() => setShowModelSwitcher(false)}
+          data-chat-modal="true"
+        >
+          <div
+            className={styles.modelSwitcherPopoverFixed}
+            style={
+              modelSwitcherPos
+                ? { left: `${modelSwitcherPos.left}px`, top: `${modelSwitcherPos.top}px` }
+                : { left: '12px', top: '56px' }
+            }
+            onClick={(e) => e.stopPropagation()}
+            data-testid="model-switcher-popover"
+            data-chat-modal="true"
+          >
+            <div className={styles.modelSwitcherHeader}>
+              <span>Switch model</span>
+              <button
+                type="button"
+                className={styles.iconBtn}
+                onClick={() => setShowModelSwitcher(false)}
+              >
+                <X size={13} />
+              </button>
+            </div>
+            <div className={styles.modelSwitcherSearchWrap}>
+              <input
+                type="text"
+                className={styles.modelSwitcherSearch}
+                value={modelSwitcherSearch}
+                onChange={(e) => setModelSwitcherSearch(e.target.value)}
+                placeholder="Search models…"
+                data-testid="model-switcher-search"
+              />
+            </div>
+            {quickModelsLoading ? (
+              <div className={styles.modelSwitcherEmpty}>Loading models…</div>
+            ) : (
+              <div className={styles.modelSwitcherList}>
+                {modelsRegistry.customModels
+                  .filter((cm) =>
+                    `${cm.name} ${cm.baseModelId}`
+                      .toLowerCase()
+                      .includes(modelSwitcherSearch.trim().toLowerCase()),
+                  )
+                  .map((cm) => {
+                    const isActive =
+                      modelsRegistry.activeSelection?.kind === 'custom' &&
+                      modelsRegistry.activeSelection.customModelId === cm.id;
+                    const cmpKey = `cm:${cm.id}`;
+                    const inCompare = compareTargets.some((t) => t.key === cmpKey);
+                    return (
+                      <div key={`cm-${cm.id}`} className={styles.modelSwitcherRow}>
+                        <button
+                          type="button"
+                          className={`${styles.modelSwitcherItem} ${
+                            isActive ? styles.modelSwitcherItemActive : ''
+                          }`}
+                          onClick={() => handleSelectCustomModel(cm)}
+                          data-testid={`quick-custom-model-${cm.id}`}
+                        >
+                          <span>
+                            ★ {cm.name}
+                            {cm.completionMode === 'text' ? ' [Text]' : ''}
+                          </span>
+                          {isActive && <Check size={13} />}
+                        </button>
+                        {!immersion && (
+                          <button
+                            type="button"
+                            className={`${styles.compareToggleBtn} ${
+                              inCompare ? styles.compareToggleBtnOn : ''
+                            }`}
+                            onClick={() =>
+                              toggleCompareTarget({
+                                key: cmpKey,
+                                label: cm.name,
+                                selection: { kind: 'custom', customModelId: cm.id },
+                              })
+                            }
+                            title={inCompare ? 'Remove from Compare' : 'Add to Multi-Model Compare'}
+                            data-testid={`compare-toggle-custom-${cm.id}`}
+                          >
+                            {inCompare ? '✓' : '+'}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                {quickDiscovered.length > 0
+                  ? quickDiscovered
+                      .filter((entry) =>
+                        `${entry.modelId} ${entry.connectionName}`
+                          .toLowerCase()
+                          .includes(modelSwitcherSearch.trim().toLowerCase()),
+                      )
+                      .map((entry) => {
+                        const isActive =
+                          modelsRegistry.activeSelection?.kind === 'raw' &&
+                          modelsRegistry.activeSelection.connectionId === entry.connectionId &&
+                          modelsRegistry.activeSelection.modelId === entry.modelId;
+                        const cmpKey = `raw:${entry.connectionId}:${entry.modelId}`;
+                        const inCompare = compareTargets.some((t) => t.key === cmpKey);
+                        return (
+                          <div
+                            key={`${entry.connectionId}::${entry.modelId}`}
+                            className={styles.modelSwitcherRow}
+                          >
+                            <button
+                              type="button"
+                              className={`${styles.modelSwitcherItem} ${
+                                isActive ? styles.modelSwitcherItemActive : ''
+                              }`}
+                              onClick={() => handleSelectQuickModel(entry.modelId, entry)}
+                              data-testid={`quick-model-${entry.modelId}`}
+                            >
+                              <span>
+                                {entry.modelId}{' '}
+                                <small style={{ opacity: 0.55 }}>({entry.connectionName})</small>
+                              </span>
+                              {isActive && <Check size={13} />}
+                            </button>
+                            {!immersion && (
+                              <button
+                                type="button"
+                                className={`${styles.compareToggleBtn} ${
+                                  inCompare ? styles.compareToggleBtnOn : ''
+                                }`}
+                                onClick={() =>
+                                  toggleCompareTarget({
+                                    key: cmpKey,
+                                    label: entry.modelId,
+                                    selection: {
+                                      kind: 'raw',
+                                      connectionId: entry.connectionId,
+                                      modelId: entry.modelId,
+                                    },
+                                  })
+                                }
+                                title={
+                                  inCompare ? 'Remove from Compare' : 'Add to Multi-Model Compare'
+                                }
+                                data-testid={`compare-toggle-raw-${entry.modelId}`}
+                              >
+                                {inCompare ? '✓' : '+'}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })
+                  : quickModels
+                      .filter((m) =>
+                        m.toLowerCase().includes(modelSwitcherSearch.trim().toLowerCase()),
+                      )
+                      .map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          className={`${styles.modelSwitcherItem} ${
+                            m === config?.model ? styles.modelSwitcherItemActive : ''
+                          }`}
+                          onClick={() => handleSelectQuickModel(m)}
+                          data-testid={`quick-model-${m}`}
+                        >
+                          <span>{m}</span>
+                          {m === config?.model && <Check size={13} />}
+                        </button>
+                      ))}
+                {quickModelsError && (
+                  <div className={styles.modelSwitcherEmpty}>{quickModelsError}</div>
+                )}
+                {modelsRegistry.customModels.length === 0 &&
+                  quickDiscovered.length === 0 &&
+                  quickModels.length === 0 &&
+                  !quickModelsError && (
+                    <div className={styles.modelSwitcherEmpty}>
+                      No models yet — open Model Manager to connect APIs.
+                    </div>
+                  )}
+              </div>
+            )}
+            <div
+              className={styles.modelSwitcherHeader}
+              style={{ borderTop: '1px solid rgba(255,255,255,0.08)', borderBottom: 'none' }}
+            >
+              <button
+                type="button"
+                className={styles.composerMenuItem}
+                style={{ padding: '5px 6px' }}
+                onClick={() => {
+                  setShowModelSwitcher(false);
+                  openWindow(24);
+                }}
+                data-testid="open-model-manager-btn"
+              >
+                <Sparkles size={13} />
+                <span>Manage APIs &amp; Custom Models…</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {guidedModal && (
+        <div
+          className={styles.floatingToolOverlay}
+          onClick={() => setGuidedModal(null)}
+          data-testid="guided-modal"
+          data-chat-modal="true"
+        >
+          <div className={styles.floatingToolCard} onClick={(e) => e.stopPropagation()}>
+            <div className={styles.floatingToolHeader}>
+              <span>Message Operations</span>
+              <button type="button" className={styles.iconBtn} onClick={() => setGuidedModal(null)}>
+                <X size={15} />
+              </button>
+            </div>
+            <div className={styles.floatingToolTabs}>
+              <button
+                type="button"
+                className={`${styles.floatingToolTab} ${
+                  guidedModal.mode === 'correction' ? styles.floatingToolTabActive : ''
+                }`}
+                onClick={() => setGuidedModal({ mode: 'correction' })}
+                data-testid="guided-tab-correction"
+              >
+                Correction
+              </button>
+              <button
+                type="button"
+                className={`${styles.floatingToolTab} ${
+                  guidedModal.mode === 'guided' ? styles.floatingToolTabActive : ''
+                }`}
+                onClick={() => setGuidedModal({ mode: 'guided' })}
+                data-testid="guided-tab-guided"
+              >
+                Guided Generation
+              </button>
+            </div>
+            <p className={styles.floatingToolHint}>
+              {guidedModal.mode === 'correction'
+                ? 'Model sees its last reply and rewrites it following your correction instruction.'
+                : 'Model does not see its last reply and generates a fresh response with your extra direction.'}
+            </p>
+            <textarea
+              className={styles.floatingToolTextarea}
+              value={guidedInstruction}
+              onChange={(e) => setGuidedInstruction(e.target.value)}
+              rows={4}
+              placeholder={
+                guidedModal.mode === 'correction'
+                  ? 'e.g. Keep the tone warmer and mention the rain outside…'
+                  : 'e.g. Have her suggest checking the music app together…'
+              }
+              data-testid="guided-instruction-input"
+            />
+            <div className={styles.floatingToolActions}>
+              <button
+                type="button"
+                className={styles.cancelBtn}
+                onClick={() => setGuidedModal(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className={styles.saveBtn}
+                disabled={!guidedInstruction.trim() || loading}
+                onClick={() => void handleRunGuided(guidedModal.mode, guidedInstruction)}
+                data-testid="guided-run-btn"
+              >
+                {guidedModal.mode === 'correction' ? 'Apply Correction' : 'Generate'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showPromptsModal && (
+        <div
+          className={styles.floatingToolOverlay}
+          onClick={() => setShowPromptsModal(false)}
+          data-testid="prompts-modal"
+          data-chat-modal="true"
+        >
+          <div className={styles.floatingToolCard} onClick={(e) => e.stopPropagation()}>
+            <div className={styles.floatingToolHeader}>
+              <span>System Prompt &amp; Author&apos;s Note</span>
+              <button
+                type="button"
+                className={styles.iconBtn}
+                onClick={() => setShowPromptsModal(false)}
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <label className={styles.label}>Chat System Prompt Override</label>
+            <textarea
+              className={styles.floatingToolTextarea}
+              value={systemPromptOverride}
+              onChange={(e) => setSystemPromptOverride(e.target.value)}
+              rows={4}
+              placeholder="Optional per-chat instructions appended to the system prompt…"
+              data-testid="chat-system-prompt-override"
+            />
+            <label className={styles.label} style={{ marginTop: 6 }}>
+              Author&apos;s Note (injected at depth {authorsNoteDepth} from end)
+            </label>
+            <textarea
+              className={styles.floatingToolTextarea}
+              value={authorsNote}
+              onChange={(e) => setAuthorsNote(e.target.value)}
+              rows={3}
+              placeholder="Style, scene mood, or plot reminder injected near the end of context…"
+              data-testid="chat-authors-note"
+            />
+            <div className={styles.floatingToolDepthRow}>
+              <label className={styles.label}>Depth</label>
+              <input
+                type="number"
+                min={0}
+                max={50}
+                className={styles.fieldInput}
+                style={{ width: 80 }}
+                value={authorsNoteDepth}
+                onChange={(e) =>
+                  setAuthorsNoteDepth(Math.max(0, Math.min(50, Number(e.target.value) || 0)))
+                }
+                data-testid="chat-authors-note-depth"
+              />
+            </div>
+            <div className={styles.floatingToolActions}>
+              <button
+                type="button"
+                className={styles.saveBtn}
+                onClick={() => {
+                  void persistCurrentChat();
+                  setShowPromptsModal(false);
+                }}
+                data-testid="prompts-modal-done"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {canvasNode}
 
       {showChatList && (
-        <div className={styles.chatListOverlay} onClick={() => setShowChatList(false)}>
+        <div
+          className={styles.chatListOverlay}
+          onClick={() => setShowChatList(false)}
+          data-chat-modal="true"
+        >
           <div className={styles.chatListPanel} onClick={(e) => e.stopPropagation()}>
             <div className={styles.chatListHeader}>
-              <span className={styles.chatListHeading}>Chats</span>
-              <button className={styles.chatListNew} onClick={handleNewChat} data-testid="new-chat">
+              <span className={styles.chatListHeading}>Chats &amp; Branches</span>
+              <button
+                className={styles.chatListNew}
+                onClick={() => {
+                  onMobileCollapsedChange?.(false);
+                  void handleNewChat();
+                }}
+                data-testid="new-chat"
+              >
                 <Plus size={13} /> New
+              </button>
+              <button
+                className={styles.chatListNew}
+                onClick={handleExportChat}
+                title="Download current chat (JSON)"
+                data-testid="export-chat"
+              >
+                <Download size={13} /> Export
               </button>
               <button
                 className={styles.chatListNew}
@@ -2759,11 +5126,21 @@ const ChatPanel: React.FC<{
                     className={`${styles.chatListItem} ${
                       entry.id === activeChatId ? styles.chatListItemActive : ''
                     }`}
-                    onClick={() => handleSwitchChat(entry.id)}
+                    onClick={() => {
+                      onMobileCollapsedChange?.(false);
+                      void handleSwitchChat(entry.id);
+                    }}
                     data-testid={`chat-item-${entry.id}`}
                   >
                     <div className={styles.chatListInfo}>
-                      <span className={styles.chatListTitle}>{entry.title}</span>
+                      <span className={styles.chatListTitle}>
+                        {entry.parentChatId && (
+                          <span className={styles.branchBadge} title="Branched chat">
+                            <GitBranch size={10} /> Branch
+                          </span>
+                        )}
+                        {entry.title}
+                      </span>
                       <span className={styles.chatListDate}>
                         {new Date(entry.updatedAt).toLocaleString()}
                       </span>
@@ -2787,12 +5164,12 @@ const ChatPanel: React.FC<{
               <button
                 className={styles.chatListFooterBtn}
                 onClick={() => {
-                  handleClearHistory();
                   setShowChatList(false);
+                  openWindow(25);
                 }}
-                data-testid="drawer-clear-chat"
+                data-testid="open-chat-manager-app"
               >
-                <Trash2 size={13} /> Clear chat
+                <GitBranch size={13} /> Open Chat Manager…
               </button>
               <button
                 className={styles.chatListFooterDanger}
@@ -2809,6 +5186,66 @@ const ChatPanel: React.FC<{
         </div>
       )}
 
+      {/* Spacious Edit Message Glass Popup (Reasoning + Message) */}
+      {editingMessageId &&
+        (() => {
+          const targetMsg = messages.find((m) => m.id === editingMessageId);
+          return (
+            <div
+              className={styles.floatingToolOverlay}
+              onClick={cancelEditMessage}
+              data-testid="edit-message-modal"
+              data-chat-modal="true"
+            >
+              <div className={styles.floatingToolCard} onClick={(e) => e.stopPropagation()}>
+                <div className={styles.floatingToolHeader}>
+                  <span>Edit Message</span>
+                  <button type="button" className={styles.iconBtn} onClick={cancelEditMessage}>
+                    <X size={15} />
+                  </button>
+                </div>
+                {targetMsg?.role === 'assistant' && (
+                  <div className={styles.field}>
+                    <label className={styles.label}>Reasoning / Thinking</label>
+                    <textarea
+                      className={styles.floatingToolTextarea}
+                      value={editReasoningDraft}
+                      onChange={(e) => setEditReasoningDraft(e.target.value)}
+                      rows={4}
+                      placeholder="Optional internal reasoning / thinking text…"
+                      data-testid="message-edit-reasoning-input"
+                    />
+                  </div>
+                )}
+                <div className={styles.field}>
+                  <label className={styles.label}>Message</label>
+                  <textarea
+                    className={styles.floatingToolTextarea}
+                    value={editDraft}
+                    onChange={(e) => setEditDraft(e.target.value)}
+                    rows={6}
+                    data-testid="message-edit-input"
+                  />
+                </div>
+                <div className={styles.floatingToolActions}>
+                  <button type="button" className={styles.cancelBtn} onClick={cancelEditMessage}>
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.saveBtn}
+                    onClick={saveEditedMessage}
+                    disabled={!editDraft.trim()}
+                    data-testid="message-edit-save"
+                  >
+                    Save changes
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
       {showChatSettings && (
         <ChatSettingsModal
           character={character}
@@ -2817,8 +5254,9 @@ const ChatPanel: React.FC<{
           onUpdate={updateActiveCharacter}
           onOpenChats={() => {
             setShowChatSettings(false);
-            setShowChatList(true);
+            openWindow(25);
           }}
+          immersionTop={isMobileImmersion}
           onSaveGlobal={(c, igc) => {
             setConfig(c);
             setImageGenConfig(igc);
@@ -2879,7 +5317,8 @@ const SAMPLER_FIELDS: Array<{
   { key: 'min_p', label: 'Min P', step: '0.01' },
   { key: 'top_p', label: 'Top P', step: '0.01' },
   { key: 'nsigma', label: 'NSigma', step: '0.01' },
-  { key: 'adaptive_p', label: 'Adaptive P', step: '0.01' },
+  { key: 'adaptive_target', label: 'Adaptive Target', step: '0.05' },
+  { key: 'adaptive_decay', label: 'Adaptive Decay', step: '0.05' },
   { key: 'top_k', label: 'Top K', step: '1' },
   { key: 'dry_multiplier', label: 'DRY multiplier', step: '0.01' },
   { key: 'dry_base', label: 'DRY base', step: '0.01' },
@@ -2898,21 +5337,69 @@ const ChatSettingsModal: React.FC<{
   onSaveGlobal: (_config: LLMConfig, _igConfig: ImageGenConfig | null) => void;
   onClose: () => void;
   embedded?: boolean;
+  immersionTop?: boolean;
 }> = ({
   character,
   config,
   imageGenConfig,
   onUpdate,
-  onOpenChats,
   onSaveGlobal,
   onClose,
   embedded = false,
+  immersionTop = false,
 }) => {
-  const [tab, setTab] = useState<'chat' | 'samplers' | 'appearance' | 'apps' | 'global'>('chat');
+  const [tab, setTab] = useState<'samplers' | 'appearance' | 'apps' | 'fonts' | 'global'>(
+    embedded ? 'apps' : 'appearance',
+  );
   const [bgTransparency, setBgTransparency] = useState(character.chat_transparency ?? 0);
   const [bgBlur, setBgBlur] = useState(character.chat_blur ?? 10);
+  const [uiFont, setUiFont] = useState<UiFontSettings>(() => loadUiFontSettings());
+  const [uploadedFonts, setUploadedFonts] = useState<UploadedFont[]>([]);
+  const [fontUploadStatus, setFontUploadStatus] = useState<string | null>(null);
+  const fontFileInputRef = useRef<HTMLInputElement>(null);
   const chatFontSize = Math.max(11, Math.min(20, character.chat_font_size ?? 13));
   const bgTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    void fetchUploadedFonts().then(setUploadedFonts);
+    const handler = (event: Event) => {
+      const next = (event as CustomEvent<UiFontSettings>).detail;
+      if (next) setUiFont(next);
+    };
+    window.addEventListener(UI_FONT_CHANGED_EVENT, handler);
+    return () => window.removeEventListener(UI_FONT_CHANGED_EVENT, handler);
+  }, []);
+
+  const handleFontFileUpload = async (file: File) => {
+    setFontUploadStatus('Uploading…');
+    try {
+      const font = await uploadFontFile(file);
+      const list = await fetchUploadedFonts();
+      setUploadedFonts(list);
+      const next: UiFontSettings = { ...uiFont, presetId: font.id };
+      setUiFont(next);
+      saveUiFontSettings(next);
+      setFontUploadStatus(`Uploaded ${font.name}`);
+    } catch (err) {
+      setFontUploadStatus(err instanceof Error ? err.message : 'Font upload failed');
+    }
+  };
+
+  const handleDeleteSelectedFont = async () => {
+    if (!uiFont.presetId.startsWith('uploaded:')) return;
+    const fileName = uiFont.presetId.slice('uploaded:'.length);
+    try {
+      await deleteUploadedFont(fileName);
+      const list = await fetchUploadedFonts();
+      setUploadedFonts(list);
+      const next: UiFontSettings = { presetId: 'system', customFamily: uiFont.customFamily };
+      setUiFont(next);
+      saveUiFontSettings(next);
+      setFontUploadStatus('Removed font');
+    } catch (err) {
+      setFontUploadStatus(err instanceof Error ? err.message : 'Delete failed');
+    }
+  };
 
   useEffect(() => {
     setBgTransparency(character.chat_transparency ?? 0);
@@ -2955,25 +5442,45 @@ const ChatSettingsModal: React.FC<{
     onUpdate({ sampler_overrides: next });
   };
 
+  const [isAdmin, setIsAdmin] = useState(true);
+  useEffect(() => {
+    void fetchAuthStatus().then((status) => {
+      if (status) setIsAdmin(isAdminStatus(status));
+    });
+  }, []);
+
   const appOptions = [
-    ...getDesktopApps().map((app) => ({ id: String(app.appId), label: app.displayName })),
+    ...getDesktopApps()
+      .filter((app) => isAdmin || !app.adminOnly)
+      .map((app) => ({ id: String(app.appId), label: app.displayName })),
     ...getSandboxApps()
       .filter((app) => !app.characterId || app.characterId === character.id)
       .map((app) => ({ id: String(app.appId), label: app.title })),
   ];
   const disabledApps = character.disabled_apps ?? [];
+  const enabledApps = character.enabled_apps ?? [];
   const toggleApp = (id: string, enabled: boolean) => {
+    const hiddenByDefault = isAppHiddenByDefault(id);
+    const nextDisabled = enabled
+      ? disabledApps.filter((appId) => appId !== id)
+      : [...new Set([...disabledApps, id])];
+    const nextEnabled = hiddenByDefault
+      ? enabled
+        ? [...new Set([...enabledApps, id])]
+        : enabledApps.filter((appId) => appId !== id)
+      : enabledApps;
     onUpdate({
-      disabled_apps: enabled
-        ? disabledApps.filter((appId) => appId !== id)
-        : [...new Set([...disabledApps, id])],
+      disabled_apps: nextDisabled,
+      enabled_apps: nextEnabled,
     });
   };
 
   const content = (
     <>
       <div className={styles.settingsTitleRow}>
-        <div className={styles.settingsTitle}>{character.character_name}&apos;s Chat Settings</div>
+        <div className={styles.settingsTitle}>
+          {embedded ? 'Global Settings' : `${character.character_name} — Chat Settings`}
+        </div>
         {!embedded && (
           <button type="button" className={styles.iconBtn} onClick={onClose} title="Close">
             <X size={16} />
@@ -2982,63 +5489,54 @@ const ChatSettingsModal: React.FC<{
       </div>
 
       <div className={styles.settingsTabs}>
-        <button
-          type="button"
-          className={`${styles.settingsTab} ${tab === 'chat' ? styles.settingsTabActive : ''}`}
-          onClick={() => setTab('chat')}
-        >
-          Chat &amp; branches
-        </button>
-        <button
-          type="button"
-          className={`${styles.settingsTab} ${tab === 'samplers' ? styles.settingsTabActive : ''}`}
-          onClick={() => setTab('samplers')}
-        >
-          Samplers
-        </button>
-        <button
-          type="button"
-          className={`${styles.settingsTab} ${tab === 'appearance' ? styles.settingsTabActive : ''}`}
-          onClick={() => setTab('appearance')}
-        >
-          Appearance
-        </button>
-        <button
-          type="button"
-          className={`${styles.settingsTab} ${tab === 'apps' ? styles.settingsTabActive : ''}`}
-          onClick={() => setTab('apps')}
-        >
-          Apps
-        </button>
-        <button
-          type="button"
-          className={`${styles.settingsTab} ${tab === 'global' ? styles.settingsTabActive : ''}`}
-          onClick={() => setTab('global')}
-        >
-          Global settings
-        </button>
+        {!embedded ? (
+          <>
+            <button
+              type="button"
+              className={`${styles.settingsTab} ${tab === 'appearance' ? styles.settingsTabActive : ''}`}
+              onClick={() => setTab('appearance')}
+              data-testid="chat-settings-tab-appearance"
+            >
+              Appearance
+            </button>
+            <button
+              type="button"
+              className={`${styles.settingsTab} ${tab === 'samplers' ? styles.settingsTabActive : ''}`}
+              onClick={() => setTab('samplers')}
+              data-testid="chat-settings-tab-samplers"
+            >
+              Samplers
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className={`${styles.settingsTab} ${tab === 'apps' ? styles.settingsTabActive : ''}`}
+              onClick={() => setTab('apps')}
+              data-testid="global-settings-tab-apps"
+            >
+              Apps
+            </button>
+            <button
+              type="button"
+              className={`${styles.settingsTab} ${tab === 'fonts' ? styles.settingsTabActive : ''}`}
+              onClick={() => setTab('fonts')}
+              data-testid="global-settings-tab-fonts"
+            >
+              Fonts &amp; UI
+            </button>
+            <button
+              type="button"
+              className={`${styles.settingsTab} ${tab === 'global' ? styles.settingsTabActive : ''}`}
+              onClick={() => setTab('global')}
+              data-testid="global-settings-tab-system"
+            >
+              System &amp; Media
+            </button>
+          </>
+        )}
       </div>
-
-      {tab === 'chat' && (
-        <div className={styles.field}>
-          <p className={styles.settingsNote}>
-            Manage chats, branches, and starting-message swipes. Branch management currently uses
-            the main chat swipe controls.
-          </p>
-          <label className={styles.settingsCheck}>
-            <input
-              type="checkbox"
-              checked={character.suggested_replies_enabled !== false}
-              onChange={(e) => onUpdate({ suggested_replies_enabled: e.target.checked })}
-              data-testid="suggested-replies-enabled"
-            />
-            Starting follow-up suggestions
-          </label>
-          <button type="button" className={styles.settingsChatBtn} onClick={onOpenChats}>
-            Manage chats
-          </button>
-        </div>
-      )}
 
       {tab === 'samplers' && (
         <div className={styles.samplerGrid}>
@@ -3060,8 +5558,144 @@ const ChatSettingsModal: React.FC<{
         </div>
       )}
 
-      {tab === 'appearance' && (
+      {tab === 'fonts' && (
         <>
+          <div className={styles.field}>
+            <label className={styles.label}>UI font</label>
+            <select
+              className={styles.fieldInput}
+              value={uiFont.presetId}
+              onChange={(e) => {
+                const next: UiFontSettings = { ...uiFont, presetId: e.target.value };
+                setUiFont(next);
+                saveUiFontSettings(next);
+              }}
+              data-testid="ui-font-select"
+            >
+              {uploadedFonts.length > 0 && (
+                <optgroup label="Uploaded fonts (synced to all devices)">
+                  {uploadedFonts.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name} ({f.fileName.split('.').pop()?.toUpperCase()})
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              <optgroup label="Built-in & free fonts">
+                {UI_FONT_PRESETS.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {preset.label} — {preset.note}
+                  </option>
+                ))}
+              </optgroup>
+            </select>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                marginTop: 6,
+                flexWrap: 'wrap',
+              }}
+            >
+              <button
+                type="button"
+                className={styles.cancelBtn}
+                onClick={() => fontFileInputRef.current?.click()}
+                data-testid="ui-font-upload-btn"
+              >
+                <Upload size={13} style={{ marginRight: 5, verticalAlign: '-2px' }} />
+                Upload font (.otf / .ttf / .woff2)
+              </button>
+              {uiFont.presetId.startsWith('uploaded:') && (
+                <button
+                  type="button"
+                  className={styles.cancelBtn}
+                  onClick={() => void handleDeleteSelectedFont()}
+                  data-testid="ui-font-delete-btn"
+                >
+                  Remove uploaded font
+                </button>
+              )}
+              {fontUploadStatus && (
+                <span style={{ fontSize: 11, color: 'var(--cc-text-muted, #a6adc8)' }}>
+                  {fontUploadStatus}
+                </span>
+              )}
+              <input
+                ref={fontFileInputRef}
+                type="file"
+                accept=".otf,.ttf,.woff2,.woff,font/otf,font/ttf,font/woff2,font/woff"
+                hidden
+                data-testid="ui-font-file-input"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void handleFontFileUpload(file);
+                  e.target.value = '';
+                }}
+              />
+            </div>
+            {uiFont.presetId === 'custom' && (
+              <input
+                className={styles.fieldInput}
+                style={{ marginTop: 6 }}
+                value={uiFont.customFamily}
+                onChange={(e) => {
+                  const next: UiFontSettings = { ...uiFont, customFamily: e.target.value };
+                  setUiFont(next);
+                  saveUiFontSettings(next);
+                }}
+                placeholder="e.g. FOT-NewRodin Pro, NewRodin"
+                data-testid="ui-font-custom-input"
+              />
+            )}
+          </div>
+          <label className={styles.settingsCheck}>
+            <input
+              type="checkbox"
+              checked={character.suggested_replies_enabled === true}
+              onChange={(e) => onUpdate({ suggested_replies_enabled: e.target.checked })}
+              data-testid="suggested-replies-enabled"
+            />
+            Starting follow-up suggestions
+          </label>
+        </>
+      )}
+
+      {tab === 'appearance' && (
+        <div className={styles.appearanceScrollBody} data-testid="appearance-scroll-body">
+          {immersionTop && (
+            <>
+              <div className={styles.field}>
+                <label className={styles.label}>
+                  Immersion bubble opacity: {character.immersion_bubble_opacity ?? 74}%
+                </label>
+                <input
+                  className={styles.rangeInput}
+                  type="range"
+                  min={10}
+                  max={100}
+                  value={character.immersion_bubble_opacity ?? 74}
+                  onChange={(e) => onUpdate({ immersion_bubble_opacity: Number(e.target.value) })}
+                  data-testid="immersion-bubble-opacity"
+                />
+              </div>
+              <div className={styles.field}>
+                <label className={styles.label}>
+                  Immersion bubble blur: {character.immersion_bubble_blur ?? 16}px
+                </label>
+                <input
+                  className={styles.rangeInput}
+                  type="range"
+                  min={0}
+                  max={30}
+                  value={character.immersion_bubble_blur ?? 16}
+                  onChange={(e) => onUpdate({ immersion_bubble_blur: Number(e.target.value) })}
+                  data-testid="immersion-bubble-blur"
+                />
+              </div>
+            </>
+          )}
           <div className={styles.field}>
             <label className={styles.label}>Chat text size: {chatFontSize}px</label>
             <input
@@ -3137,6 +5771,38 @@ const ChatSettingsModal: React.FC<{
               data-testid="bubble-blur"
             />
           </div>
+          {!immersionTop && (
+            <>
+              <div className={styles.field}>
+                <label className={styles.label}>
+                  Immersion bubble opacity: {character.immersion_bubble_opacity ?? 74}%
+                </label>
+                <input
+                  className={styles.rangeInput}
+                  type="range"
+                  min={10}
+                  max={100}
+                  value={character.immersion_bubble_opacity ?? 74}
+                  onChange={(e) => onUpdate({ immersion_bubble_opacity: Number(e.target.value) })}
+                  data-testid="immersion-bubble-opacity"
+                />
+              </div>
+              <div className={styles.field}>
+                <label className={styles.label}>
+                  Immersion bubble blur: {character.immersion_bubble_blur ?? 16}px
+                </label>
+                <input
+                  className={styles.rangeInput}
+                  type="range"
+                  min={0}
+                  max={30}
+                  value={character.immersion_bubble_blur ?? 16}
+                  onChange={(e) => onUpdate({ immersion_bubble_blur: Number(e.target.value) })}
+                  data-testid="immersion-bubble-blur"
+                />
+              </div>
+            </>
+          )}
           <div className={styles.field}>
             <label className={styles.label}>
               Wallpaper horizontal: {character.wallpaper_x ?? 50}%
@@ -3187,7 +5853,7 @@ const ChatSettingsModal: React.FC<{
           >
             Reset wallpaper position &amp; zoom
           </button>
-        </>
+        </div>
       )}
 
       {tab === 'apps' && (
@@ -3201,7 +5867,7 @@ const ChatSettingsModal: React.FC<{
               <label key={app.id} className={styles.settingsCheck}>
                 <input
                   type="checkbox"
-                  checked={!disabledApps.includes(app.id)}
+                  checked={isDesktopAppVisible(app.id, character, isAdmin)}
                   onChange={(e) => toggleApp(app.id, e.target.checked)}
                   data-testid={`app-toggle-${app.id}`}
                 />
@@ -3237,10 +5903,20 @@ const ChatSettingsModal: React.FC<{
 
   return (
     <div
-      className={`${styles.overlay} ${styles.settingsOverlay}`}
+      className={`${styles.overlay} ${styles.settingsOverlay} ${
+        immersionTop ? styles.settingsOverlayTop : ''
+      }`}
+      onClick={onClose}
       data-testid="chat-settings-overlay"
+      data-chat-modal="true"
     >
-      <div className={styles.settingsModal} data-testid="chat-settings-modal">
+      <div
+        className={`${styles.settingsModal} ${styles.settingsModalGlass} ${
+          immersionTop ? styles.settingsModalTop : ''
+        }`}
+        onClick={(e) => e.stopPropagation()}
+        data-testid="chat-settings-modal"
+      >
         {content}
       </div>
     </div>
@@ -3254,19 +5930,12 @@ const GlobalSettingsModal: React.FC<{
   onClose: () => void;
   embedded?: boolean;
 }> = ({ config, imageGenConfig, onSave, onClose, embedded = false }) => {
-  // LLM settings
+  // Keep active LLM config pass-through (managed in Models app)
   const [provider, setProvider] = useState<LLMProvider>(config?.provider || 'llama.cpp');
   const [apiKey, setApiKey] = useState(config?.apiKey || '');
   const [baseUrl, setBaseUrl] = useState(config?.baseUrl || '');
   const [model, setModel] = useState(config?.model || '');
-  const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
-  const [modelFetch, setModelFetch] = useState<{ loading: boolean; error?: string }>({
-    loading: false,
-  });
   const [customHeaders, setCustomHeaders] = useState(config?.customHeaders || '');
-  const [manualModelMode, setManualModelMode] = useState(false);
-  const [modelParamsText, setModelParamsText] = useState('{}');
-  const [paramsStatus, setParamsStatus] = useState<string | null>(null);
   const [globalInstructions, setGlobalInstructions] = useState(() => {
     try {
       return localStorage.getItem('openroom-global-instructions') || '';
@@ -3348,31 +6017,21 @@ const GlobalSettingsModal: React.FC<{
     setIgCustomHeaders(imageGenConfig.customHeaders || '');
   }, [imageGenConfig]);
 
+  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
+  const isAdmin = isAdminStatus(authStatus);
+
   useEffect(() => {
-    let active = true;
-    loadModelParams(model).then((params) => {
-      if (active) setModelParamsText(JSON.stringify(params, null, 2));
+    void fetchAuthStatus(true).then((status) => {
+      setAuthStatus(status);
     });
-    return () => {
-      active = false;
-    };
-  }, [model]);
+  }, []);
 
-  const handleSaveModelParams = async () => {
-    try {
-      const parsed = JSON.parse(modelParamsText || '{}');
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new Error('Params must be a JSON object');
-      }
-      await saveModelParams(model, parsed);
-      setParamsStatus('Saved');
-    } catch (err) {
-      setParamsStatus(err instanceof Error ? err.message : 'Invalid JSON');
-    }
+  const handleLogout = async () => {
+    await cancelAllServerJobs();
+    clearLocalUserCaches();
+    await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    window.location.replace('/login');
   };
-
-  const isPresetModel = PROVIDER_MODELS[provider]?.includes(model) ?? false;
-  const showDropdown = !manualModelMode && isPresetModel;
 
   // Image gen settings
   const [igProvider, setIgProvider] = useState<ImageGenProvider>(
@@ -3387,50 +6046,6 @@ const GlobalSettingsModal: React.FC<{
   );
   const [igCustomHeaders, setIgCustomHeaders] = useState(imageGenConfig?.customHeaders || '');
 
-  const handleProviderChange = (p: LLMProvider) => {
-    setProvider(p);
-    const defaults = getDefaultProviderConfig(p);
-    setBaseUrl(defaults.baseUrl);
-    setModel(defaults.model);
-    setManualModelMode(false);
-    setDiscoveredModels([]);
-    setModelFetch({ loading: false });
-  };
-
-  const handleModelChange = (newModel: string) => {
-    setModel(newModel);
-    setManualModelMode(false);
-  };
-
-  const handleFetchModels = async () => {
-    setModelFetch({ loading: true });
-    try {
-      const models = await fetchAvailableModels({
-        provider,
-        apiKey,
-        baseUrl,
-        model,
-        ...(customHeaders.trim() ? { customHeaders } : {}),
-      });
-      setDiscoveredModels(models);
-      if (models.length === 0) {
-        setModelFetch({ loading: false, error: 'Server returned no models' });
-        return;
-      }
-      setModelFetch({ loading: false });
-      if (!model || !models.includes(model)) {
-        setModel(models[0]);
-        setManualModelMode(false);
-      }
-    } catch (err) {
-      setDiscoveredModels([]);
-      setModelFetch({
-        loading: false,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-  };
-
   const handleIgProviderChange = (p: ImageGenProvider) => {
     setIgProvider(p);
     const defaults = getDefaultImageGenConfig(p);
@@ -3440,169 +6055,23 @@ const GlobalSettingsModal: React.FC<{
 
   const body = (
     <>
-      <div className={styles.settingsTitle}>Global Settings</div>
-
+      <div className={styles.settingsTitle}>Global Prompting &amp; Models</div>
       <div className={styles.field}>
-        <label className={styles.label}>Provider</label>
-        <select
-          className={styles.select}
-          value={provider}
-          onChange={(e) => handleProviderChange(e.target.value as LLMProvider)}
+        <p className={styles.settingsNote}>
+          LLM API connections, model discovery, and Custom Models now live in the dedicated{' '}
+          <strong>Models</strong> app.
+        </p>
+        <button
+          type="button"
+          className={styles.settingsChatBtn}
+          onClick={() => {
+            openWindow(24);
+            onClose();
+          }}
+          data-testid="global-open-models-app"
         >
-          <option value="openai">OpenAI</option>
-          <option value="anthropic">Anthropic</option>
-          <option value="deepseek">DeepSeek</option>
-          <option value="llama.cpp">llama.cpp</option>
-          <option value="minimax">MiniMax</option>
-          <option value="z.ai">Z.ai</option>
-          <option value="kimi">Kimi</option>
-          <option value="openrouter">OpenRouter</option>
-        </select>
-      </div>
-
-      <div className={styles.field}>
-        <label className={styles.label}>API Key</label>
-        <input
-          className={styles.fieldInput}
-          type="password"
-          value={apiKey}
-          onChange={(e) => setApiKey(e.target.value)}
-          placeholder="Optional for local servers"
-        />
-      </div>
-
-      <div className={styles.field}>
-        <label className={styles.label}>Base URL</label>
-        <input
-          className={styles.fieldInput}
-          value={baseUrl}
-          onChange={(e) => {
-            setBaseUrl(e.target.value);
-            setDiscoveredModels([]);
-            setModelFetch({ loading: false });
-          }}
-        />
-      </div>
-
-      <div className={styles.field}>
-        <label className={styles.label}>Model</label>
-        <div className={styles.modelSelectorWrapper}>
-          {discoveredModels.length > 0 ? (
-            <select
-              className={styles.select}
-              value={model}
-              onChange={(e) => handleModelChange(e.target.value)}
-            >
-              {model && !discoveredModels.includes(model) && <option value={model}>{model}</option>}
-              {discoveredModels.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
-          ) : showDropdown ? (
-            <>
-              <select
-                className={styles.select}
-                value={model}
-                onChange={(e) => handleModelChange(e.target.value)}
-              >
-                {PROVIDER_MODELS[provider]?.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={() => setManualModelMode(true)}
-                className={styles.manualToggleBtn}
-                title="Enter custom model name"
-              >
-                <Pencil size={14} />
-              </button>
-            </>
-          ) : (
-            <>
-              <input
-                className={styles.fieldInput}
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-                placeholder="e.g. gpt-4-turbo"
-              />
-              {isPresetModel && (
-                <button
-                  type="button"
-                  onClick={() => setManualModelMode(false)}
-                  className={styles.manualToggleBtn}
-                  title="Back to model list"
-                >
-                  <List size={14} />
-                </button>
-              )}
-            </>
-          )}
-          <button
-            type="button"
-            onClick={handleFetchModels}
-            className={styles.manualToggleBtn}
-            disabled={modelFetch.loading || !baseUrl.trim()}
-            title="Fetch model list from the server"
-          >
-            {modelFetch.loading ? '…' : '↻'}
-          </button>
-        </div>
-        {modelFetch.error && (
-          <p style={{ color: '#f87171', fontSize: 12, margin: '4px 0 0' }}>{modelFetch.error}</p>
-        )}
-      </div>
-
-      <div className={styles.field}>
-        <label className={styles.label}>Custom Headers (one per line, Key: Value)</label>
-        <textarea
-          className={styles.fieldInput}
-          value={customHeaders}
-          onChange={(e) => setCustomHeaders(e.target.value)}
-          placeholder={'X-Custom-Header: value\nAnother-Header: value'}
-          rows={3}
-          style={{ resize: 'vertical', fontFamily: 'monospace', fontSize: '12px' }}
-        />
-      </div>
-
-      <div className={styles.field}>
-        <label className={styles.label}>
-          Request Params (JSON, merged into every request for this model)
-        </label>
-        <textarea
-          className={styles.fieldInput}
-          value={modelParamsText}
-          onChange={(e) => {
-            setModelParamsText(e.target.value);
-            setParamsStatus(null);
-          }}
-          rows={6}
-          spellCheck={false}
-          placeholder={
-            '{\n  "temperature": 0.8,\n  "top_p": 0.95,\n  "reasoning_effort": "no_think"\n}'
-          }
-          style={{ resize: 'vertical', fontFamily: 'monospace', fontSize: '12px' }}
-          data-testid="model-params-json"
-        />
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
-          <button type="button" className={styles.saveBtn} onClick={handleSaveModelParams}>
-            Save params
-          </button>
-          {paramsStatus && (
-            <span
-              style={{
-                fontSize: 11,
-                color: paramsStatus === 'Saved' ? 'var(--cc-success, #a6e3a1)' : '#f87171',
-              }}
-            >
-              {paramsStatus}
-            </span>
-          )}
-        </div>
+          Open Model Manager
+        </button>
       </div>
 
       <div className={styles.field}>
@@ -3702,99 +6171,123 @@ const GlobalSettingsModal: React.FC<{
         />
       </div>
 
-      <div className={styles.settingsDivider} />
-      <div className={styles.settingsTitle}>Terminal Access</div>
-      {terminalAccess ? (
+      {isAdmin && (
         <>
-          <label className={styles.settingsCheck}>
-            <input
-              type="checkbox"
-              checked={terminalAccess.enabled}
-              disabled={!terminalAccess.loopback}
-              onChange={(e) => setTerminalAccess({ ...terminalAccess, enabled: e.target.checked })}
-            />
-            Enable terminal
-          </label>
-          <label className={styles.settingsCheck}>
-            <input
-              type="checkbox"
-              checked={terminalAccess.allowRemote}
-              disabled={!terminalAccess.loopback}
-              onChange={(e) =>
-                setTerminalAccess({ ...terminalAccess, allowRemote: e.target.checked })
-              }
-            />
-            Allow remote devices
-          </label>
-          <div className={styles.field}>
-            <label className={styles.label}>
-              Allowed IPs (one per line; exact address or IPv4 CIDR, e.g. 192.168.1.0/24)
-            </label>
-            <textarea
-              className={styles.fieldInput}
-              value={terminalAccess.allowedIps}
-              disabled={!terminalAccess.loopback}
-              onChange={(e) => setTerminalAccess({ ...terminalAccess, allowedIps: e.target.value })}
-              rows={3}
-              placeholder="192.168.1.50&#10;192.168.1.51"
-              style={{ resize: 'vertical', fontFamily: 'monospace', fontSize: '12px' }}
-              data-testid="terminal-allowed-ips"
-            />
-          </div>
-          <p className={styles.settingsNote}>
-            This device: {terminalAccess.address || 'unknown'}
-            {terminalAccess.loopback
-              ? ' (host-local; settings can be changed here)'
-              : ' (remote; settings are read-only here)'}
-            .{' '}
-            {terminalAccess.allowRemote && !terminalAccess.allowedIps.trim()
-              ? 'An empty allowlist blocks all remote IPs.'
-              : ''}
+          <div className={styles.settingsDivider} />
+          <div className={styles.settingsTitle}>Terminal Access</div>
+          <p className={styles.settingsNote} style={{ color: '#fbbf24' }}>
+            Warning: Terminal runs a real shell on this host. Localhost access is enabled by default
+            (equivalent to sitting at this PC); only allow remote devices for trusted LAN/Tailscale
+            IPs.
           </p>
-          <div className={styles.settingsActions}>
-            <button
-              type="button"
-              className={styles.saveBtn}
-              onClick={() => void saveTerminalAccess()}
-              disabled={!terminalAccess.loopback}
-            >
-              Save terminal access
-            </button>
-            {terminalMsg && <span className={styles.terminalStatus}>{terminalMsg}</span>}
-          </div>
+          {terminalAccess ? (
+            <>
+              <label className={styles.settingsCheck}>
+                <input
+                  type="checkbox"
+                  checked={terminalAccess.enabled}
+                  disabled={!terminalAccess.loopback}
+                  onChange={(e) =>
+                    setTerminalAccess({ ...terminalAccess, enabled: e.target.checked })
+                  }
+                />
+                Enable terminal (localhost)
+              </label>
+              <label className={styles.settingsCheck}>
+                <input
+                  type="checkbox"
+                  checked={terminalAccess.allowRemote}
+                  disabled={!terminalAccess.loopback}
+                  onChange={(e) =>
+                    setTerminalAccess({ ...terminalAccess, allowRemote: e.target.checked })
+                  }
+                />
+                Allow remote devices (requires IP allowlist below)
+              </label>
+              <div className={styles.field}>
+                <label className={styles.label}>
+                  Allowed IPs (one per line; exact address or IPv4 CIDR, e.g. 192.168.1.0/24)
+                </label>
+                <textarea
+                  className={styles.fieldInput}
+                  value={terminalAccess.allowedIps}
+                  disabled={!terminalAccess.loopback}
+                  onChange={(e) =>
+                    setTerminalAccess({ ...terminalAccess, allowedIps: e.target.value })
+                  }
+                  rows={3}
+                  placeholder="192.168.1.50&#10;192.168.1.51"
+                  style={{ resize: 'vertical', fontFamily: 'monospace', fontSize: '12px' }}
+                  data-testid="terminal-allowed-ips"
+                />
+              </div>
+              <p className={styles.settingsNote}>
+                This device: {terminalAccess.address || 'unknown'}
+                {terminalAccess.loopback
+                  ? ' (host-local; settings can be changed here)'
+                  : ` (remote; open http://localhost:${window.location.port || '3000'} on the host PC to edit)`}
+                .{' '}
+                {terminalAccess.allowRemote && !terminalAccess.allowedIps.trim()
+                  ? 'An empty allowlist blocks all remote IPs.'
+                  : ''}
+              </p>
+              <div className={styles.settingsActions}>
+                <button
+                  type="button"
+                  className={styles.saveBtn}
+                  onClick={() => void saveTerminalAccess()}
+                  disabled={!terminalAccess.loopback}
+                >
+                  Save terminal access
+                </button>
+                {terminalMsg && <span className={styles.terminalStatus}>{terminalMsg}</span>}
+              </div>
+            </>
+          ) : (
+            <p className={styles.settingsNote}>Terminal settings unavailable.</p>
+          )}
         </>
-      ) : (
-        <p className={styles.settingsNote}>Terminal settings unavailable.</p>
       )}
 
-      <div className={styles.settingsActions}>
-        <button className={styles.cancelBtn} onClick={onClose}>
-          Cancel
-        </button>
+      <div className={styles.settingsDivider} />
+      <div className={styles.settingsActions} style={{ justifyContent: 'space-between' }}>
         <button
-          className={styles.saveBtn}
-          onClick={() => {
-            const llmCfg: LLMConfig = {
-              provider,
-              apiKey,
-              baseUrl,
-              model,
-              ...(customHeaders.trim() ? { customHeaders } : {}),
-            };
-            const igCfg: ImageGenConfig | null = igBaseUrl.trim()
-              ? {
-                  provider: igProvider,
-                  apiKey: igApiKey,
-                  baseUrl: igBaseUrl,
-                  model: igModel,
-                  ...(igCustomHeaders.trim() ? { customHeaders: igCustomHeaders } : {}),
-                }
-              : null;
-            onSave(llmCfg, igCfg);
-          }}
+          type="button"
+          className={styles.cancelBtn}
+          onClick={() => void handleLogout()}
+          data-testid="logout-btn"
         >
-          Save
+          Log out{authStatus?.user?.username ? ` (${authStatus.user.username})` : ''}
         </button>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button className={styles.cancelBtn} onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            className={styles.saveBtn}
+            onClick={() => {
+              const llmCfg: LLMConfig = {
+                provider,
+                apiKey,
+                baseUrl,
+                model,
+                ...(customHeaders.trim() ? { customHeaders } : {}),
+              };
+              const igCfg: ImageGenConfig | null = igBaseUrl.trim()
+                ? {
+                    provider: igProvider,
+                    apiKey: igApiKey,
+                    baseUrl: igBaseUrl,
+                    model: igModel,
+                    ...(igCustomHeaders.trim() ? { customHeaders: igCustomHeaders } : {}),
+                  }
+                : null;
+              onSave(llmCfg, igCfg);
+            }}
+          >
+            Save
+          </button>
+        </div>
       </div>
     </>
   );

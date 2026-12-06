@@ -99,29 +99,3 @@ actions:
         type: string
         description: JSON object of request parameters
         required: true
-
-  - type: READ_CONFIG_ENTRY
-    name: Read Config Entry
-    description: >
-      Read the llama-swap config YAML block for one model.
-    params:
-      - name: modelId
-        type: string
-        description: The router model ID
-        required: true
-
-  - type: WRITE_CONFIG_ENTRY
-    name: Write Config Entry
-    description: >
-      Replace the llama-swap config YAML block for one model. The app validates
-      the YAML and writes only that model's block. Applying it needs a model or
-      router restart.
-    params:
-      - name: modelId
-        type: string
-        description: The router model ID
-        required: true
-      - name: entryText
-        type: string
-        description: The full YAML block for that model, indented two spaces
-        required: true

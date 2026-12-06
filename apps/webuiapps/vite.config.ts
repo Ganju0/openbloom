@@ -7,40 +7,55 @@ import { visualizer } from 'rollup-plugin-visualizer';
 import autoprefixer from 'autoprefixer';
 import { sentryVitePlugin } from '@sentry/vite-plugin';
 import * as fs from 'fs';
-import * as os from 'os';
 import { generateLogFileName, createLogMiddleware } from './src/lib/logPlugin';
 import { appGeneratorPlugin } from './src/lib/appGeneratorPlugin';
 import { handleServerRequest } from '../server/src/server.mjs';
 import { attachTerminalServer, getTerminalStatus } from './terminalServer.mjs';
-import { authMiddleware } from './authServer.mjs';
+import { authMiddleware, isAdminRequest } from './authServer.mjs';
+import {
+  checkUserStorageQuota,
+  getRootDataDir,
+  getUserDataDir,
+  getUserFilesDir,
+  getUserSessionsDir,
+  isAllowedProxyTarget,
+  readSharedConfig,
+  resolveEffectiveConfig,
+  writeUserConfig,
+} from './dataStore.mjs';
+import { serverJobsMiddleware } from './serverJobs.mjs';
+import {
+  deleteLibraryVideo,
+  fetchVideoClip,
+  getCachedMediaFile,
+  getLibraryDownloads,
+  getLibraryMediaFile,
+  getYtDlpStatus,
+  listLibraryVideos,
+  resolveVideoStream,
+  saveVideoToLibrary,
+  searchVideos,
+  streamResolvedVideo,
+} from './ytdlpManager.mjs';
 
-const LLM_CONFIG_FILE = resolve(os.homedir(), '.openroom', 'config.json');
-const SESSIONS_DIR = resolve(os.homedir(), '.openroom', 'sessions');
-const CHARACTERS_FILE = resolve(os.homedir(), '.openroom', 'characters.json');
-const CHARACTER_HISTORY_FILE = resolve(os.homedir(), '.openroom', 'character-history.json');
-const HTML_APPS_FILE = resolve(os.homedir(), '.openroom', 'html-apps.json');
-const HTML_APP_HISTORY_FILE = resolve(os.homedir(), '.openroom', 'html-app-history.json');
-const MODS_FILE = resolve(os.homedir(), '.openroom', 'mods.json');
-const TERMINAL_CONFIG_FILE = resolve(os.homedir(), '.openroom', 'terminal.json');
+type AuthedReq = import('http').IncomingMessage & {
+  openroomUser?: { username: string; role: 'admin' | 'user'; primary?: boolean } | null;
+};
 
-/** LLM config persistence plugin — reads/writes config to ~/.openroom/config.json */
+/** LLM config persistence plugin — per-user config.json with optional shared endpoint */
 function llmConfigPlugin(): Plugin {
   return {
     name: 'llm-config',
     configureServer(server) {
       server.middlewares.use('/api/llm-config', (req, res) => {
         res.setHeader('Content-Type', 'application/json');
+        const user = (req as AuthedReq).openroomUser ?? null;
 
         if (req.method === 'GET') {
           try {
-            if (fs.existsSync(LLM_CONFIG_FILE)) {
-              const content = fs.readFileSync(LLM_CONFIG_FILE, 'utf-8');
-              res.writeHead(200);
-              res.end(content);
-            } else {
-              res.writeHead(200);
-              res.end('{}');
-            }
+            const effective = resolveEffectiveConfig(user, { redactSharedSecrets: true });
+            res.writeHead(200);
+            res.end(JSON.stringify(effective || {}));
           } catch (err) {
             res.writeHead(500);
             res.end(JSON.stringify({ error: String(err) }));
@@ -54,10 +69,8 @@ function llmConfigPlugin(): Plugin {
           req.on('end', () => {
             try {
               const body = Buffer.concat(chunks).toString();
-              // Validate JSON before writing
-              JSON.parse(body);
-              fs.mkdirSync(resolve(os.homedir(), '.openroom'), { recursive: true });
-              fs.writeFileSync(LLM_CONFIG_FILE, body, 'utf-8');
+              const parsed = JSON.parse(body);
+              writeUserConfig(user, parsed);
               res.writeHead(200);
               res.end(JSON.stringify({ ok: true }));
             } catch (err) {
@@ -99,7 +112,8 @@ function sessionDataPlugin(): Plugin {
 
         // Sanitize: only allow alphanumeric, underscore, hyphen, dot, forward slash
         const safePath = relPath.replace(/[^a-zA-Z0-9_\-./]/g, '_').replace(/\.\./g, '');
-        const filePath = join(SESSIONS_DIR, safePath);
+        const sessionsDir = getUserSessionsDir((req as AuthedReq).openroomUser ?? null);
+        const filePath = join(sessionsDir, safePath);
 
         // Directory listing: ?action=list&path=...
         if (action === 'list' && req.method === 'GET') {
@@ -137,6 +151,9 @@ function sessionDataPlugin(): Plugin {
                 svg: 'image/svg+xml',
                 mp4: 'video/mp4',
                 webm: 'video/webm',
+                mov: 'video/quicktime',
+                ogg: 'video/ogg',
+                m4v: 'video/mp4',
               };
               const mime = binaryMimes[ext];
               if (mime) {
@@ -164,6 +181,15 @@ function sessionDataPlugin(): Plugin {
           req.on('end', () => {
             try {
               const buf = Buffer.concat(chunks);
+              const quota = checkUserStorageQuota(
+                (req as AuthedReq).openroomUser ?? null,
+                buf.length,
+              );
+              if (!quota.allowed) {
+                res.writeHead(413);
+                res.end(JSON.stringify({ error: quota.error }));
+                return;
+              }
               const dir = filePath.substring(0, filePath.lastIndexOf('/'));
               fs.mkdirSync(dir, { recursive: true });
               const ct = (req.headers['content-type'] || '').toLowerCase();
@@ -223,7 +249,8 @@ function sessionDataPlugin(): Plugin {
         }
 
         const safePath = relPath.replace(/[^a-zA-Z0-9_\-./]/g, '_').replace(/\.\./g, '');
-        const targetDir = join(SESSIONS_DIR, safePath);
+        const sessionsDir = getUserSessionsDir((req as AuthedReq).openroomUser ?? null);
+        const targetDir = join(sessionsDir, safePath);
 
         try {
           if (fs.existsSync(targetDir)) {
@@ -269,12 +296,35 @@ function llamaApiPlugin(): Plugin {
           pathname === '/api/health' ||
           pathname === '/api/llamaswap' ||
           pathname.startsWith('/api/llamaswap/') ||
-          pathname === '/api/config' ||
-          pathname.startsWith('/api/config/') ||
           pathname === '/api/model-params';
         if (!owned) {
           next();
           return;
+        }
+        const admin = isAdminRequest(req);
+        if (!admin) {
+          if (pathname === '/api/health') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true }));
+            return;
+          }
+          if (pathname === '/api/model-params' && req.method !== 'GET') {
+            res.writeHead(403, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Admin privileges required' }));
+            return;
+          }
+          if (pathname === '/api/llamaswap' || pathname.startsWith('/api/llamaswap/')) {
+            const shared = readSharedConfig();
+            const allowedReadOnly =
+              shared.shareEndpoint &&
+              req.method === 'GET' &&
+              (pathname === '/api/llamaswap/v1/models' || pathname === '/api/llamaswap/running');
+            if (!allowedReadOnly) {
+              res.writeHead(403, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: 'Admin privileges required' }));
+              return;
+            }
+          }
         }
         try {
           const handled = await handleServerRequest(req, res);
@@ -314,76 +364,11 @@ function readRequestBuffer(req: import('http').IncomingMessage, limit: number): 
  * resolved and checked so it cannot escape the root through `..` or symlinks.
  */
 function fileManagerPlugin(): Plugin {
-  const root = resolve(__dirname, '../..', 'files');
-  fs.mkdirSync(root, { recursive: true });
-  const rootReal = fs.realpathSync(root);
+  const defaultRoot = resolve(__dirname, '../..', 'files');
   const MAX_READ = 1_000_000;
   const MAX_JSON = 2_000_000;
   const MAX_UPLOAD = 50_000_000;
 
-  const inside = (target: string, base = rootReal) => {
-    const rel = relative(base, target);
-    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
-  };
-
-  const lexical = (rel: string): string => {
-    const cleaned = (rel || '').replace(/\\/g, '/').replace(/^\/+/, '');
-    const target = resolve(root, cleaned);
-    if (!inside(target, root)) throw new Error('path outside root');
-    return target;
-  };
-
-  const existing = (rel: string): string => {
-    const target = lexical(rel);
-    if (!fs.existsSync(target)) throw new Error('not found');
-    const real = fs.realpathSync(target);
-    if (!inside(real)) throw new Error('path outside root');
-    return real;
-  };
-
-  const parentReal = (target: string): string => {
-    const parent = dirname(target);
-    if (!fs.existsSync(parent)) throw new Error('parent directory not found');
-    const real = fs.realpathSync(parent);
-    if (!inside(real)) throw new Error('path outside root');
-    return real;
-  };
-
-  const missing = (rel: string): string => {
-    const target = lexical(rel);
-    if (target === root) throw new Error('cannot modify the root');
-    if (fs.existsSync(target)) throw new Error('already exists');
-    parentReal(target);
-    return target;
-  };
-
-  const writable = (target: string) => {
-    if (target === root) throw new Error('cannot modify the root');
-    let stat: fs.Stats | null = null;
-    try {
-      stat = fs.lstatSync(target);
-    } catch {
-      stat = null;
-    }
-    if (!stat) {
-      parentReal(target);
-      return;
-    }
-    if (stat.isSymbolicLink()) {
-      let real: string;
-      try {
-        real = fs.realpathSync(target);
-      } catch {
-        throw new Error('cannot write through a dangling symlink');
-      }
-      if (!inside(real)) throw new Error('path outside root');
-      if (fs.statSync(real).isDirectory()) throw new Error('target is a directory');
-      return;
-    }
-    if (stat.isDirectory()) throw new Error('target is a directory');
-  };
-
-  const relPath = (target: string) => relative(root, target).split(sep).join('/');
   const sendJson = (res: import('http').ServerResponse, status: number, data: unknown) => {
     res.writeHead(status, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(data));
@@ -414,6 +399,73 @@ function fileManagerPlugin(): Plugin {
           next();
           return;
         }
+        if (!isAdminRequest(req)) {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Files app is disabled in multi-user mode' }));
+          return;
+        }
+        const root = getUserFilesDir((req as AuthedReq).openroomUser ?? null, defaultRoot);
+        fs.mkdirSync(root, { recursive: true });
+        const rootReal = fs.realpathSync(root);
+
+        const inside = (target: string, base = rootReal) => {
+          const rel = relative(base, target);
+          return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+        };
+        const lexical = (rel: string): string => {
+          const cleaned = (rel || '').replace(/\\/g, '/').replace(/^\/+/, '');
+          const target = resolve(root, cleaned);
+          if (!inside(target, root)) throw new Error('path outside root');
+          return target;
+        };
+        const existing = (rel: string): string => {
+          const target = lexical(rel);
+          if (!fs.existsSync(target)) throw new Error('not found');
+          const real = fs.realpathSync(target);
+          if (!inside(real)) throw new Error('path outside root');
+          return real;
+        };
+        const parentReal = (target: string): string => {
+          const parent = dirname(target);
+          if (!fs.existsSync(parent)) throw new Error('parent directory not found');
+          const real = fs.realpathSync(parent);
+          if (!inside(real)) throw new Error('path outside root');
+          return real;
+        };
+        const missing = (rel: string): string => {
+          const target = lexical(rel);
+          if (target === root) throw new Error('cannot modify the root');
+          if (fs.existsSync(target)) throw new Error('already exists');
+          parentReal(target);
+          return target;
+        };
+        const writable = (target: string) => {
+          if (target === root) throw new Error('cannot modify the root');
+          let stat: fs.Stats | null = null;
+          try {
+            stat = fs.lstatSync(target);
+          } catch {
+            stat = null;
+          }
+          if (!stat) {
+            parentReal(target);
+            return;
+          }
+          if (stat.isSymbolicLink()) {
+            let real: string;
+            try {
+              real = fs.realpathSync(target);
+            } catch {
+              throw new Error('cannot write through a dangling symlink');
+            }
+            if (!inside(real)) throw new Error('path outside root');
+            if (fs.statSync(real).isDirectory()) throw new Error('target is a directory');
+            return;
+          }
+          if (stat.isDirectory()) throw new Error('target is a directory');
+        };
+        const relPath = (target: string) => relative(root, target).split(sep).join('/');
+
         const route = url.pathname.slice('/api/files'.length) || '/';
         try {
           if (req.method === 'GET' && route === '/list') {
@@ -490,7 +542,16 @@ function fileManagerPlugin(): Plugin {
             const body = await readJson(req);
             const target = lexical(String(body.path ?? ''));
             writable(target);
-            fs.writeFileSync(target, String(body.content ?? ''), 'utf-8');
+            const content = String(body.content ?? '');
+            const quota = checkUserStorageQuota(
+              (req as AuthedReq).openroomUser ?? null,
+              Buffer.byteLength(content, 'utf8'),
+            );
+            if (!quota.allowed) {
+              sendJson(res, 413, { error: quota.error });
+              return;
+            }
+            fs.writeFileSync(target, content, 'utf-8');
             sendJson(res, 200, { ok: true, path: relPath(target) });
             return;
           }
@@ -537,6 +598,14 @@ function fileManagerPlugin(): Plugin {
             if (!inside(target, root)) throw new Error('path outside root');
             writable(target);
             const body = await readRequestBuffer(req, MAX_UPLOAD);
+            const quota = checkUserStorageQuota(
+              (req as AuthedReq).openroomUser ?? null,
+              body.length,
+            );
+            if (!quota.allowed) {
+              sendJson(res, 413, { error: quota.error });
+              return;
+            }
             fs.writeFileSync(target, body);
             sendJson(res, 200, { ok: true, path: relPath(target) });
             return;
@@ -620,6 +689,11 @@ function terminalPlugin(): Plugin {
         res.end(JSON.stringify({ error: 'Method not allowed' }));
         return;
       }
+      if (!isAdminRequest(req)) {
+        res.writeHead(403);
+        res.end(JSON.stringify({ error: 'Terminal settings are restricted to admin accounts' }));
+        return;
+      }
       if (!status.loopback) {
         res.writeHead(403);
         res.end(JSON.stringify({ error: 'Terminal security settings are host-local only' }));
@@ -641,8 +715,13 @@ function terminalPlugin(): Plugin {
             allowRemote: !!body.allowRemote,
             allowedIps,
           };
-          fs.mkdirSync(resolve(os.homedir(), '.openroom'), { recursive: true });
-          fs.writeFileSync(TERMINAL_CONFIG_FILE, JSON.stringify(payload, null, 2), 'utf-8');
+          const rootDir = getRootDataDir();
+          fs.mkdirSync(rootDir, { recursive: true });
+          fs.writeFileSync(
+            join(rootDir, 'terminal.json'),
+            JSON.stringify(payload, null, 2),
+            'utf-8',
+          );
           res.end(JSON.stringify({ ok: true, ...payload }));
         } catch (err) {
           res.writeHead(500);
@@ -670,14 +749,30 @@ function llmProxyPlugin(): Plugin {
           res.end(JSON.stringify({ error: 'Missing X-LLM-Target-URL header' }));
           return;
         }
+        const user = (req as AuthedReq).openroomUser ?? null;
+        const check = isAllowedProxyTarget(targetUrl, user, 'llm');
+        if (!check.allowed) {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: check.reason || 'Target URL not allowed' }));
+          return;
+        }
         const chunks: Buffer[] = [];
         req.on('data', (chunk: Buffer) => chunks.push(chunk));
         req.on('end', async () => {
           try {
             const body = Buffer.concat(chunks).toString();
             const headers: Record<string, string> = {};
-            // Forward all headers except host/connection/internal ones
-            const skipKeys = new Set(['host', 'connection', 'content-length', 'x-llm-target-url']);
+            // Forward all headers except host/connection/cookie/internal ones
+            const skipKeys = new Set([
+              'host',
+              'connection',
+              'content-length',
+              'cookie',
+              'accept-encoding',
+              'origin',
+              'referer',
+              'x-llm-target-url',
+            ]);
             for (const [key, val] of Object.entries(req.headers)) {
               if (typeof val !== 'string') continue;
               if (skipKeys.has(key)) continue;
@@ -687,13 +782,38 @@ function llmProxyPlugin(): Plugin {
                 headers[key] = val;
               }
             }
+            // Inject admin's shared API key server-side when guest targets the shared endpoint
+            if (check.sharedTarget?.apiKey && !headers.authorization && !headers['x-api-key']) {
+              if (
+                check.sharedTarget.provider === 'anthropic' ||
+                check.sharedTarget.provider === 'minimax'
+              ) {
+                headers['x-api-key'] = check.sharedTarget.apiKey;
+              } else {
+                headers.authorization = `Bearer ${check.sharedTarget.apiKey}`;
+              }
+            }
 
             const method = req.method || 'POST';
+            const controller = new AbortController();
+            const abortUpstream = () => {
+              if (!res.writableEnded) controller.abort();
+            };
+            res.on('close', abortUpstream);
+
             const fetchRes = await fetch(targetUrl, {
               method,
               headers,
               body: method === 'GET' || method === 'HEAD' ? undefined : body,
+              signal: controller.signal,
             });
+
+            if (res.destroyed || res.writableEnded || controller.signal.aborted) {
+              res.off('close', abortUpstream);
+              controller.abort();
+              await fetchRes.body?.cancel().catch(() => {});
+              return;
+            }
 
             res.writeHead(fetchRes.status, {
               'Content-Type': fetchRes.headers.get('Content-Type') || 'application/json',
@@ -702,23 +822,32 @@ function llmProxyPlugin(): Plugin {
 
             if (fetchRes.body) {
               const reader = (fetchRes.body as ReadableStream<Uint8Array>).getReader();
-              const pump = async () => {
-                let done = false;
-                while (!done) {
+              try {
+                for (;;) {
                   const result = await reader.read();
-                  done = result.done;
-                  if (!done) res.write(result.value);
+                  if (result.done || res.destroyed || res.writableEnded) break;
+                  res.write(result.value);
                 }
-                res.end();
-              };
-              pump().catch(() => res.end());
+              } catch {
+                // client disconnected mid-stream
+              } finally {
+                res.off('close', abortUpstream);
+                await reader.cancel().catch(() => {});
+                if (!res.writableEnded) controller.abort();
+                if (!res.writableEnded) res.end();
+              }
             } else {
+              res.off('close', abortUpstream);
               const text = await fetchRes.text();
-              res.end(text);
+              if (!res.writableEnded) res.end(text);
             }
           } catch (err: unknown) {
-            res.writeHead(502, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+            if (!res.headersSent && !res.writableEnded) {
+              res.writeHead(502, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+            } else if (!res.writableEnded) {
+              res.end();
+            }
           }
         });
       });
@@ -738,6 +867,13 @@ function comfyProxyPlugin(): Plugin {
           res.end(JSON.stringify({ error: 'Missing X-Comfy-Target-URL header' }));
           return;
         }
+        const user = (req as AuthedReq).openroomUser ?? null;
+        const check = isAllowedProxyTarget(targetUrl, user, 'comfy');
+        if (!check.allowed) {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: check.reason || 'Target URL not allowed' }));
+          return;
+        }
 
         const chunks: Buffer[] = [];
         for await (const chunk of req) chunks.push(chunk as Buffer);
@@ -748,6 +884,7 @@ function comfyProxyPlugin(): Plugin {
           'host',
           'connection',
           'content-length',
+          'cookie',
           'x-comfy-target-url',
           'accept-encoding',
           // ComfyUI rejects cross-origin POSTs by Origin; forward server-to-server.
@@ -758,12 +895,24 @@ function comfyProxyPlugin(): Plugin {
           headers[key] = val;
         }
 
+        const controller = new AbortController();
+        const abortUpstream = () => {
+          if (!res.writableEnded) controller.abort();
+        };
+        res.on('close', abortUpstream);
+
         try {
           const upstream = await fetch(targetUrl, {
             method: req.method || 'GET',
             headers,
             body,
+            signal: controller.signal,
           });
+          if (res.destroyed || res.writableEnded || controller.signal.aborted) {
+            controller.abort();
+            await upstream.body?.cancel().catch(() => {});
+            return;
+          }
           res.writeHead(upstream.status, {
             'Content-Type': upstream.headers.get('content-type') || 'application/json',
             'Cache-Control': 'no-cache',
@@ -773,28 +922,40 @@ function comfyProxyPlugin(): Plugin {
             return;
           }
           const reader = upstream.body.getReader();
-          for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            res.write(value);
+          try {
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done || res.destroyed || res.writableEnded) break;
+              res.write(value);
+            }
+          } finally {
+            await reader.cancel().catch(() => {});
+            if (!res.writableEnded) res.end();
           }
-          res.end();
         } catch (err) {
-          res.writeHead(502, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+          if (!res.headersSent && !res.writableEnded) {
+            res.writeHead(502, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+          } else if (!res.writableEnded) {
+            res.end();
+          }
+        } finally {
+          res.off('close', abortUpstream);
         }
       });
     },
   };
 }
 
-/** Generic JSON file persistence plugin factory */
-function jsonFilePlugin(name: string, apiPath: string, filePath: string): Plugin {
+/** Generic per-user JSON file persistence plugin factory */
+function jsonFilePlugin(name: string, apiPath: string, fileName: string): Plugin {
   return {
     name,
     configureServer(server) {
       server.middlewares.use(apiPath, (req, res) => {
         res.setHeader('Content-Type', 'application/json');
+        const userDir = getUserDataDir((req as AuthedReq).openroomUser ?? null);
+        const filePath = join(userDir, fileName);
 
         if (req.method === 'GET') {
           try {
@@ -819,7 +980,7 @@ function jsonFilePlugin(name: string, apiPath: string, filePath: string): Plugin
             try {
               const body = Buffer.concat(chunks).toString();
               JSON.parse(body);
-              fs.mkdirSync(resolve(os.homedir(), '.openroom'), { recursive: true });
+              fs.mkdirSync(userDir, { recursive: true });
               fs.writeFileSync(filePath, body, 'utf-8');
               res.writeHead(200);
               res.end(JSON.stringify({ ok: true }));
@@ -834,6 +995,687 @@ function jsonFilePlugin(name: string, apiPath: string, filePath: string): Plugin
         res.writeHead(405);
         res.end(JSON.stringify({ error: 'Method not allowed' }));
       });
+    },
+  };
+}
+
+/** Per-app key-value storage for HTML sandbox apps (stored per user on host). */
+function htmlAppStoragePlugin(): Plugin {
+  const MAX_STORAGE_BYTES = 2 * 1024 * 1024;
+  return {
+    name: 'html-app-storage',
+    configureServer(server) {
+      server.middlewares.use('/api/html-app-storage', async (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        const url = new URL(req.url || '/', 'http://localhost');
+        const rawId = url.searchParams.get('appId') || '';
+        const safeId = rawId.replace(/[^a-zA-Z0-9_-]/g, '');
+        if (!safeId) {
+          res.writeHead(400);
+          res.end(JSON.stringify({ error: 'Missing appId' }));
+          return;
+        }
+        const userDir = getUserDataDir((req as AuthedReq).openroomUser ?? null);
+        const storageDir = join(userDir, 'html-app-storage');
+        const filePath = join(storageDir, `${safeId}.json`);
+
+        if (req.method === 'GET') {
+          try {
+            if (fs.existsSync(filePath)) {
+              res.writeHead(200);
+              res.end(fs.readFileSync(filePath, 'utf-8'));
+            } else {
+              res.writeHead(200);
+              res.end('{}');
+            }
+          } catch (err) {
+            res.writeHead(500);
+            res.end(JSON.stringify({ error: String(err) }));
+          }
+          return;
+        }
+
+        if (req.method === 'POST') {
+          try {
+            const buf = await readRequestBuffer(req, MAX_STORAGE_BYTES);
+            const quota = checkUserStorageQuota(
+              (req as AuthedReq).openroomUser ?? null,
+              buf.length,
+            );
+            if (!quota.allowed) {
+              res.writeHead(413);
+              res.end(JSON.stringify({ error: quota.error }));
+              return;
+            }
+            const parsed = JSON.parse(buf.toString('utf-8') || '{}');
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+              res.writeHead(400);
+              res.end(JSON.stringify({ error: 'Storage payload must be a JSON object' }));
+              return;
+            }
+            fs.mkdirSync(storageDir, { recursive: true });
+            fs.writeFileSync(filePath, JSON.stringify(parsed), 'utf-8');
+            res.writeHead(200);
+            res.end(JSON.stringify({ ok: true }));
+          } catch (err) {
+            res.writeHead(400);
+            res.end(JSON.stringify({ error: String(err) }));
+          }
+          return;
+        }
+
+        if (req.method === 'DELETE') {
+          try {
+            if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+            res.writeHead(200);
+            res.end(JSON.stringify({ ok: true }));
+          } catch (err) {
+            res.writeHead(500);
+            res.end(JSON.stringify({ error: String(err) }));
+          }
+          return;
+        }
+
+        res.writeHead(405);
+        res.end(JSON.stringify({ error: 'Method not allowed' }));
+      });
+    },
+  };
+}
+
+/** Live2D Cubism 4 model discovery & asset serving (user <dataDir>/live2d + local workspace models) */
+function live2dPlugin(): Plugin {
+  const WORKSPACE_MODELS: Array<{ id: string; name: string; dir: string }> = [
+    {
+      id: 'whale-girl-live2d',
+      name: 'DS Whale Girl (c_0120)',
+      dir: resolve(__dirname, '../../../whale-girl-live2d'),
+    },
+    {
+      id: 'deepseek-chan-live2d',
+      name: 'DeepSeek-chan (大肥鱼)',
+      dir: resolve(__dirname, '../../../deepseek-chan-live2d'),
+    },
+  ];
+
+  const MIME_BY_EXT: Record<string, string> = {
+    '.json': 'application/json; charset=utf-8',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.moc3': 'application/octet-stream',
+    '.wav': 'audio/wav',
+    '.mp3': 'audio/mpeg',
+    '.ogg': 'audio/ogg',
+  };
+
+  function scanModelDir(id: string, fallbackName: string, dir: string) {
+    if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return null;
+    const topFiles = fs.readdirSync(dir);
+    const modelFile = topFiles.find((f) => f.endsWith('.model3.json'));
+    if (!modelFile) return null;
+
+    let displayName = fallbackName;
+    const manifestPath = join(dir, 'manifest.json');
+    if (fs.existsSync(manifestPath)) {
+      try {
+        const mf = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as { displayName?: string };
+        if (mf.displayName) displayName = mf.displayName;
+      } catch {
+        // ignore
+      }
+    }
+
+    const expressions: Array<{ name: string; file: string }> = [];
+    for (const sub of ['expressions', 'Exp3', 'exp3']) {
+      const subDir = join(dir, sub);
+      if (fs.existsSync(subDir) && fs.statSync(subDir).isDirectory()) {
+        for (const f of fs.readdirSync(subDir)) {
+          if (f.endsWith('.exp3.json')) {
+            expressions.push({
+              name: f.replace(/\.exp3\.json$/i, ''),
+              file: `${sub}/${f}`,
+            });
+          }
+        }
+      }
+    }
+
+    const motions: Array<{ name: string; file: string }> = [];
+    for (const sub of ['motions', 'Animation', 'Motions']) {
+      const subDir = join(dir, sub);
+      if (fs.existsSync(subDir) && fs.statSync(subDir).isDirectory()) {
+        for (const f of fs.readdirSync(subDir)) {
+          if (f.endsWith('.motion3.json')) {
+            motions.push({
+              name: f.replace(/\.motion3\.json$/i, ''),
+              file: `${sub}/${f}`,
+            });
+          }
+        }
+      }
+    }
+
+    const iconFile =
+      topFiles.find((f) => /^icon\.(png|jpg|webp)$/i.test(f)) ||
+      topFiles.find((f) => /\.(png|jpg|webp)$/i.test(f));
+
+    return {
+      id,
+      name: displayName,
+      dir,
+      modelFile,
+      modelUrl: `/api/live2d/files/${encodeURIComponent(id)}/${encodeURIComponent(modelFile)}`,
+      iconUrl: iconFile
+        ? `/api/live2d/files/${encodeURIComponent(id)}/${encodeURIComponent(iconFile)}`
+        : undefined,
+      expressions,
+      motions,
+    };
+  }
+
+  function listAllModels(userDir: string) {
+    const map = new Map<string, NonNullable<ReturnType<typeof scanModelDir>>>();
+    for (const wm of WORKSPACE_MODELS) {
+      const scanned = scanModelDir(wm.id, wm.name, wm.dir);
+      if (scanned) map.set(scanned.id, scanned);
+    }
+    const extraRoots = [join(userDir, 'live2d')];
+    if (process.env.OPENROOM_LIVE2D_DIR) extraRoots.push(process.env.OPENROOM_LIVE2D_DIR);
+    for (const root of extraRoots) {
+      if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) continue;
+      for (const entry of fs.readdirSync(root)) {
+        const sub = join(root, entry);
+        const scanned = scanModelDir(entry, entry, sub);
+        if (scanned) map.set(scanned.id, scanned);
+      }
+    }
+    return Array.from(map.values());
+  }
+
+  return {
+    name: 'openroom-live2d',
+    configureServer(server) {
+      server.middlewares.use('/api/live2d', (req, res) => {
+        const userDir = getUserDataDir((req as AuthedReq).openroomUser ?? null);
+        const url = new URL(req.url || '/', 'http://localhost');
+        const pathname = url.pathname.replace(/\/+$/, '') || '/';
+
+        if (pathname === '/' && req.method === 'GET') {
+          const models = listAllModels(userDir).map(({ dir: _dir, ...pub }) => pub);
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ models }));
+          return;
+        }
+
+        if (pathname.startsWith('/files/') && req.method === 'GET') {
+          const rest = pathname.slice('/files/'.length);
+          const slashIdx = rest.indexOf('/');
+          if (slashIdx <= 0) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Invalid Live2D path' }));
+            return;
+          }
+          const id = decodeURIComponent(rest.slice(0, slashIdx));
+          const relPath = rest
+            .slice(slashIdx + 1)
+            .split('/')
+            .map((seg) => decodeURIComponent(seg))
+            .join('/');
+          const found = listAllModels(userDir).find((m) => m.id === id);
+          if (!found) {
+            res.writeHead(404, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Live2D model not found' }));
+            return;
+          }
+          const absRoot = resolve(found.dir);
+          const absFile = resolve(absRoot, relPath);
+          if (!absFile.startsWith(absRoot + '/') && absFile !== absRoot) {
+            res.writeHead(403, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Forbidden' }));
+            return;
+          }
+          if (!fs.existsSync(absFile) || !fs.statSync(absFile).isFile()) {
+            res.writeHead(404, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Asset not found' }));
+            return;
+          }
+
+          // Dynamically augment .model3.json with discovered Expressions & Motions if absent
+          if (absFile.endsWith('.model3.json')) {
+            try {
+              const json = JSON.parse(fs.readFileSync(absFile, 'utf-8')) as {
+                FileReferences?: {
+                  Expressions?: Array<{ Name: string; File: string }>;
+                  Motions?: Record<
+                    string,
+                    Array<{ File: string; FadeInTime?: number; FadeOutTime?: number }>
+                  >;
+                };
+              };
+              json.FileReferences = json.FileReferences || {};
+              if (
+                (!json.FileReferences.Expressions ||
+                  json.FileReferences.Expressions.length === 0) &&
+                found.expressions.length > 0
+              ) {
+                json.FileReferences.Expressions = found.expressions.map((e) => ({
+                  Name: e.name,
+                  File: e.file,
+                }));
+              }
+              if (
+                (!json.FileReferences.Motions ||
+                  Object.keys(json.FileReferences.Motions).length === 0) &&
+                found.motions.length > 0
+              ) {
+                const groups: Record<
+                  string,
+                  Array<{ File: string; FadeInTime?: number; FadeOutTime?: number }>
+                > = {};
+                for (const m of found.motions) {
+                  const key = /^idle$/i.test(m.name) ? 'Idle' : m.name;
+                  groups[key] = [{ File: m.file, FadeInTime: 0.4, FadeOutTime: 0.5 }];
+                }
+                json.FileReferences.Motions = groups;
+              }
+              res.writeHead(200, {
+                'Content-Type': 'application/json; charset=utf-8',
+                'Cache-Control': 'no-cache',
+              });
+              res.end(JSON.stringify(json));
+              return;
+            } catch {
+              // fall through to raw file
+            }
+          }
+
+          const dot = absFile.lastIndexOf('.');
+          const ext = dot >= 0 ? absFile.slice(dot).toLowerCase() : '';
+          res.writeHead(200, {
+            'Content-Type': MIME_BY_EXT[ext] || 'application/octet-stream',
+            'Cache-Control': 'private, max-age=3600',
+          });
+          fs.createReadStream(absFile).pipe(res);
+          return;
+        }
+
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Not found' }));
+      });
+    },
+  };
+}
+
+/** Custom uploaded UI fonts (.otf, .ttf, .woff2, .woff) persisted per-user */
+function uiFontsPlugin(): Plugin {
+  const FONT_MIMES: Record<string, { mime: string; format: string }> = {
+    '.otf': { mime: 'font/otf', format: 'opentype' },
+    '.ttf': { mime: 'font/ttf', format: 'truetype' },
+    '.woff2': { mime: 'font/woff2', format: 'woff2' },
+    '.woff': { mime: 'font/woff', format: 'woff' },
+  };
+  const MAX_FONT_BYTES = 20 * 1024 * 1024;
+
+  function sanitizeFontName(raw: string): string | null {
+    const base = raw.split(/[\\/]/).pop() || '';
+    const m = /^(.+?)(\.(otf|ttf|woff2|woff))$/i.exec(base.trim());
+    if (!m) return null;
+    const stem = m[1]
+      .replace(/[^a-zA-Z0-9._ -]/g, '_')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 80);
+    const ext = m[2].toLowerCase();
+    if (!stem) return null;
+    return `${stem}${ext}`;
+  }
+
+  function listFonts(dir: string) {
+    if (!fs.existsSync(dir)) return [];
+    return fs
+      .readdirSync(dir)
+      .filter((f) => /\.(otf|ttf|woff2|woff)$/i.test(f))
+      .sort((a, b) => a.localeCompare(b))
+      .map((fileName) => {
+        const ext = fileName.slice(fileName.lastIndexOf('.')).toLowerCase();
+        const info = FONT_MIMES[ext] || { mime: 'application/octet-stream', format: 'opentype' };
+        return {
+          id: `uploaded:${fileName}`,
+          name: fileName.replace(/\.(otf|ttf|woff2|woff)$/i, ''),
+          fileName,
+          url: `/api/fonts/file/${encodeURIComponent(fileName)}`,
+          format: info.format,
+        };
+      });
+  }
+
+  return {
+    name: 'openroom-ui-fonts',
+    configureServer(server) {
+      server.middlewares.use('/api/fonts', (req, res) => {
+        const userDir = getUserDataDir((req as AuthedReq).openroomUser ?? null);
+        const fontsDir = join(userDir, 'fonts');
+        const prefsPath = join(userDir, 'ui-font.json');
+        const url = new URL(req.url || '/', 'http://localhost');
+        const pathname = url.pathname.replace(/\/+$/, '') || '/';
+
+        if (pathname === '/prefs') {
+          res.setHeader('Content-Type', 'application/json');
+          if (req.method === 'GET') {
+            try {
+              res.writeHead(200);
+              res.end(fs.existsSync(prefsPath) ? fs.readFileSync(prefsPath, 'utf-8') : '{}');
+            } catch (err) {
+              res.writeHead(500);
+              res.end(JSON.stringify({ error: String(err) }));
+            }
+            return;
+          }
+          if (req.method === 'POST') {
+            const chunks: Buffer[] = [];
+            req.on('data', (c: Buffer) => chunks.push(c));
+            req.on('end', () => {
+              try {
+                const body = Buffer.concat(chunks).toString('utf-8');
+                JSON.parse(body);
+                fs.mkdirSync(userDir, { recursive: true });
+                fs.writeFileSync(prefsPath, body, 'utf-8');
+                res.writeHead(200);
+                res.end(JSON.stringify({ ok: true }));
+              } catch (err) {
+                res.writeHead(400);
+                res.end(JSON.stringify({ error: String(err) }));
+              }
+            });
+            return;
+          }
+          res.writeHead(405);
+          res.end(JSON.stringify({ error: 'Method not allowed' }));
+          return;
+        }
+
+        if (pathname.startsWith('/file/')) {
+          const decoded = decodeURIComponent(pathname.slice('/file/'.length));
+          const safe = sanitizeFontName(decoded);
+          if (!safe || safe !== decoded) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Invalid font filename' }));
+            return;
+          }
+          const fullPath = join(fontsDir, safe);
+          if (req.method === 'GET') {
+            if (!fs.existsSync(fullPath)) {
+              res.writeHead(404, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: 'Font not found' }));
+              return;
+            }
+            const ext = safe.slice(safe.lastIndexOf('.')).toLowerCase();
+            const mime = FONT_MIMES[ext]?.mime || 'application/octet-stream';
+            res.writeHead(200, {
+              'Content-Type': mime,
+              'Cache-Control': 'private, max-age=86400',
+            });
+            fs.createReadStream(fullPath).pipe(res);
+            return;
+          }
+          if (req.method === 'DELETE') {
+            if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true }));
+            return;
+          }
+          res.writeHead(405, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Method not allowed' }));
+          return;
+        }
+
+        if (pathname === '/' && req.method === 'GET') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ fonts: listFonts(fontsDir) }));
+          return;
+        }
+
+        if (pathname === '/' && req.method === 'POST') {
+          const chunks: Buffer[] = [];
+          let totalBytes = 0;
+          let tooLarge = false;
+          req.on('data', (c: Buffer) => {
+            totalBytes += c.length;
+            if (totalBytes > MAX_FONT_BYTES * 1.4) {
+              tooLarge = true;
+              return;
+            }
+            chunks.push(c);
+          });
+          req.on('end', () => {
+            if (tooLarge) {
+              res.writeHead(413, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: 'Font file exceeds 20 MB limit' }));
+              return;
+            }
+            try {
+              const payload = JSON.parse(Buffer.concat(chunks).toString('utf-8')) as {
+                fileName?: string;
+                dataBase64?: string;
+              };
+              const safe = sanitizeFontName(String(payload.fileName || ''));
+              if (!safe) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(
+                  JSON.stringify({ error: 'Supported font formats: .otf, .ttf, .woff2, .woff' }),
+                );
+                return;
+              }
+              const buf = Buffer.from(String(payload.dataBase64 || ''), 'base64');
+              if (buf.length === 0 || buf.length > MAX_FONT_BYTES) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ error: 'Font file is empty or exceeds 20 MB limit' }));
+                return;
+              }
+              fs.mkdirSync(fontsDir, { recursive: true });
+              fs.writeFileSync(join(fontsDir, safe), buf);
+              const ext = safe.slice(safe.lastIndexOf('.')).toLowerCase();
+              const info = FONT_MIMES[ext] || {
+                mime: 'application/octet-stream',
+                format: 'opentype',
+              };
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  font: {
+                    id: `uploaded:${safe}`,
+                    name: safe.replace(/\.(otf|ttf|woff2|woff)$/i, ''),
+                    fileName: safe,
+                    url: `/api/fonts/file/${encodeURIComponent(safe)}`,
+                    format: info.format,
+                  },
+                }),
+              );
+            } catch (err) {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+            }
+          });
+          return;
+        }
+
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Not found' }));
+      });
+    },
+  };
+}
+
+/** Serve a local media file with HTTP Range support */
+function serveRangeVideo(
+  fullPath: string,
+  fileName: string,
+  req: import('http').IncomingMessage,
+  res: import('http').ServerResponse,
+) {
+  const stat = fs.statSync(fullPath);
+  const total = stat.size;
+  const mime = fileName.endsWith('.webm')
+    ? 'video/webm'
+    : fileName.endsWith('.mkv')
+      ? 'video/x-matroska'
+      : 'video/mp4';
+  const range = req.headers.range;
+  if (range) {
+    const m = /bytes=(\d*)-(\d*)/.exec(range);
+    const start = m && m[1] ? Number(m[1]) : 0;
+    const end = m && m[2] ? Math.min(total - 1, Number(m[2])) : total - 1;
+    if (!Number.isFinite(start) || start >= total || start > end) {
+      res.writeHead(416, { 'Content-Range': `bytes */${total}` });
+      res.end();
+      return;
+    }
+    res.writeHead(206, {
+      'Content-Range': `bytes ${start}-${end}/${total}`,
+      'Accept-Ranges': 'bytes',
+      'Content-Length': String(end - start + 1),
+      'Content-Type': mime,
+      'Cache-Control': 'private, max-age=3600',
+    });
+    fs.createReadStream(fullPath, { start, end }).pipe(res);
+    return;
+  }
+  res.writeHead(200, {
+    'Content-Type': mime,
+    'Content-Length': String(total),
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': 'private, max-age=3600',
+  });
+  fs.createReadStream(fullPath).pipe(res);
+}
+
+/** Durable server-side chat/image/video job runner plugin */
+function ytdlpPlugin(): Plugin {
+  return {
+    name: 'openroom-ytdlp',
+    configureServer(server) {
+      server.middlewares.use('/api/yt', async (req, res) => {
+        const userDir = getUserDataDir((req as AuthedReq).openroomUser ?? null);
+        const url = new URL(req.url || '/', 'http://localhost');
+        const pathname = url.pathname.replace(/\/+$/, '') || '/';
+
+        if (pathname === '/status' && req.method === 'GET') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(getYtDlpStatus()));
+          return;
+        }
+
+        if (pathname.startsWith('/stream/') && req.method === 'GET') {
+          const tokenFile = decodeURIComponent(pathname.slice('/stream/'.length));
+          await streamResolvedVideo(tokenFile, req, res);
+          return;
+        }
+
+        if (pathname.startsWith('/media/') && req.method === 'GET') {
+          const fileName = pathname.slice('/media/'.length);
+          const fullPath = getCachedMediaFile(fileName);
+          if (!fullPath) {
+            res.writeHead(404, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Not found' }));
+            return;
+          }
+          serveRangeVideo(fullPath, fileName, req, res);
+          return;
+        }
+
+        if (pathname === '/library' && req.method === 'GET') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              items: listLibraryVideos(userDir),
+              downloads: getLibraryDownloads(),
+            }),
+          );
+          return;
+        }
+
+        if (pathname === '/library/progress' && req.method === 'GET') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ downloads: getLibraryDownloads() }));
+          return;
+        }
+
+        if (pathname.startsWith('/library/media/')) {
+          const fileName = decodeURIComponent(pathname.slice('/library/media/'.length));
+          if (req.method === 'GET') {
+            const fullPath = getLibraryMediaFile(fileName, userDir);
+            if (!fullPath) {
+              res.writeHead(404, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: 'Not found' }));
+              return;
+            }
+            serveRangeVideo(fullPath, fileName, req, res);
+            return;
+          }
+          if (req.method === 'DELETE') {
+            const ok = deleteLibraryVideo(fileName, userDir);
+            res.writeHead(ok ? 200 : 404, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok }));
+            return;
+          }
+        }
+
+        if (
+          (pathname === '/search' ||
+            pathname === '/fetch' ||
+            pathname === '/resolve' ||
+            pathname === '/library') &&
+          req.method === 'POST'
+        ) {
+          const chunks: Buffer[] = [];
+          req.on('data', (c: Buffer) => chunks.push(c));
+          req.on('end', async () => {
+            try {
+              const body = JSON.parse(Buffer.concat(chunks).toString('utf-8') || '{}') as {
+                query?: string;
+                limit?: number;
+                url?: string;
+              };
+              if (pathname === '/search') {
+                const items = await searchVideos(body.query || '', body.limit ?? 5);
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ items }));
+              } else if (pathname === '/library') {
+                const saved = await saveVideoToLibrary(body.url || '', userDir);
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify(saved));
+              } else if (pathname === '/resolve') {
+                const stream = await resolveVideoStream(body.url || '', userDir);
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify(stream));
+              } else {
+                const clip = await fetchVideoClip(body.url || '', userDir);
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify(clip));
+              }
+            } catch (err) {
+              res.writeHead(502, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+            }
+          });
+          return;
+        }
+
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Not found' }));
+      });
+    },
+  };
+}
+
+function serverJobsPlugin(): Plugin {
+  return {
+    name: 'openroom-server-jobs',
+    configureServer(server) {
+      server.middlewares.use(serverJobsMiddleware);
     },
   };
 }
@@ -861,18 +1703,26 @@ const config = ({ mode }: ConfigEnv): UserConfigExport => {
   };
   const skipLegacy = env.VITE_SKIP_LEGACY === 'true';
   const apiPlugins: Plugin[] = [
+    serverJobsPlugin(),
     llamaApiPlugin(),
     llmConfigPlugin(),
     sessionDataPlugin(),
     logServerPlugin(),
     llmProxyPlugin(),
     comfyProxyPlugin(),
-    jsonFilePlugin('characters', '/api/characters', CHARACTERS_FILE),
-    jsonFilePlugin('character-history', '/api/character-history', CHARACTER_HISTORY_FILE),
+    jsonFilePlugin('characters', '/api/characters', 'characters.json'),
+    jsonFilePlugin('character-history', '/api/character-history', 'character-history.json'),
     fileManagerPlugin(),
-    jsonFilePlugin('html-apps', '/api/html-apps', HTML_APPS_FILE),
-    jsonFilePlugin('html-app-history', '/api/html-app-history', HTML_APP_HISTORY_FILE),
-    jsonFilePlugin('mods', '/api/mods', MODS_FILE),
+    jsonFilePlugin('html-apps', '/api/html-apps', 'html-apps.json'),
+    jsonFilePlugin('html-app-history', '/api/html-app-history', 'html-app-history.json'),
+    htmlAppStoragePlugin(),
+    uiFontsPlugin(),
+    ytdlpPlugin(),
+    jsonFilePlugin('mods', '/api/mods', 'mods.json'),
+    jsonFilePlugin('models-config', '/api/models-config', 'models-config.json'),
+    jsonFilePlugin('personas', '/api/personas', 'personas.json'),
+    jsonFilePlugin('lorebooks', '/api/lorebooks', 'lorebooks.json'),
+    live2dPlugin(),
   ];
   const plugins: PluginOption[] = [
     authPlugin(),
@@ -880,7 +1730,7 @@ const config = ({ mode }: ConfigEnv): UserConfigExport => {
     previewApiPlugin(apiPlugins),
     terminalPlugin(),
     appGeneratorPlugin({
-      llmConfigFile: LLM_CONFIG_FILE,
+      llmConfigFile: join(getRootDataDir(), 'config.json'),
       projectRoot: resolve(__dirname, '../..'),
       srcDir: resolve(__dirname, 'src'),
     }),
@@ -940,9 +1790,14 @@ const config = ({ mode }: ConfigEnv): UserConfigExport => {
     cacheDir: resolve(__dirname, isProd ? 'node_modules/.vite-build' : 'node_modules/.vite'),
     server: {
       host: true,
-      port: 3000,
+      port: Number(process.env.PORT || 3000),
       allowedHosts: true,
       proxy: {},
+    },
+    preview: {
+      host: true,
+      port: Number(process.env.PORT || 3000),
+      allowedHosts: true,
     },
     define: {
       __APP__: JSON.stringify(env.APP_ENVIRONMENT),

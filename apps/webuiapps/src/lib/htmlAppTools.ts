@@ -42,7 +42,7 @@ export function getHtmlAppToolDefinitions(): Array<{
       function: {
         name: CREATE_TOOL,
         description:
-          'Create and open a self-contained HTML/CSS/JS app on the desktop. Use for games, toys, dashboards, or interactive scenes. The app runs in a sandboxed iframe and can talk to the host with window.openroom.emit(event, payload) and window.openroom.setState(state). Provide one complete HTML document.',
+          'Create and open a self-contained HTML/CSS/JS app on the desktop. Use for games, toys, dashboards, notes, or interactive scenes. Always persist user data (notes, tasks, settings, progress, high scores) in localStorage — it is automatically saved to the host across window closes, reloads, and devices. Safety checklist for games/canvas apps: guard canvas dimensions (> 0) before drawing/resizing, wrap requestAnimationFrame/game loops in try/catch, and never draw with NaN/Infinity coordinates. You can also talk to the host with window.openroom.emit(event, payload), window.openroom.setState(state), and window.openroom.storage.get/set/remove/clear. Provide one complete HTML document.',
         parameters: {
           type: 'object',
           properties: {
@@ -86,7 +86,7 @@ export function getHtmlAppToolDefinitions(): Array<{
       function: {
         name: UPDATE_TOOL,
         description:
-          'Rename or replace the HTML of an existing HTML app. Use list_html_apps first. Omit html for a rename-only change. The desktop icon and any open window update immediately.',
+          'Rename or replace the HTML of an existing HTML app. Use list_html_apps first. Omit html for a rename-only change. Preserve and persist user state (notes, settings, scores) in localStorage so existing saved data is not lost. The desktop icon and any open window update immediately.',
         parameters: {
           type: 'object',
           properties: {

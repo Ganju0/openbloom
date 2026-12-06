@@ -3,19 +3,66 @@
  *
  * Persists chat history per session (character × mod) to
  * ~/.openroom/sessions/{charId}/{modId}/chat.json via dev-server API.
+ *
+ * Aligned with SillyTavern (per-message swipes, editable history, Author's Note,
+ * real chat branches) and Open WebUI (per-swipe modelId for future multi-model compare).
  */
 
 import type { ChatMessage } from './llmClient';
+
+export interface MessageStats {
+  modelId: string;
+  modelLabel?: string;
+  backend?: string;
+  completionMode?: 'chat' | 'text';
+  samplers?: Record<string, number | string>;
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  durationMs?: number;
+  generatedAt: number;
+}
+
+export interface MessageSwipeVariant {
+  content: string;
+  reasoning?: string;
+  modelId?: string;
+  stats?: MessageStats;
+  canvas?: { id?: string; title: string; html: string } | null;
+}
+
+export interface ReplayAction {
+  kind: 'canvas' | 'wallpaper' | 'open_app';
+  label: string;
+  canvas?: { id?: string; title: string; html: string };
+  wallpaperUrl?: string;
+  loop?: boolean;
+  appId?: number;
+}
 
 export interface DisplayMessage {
   id: string;
   role: 'user' | 'assistant' | 'tool';
   content: string;
   imageUrl?: string;
-  /** Model reasoning captured for this reply (shown behind a toggle). */
+  /** Model reasoning captured for this reply (shown behind an inline toggle). */
   reasoning?: string;
   /** Canvas attached to this assistant turn, reopenable from its bubble. */
   canvas?: { id?: string; title: string; html: string };
+  /** Repeatable actions captured during this turn (replay video, reopen canvas, open app). */
+  replayActions?: ReplayAction[];
+  /** Model ID that produced this reply (Open WebUI multi-model compare ready). */
+  modelId?: string;
+  /** Per-message generation telemetry (tokens, model, samplers, timing). */
+  stats?: MessageStats;
+  /** Author/persona name snapshot at send time (optional). */
+  authorName?: string;
+  /** Author/persona avatar URL snapshot at send time (optional). */
+  authorAvatar?: string;
+  /** SillyTavern-style per-message swipe variants (optional). */
+  swipes?: MessageSwipeVariant[];
+  /** Active index within `swipes`. */
+  swipeIndex?: number;
 }
 
 export interface ChatSwipe {
@@ -25,6 +72,10 @@ export interface ChatSwipe {
   contents: string[];
   /** Canvas payload for each alternative. */
   canvases?: Array<{ title: string; html: string } | null>;
+  /** Reasoning payload for each alternative. */
+  reasonings?: Array<string | undefined>;
+  /** Model ID that generated each alternative. */
+  modelIds?: Array<string | undefined>;
 }
 
 export interface ChatHistoryData {
@@ -34,6 +85,15 @@ export interface ChatHistoryData {
   chatHistory: ChatMessage[];
   suggestedReplies?: string[];
   swipe?: ChatSwipe;
+  /** SillyTavern-style Author's Note injected into conversation history at `authorsNoteDepth`. */
+  authorsNote?: string;
+  /** Depth from end of chat history (0 = after last message, default 4). */
+  authorsNoteDepth?: number;
+  /** Optional per-chat system prompt override (appended/replaces character instructions). */
+  systemPromptOverride?: string;
+  /** Optional branch lineage metadata. */
+  parentChatId?: string;
+  branchPointMessageId?: string;
 }
 
 /** Build session path segment from character and mod IDs */

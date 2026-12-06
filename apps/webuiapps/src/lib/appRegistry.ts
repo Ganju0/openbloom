@@ -44,6 +44,10 @@ interface AppStaticDef {
   color?: string;
   /** Default window size */
   defaultSize?: { width: number; height: number };
+  /** Hidden from the desktop unless explicitly enabled for a character. */
+  hiddenByDefault?: boolean;
+  /** Restricted to admin accounts in multi-user mode. */
+  adminOnly?: boolean;
 }
 
 const APP_STATIC_REGISTRY: AppStaticDef[] = [
@@ -147,6 +151,8 @@ const APP_STATIC_REGISTRY: AppStaticDef[] = [
     icon: 'Server',
     color: '#7c3aed',
     defaultSize: { width: 1100, height: 720 },
+    hiddenByDefault: true,
+    adminOnly: true,
   },
   {
     appId: 16,
@@ -167,6 +173,8 @@ const APP_STATIC_REGISTRY: AppStaticDef[] = [
     icon: 'Terminal',
     color: '#22c55e',
     defaultSize: { width: 900, height: 560 },
+    hiddenByDefault: true,
+    adminOnly: true,
   },
   {
     appId: 18,
@@ -197,6 +205,7 @@ const APP_STATIC_REGISTRY: AppStaticDef[] = [
     icon: 'Folder',
     color: '#38bdf8',
     defaultSize: { width: 920, height: 620 },
+    adminOnly: true,
   },
   {
     appId: 23,
@@ -207,6 +216,36 @@ const APP_STATIC_REGISTRY: AppStaticDef[] = [
     icon: 'Gamepad2',
     color: '#b8461e',
     defaultSize: { width: 960, height: 720 },
+  },
+  {
+    appId: 24,
+    appName: 'models',
+    route: '/models',
+    displayName: 'Models',
+    sourceDir: 'Models',
+    icon: 'Cpu',
+    color: '#38bdf8',
+    defaultSize: { width: 820, height: 680 },
+  },
+  {
+    appId: 25,
+    appName: 'chats',
+    route: '/chats',
+    displayName: 'Chats',
+    sourceDir: 'Chats',
+    icon: 'GitBranch',
+    color: '#a855f7',
+    defaultSize: { width: 920, height: 680 },
+  },
+  {
+    appId: 26,
+    appName: 'lorebooks',
+    route: '/lorebooks',
+    displayName: 'Lorebooks',
+    sourceDir: 'Lorebooks',
+    icon: 'BookMarked',
+    color: '#10b981',
+    defaultSize: { width: 880, height: 660 },
   },
   {
     appId: 17,
@@ -275,15 +314,39 @@ export function getDesktopApps(): Array<{
   displayName: string;
   icon: string;
   color: string;
+  hiddenByDefault?: boolean;
+  adminOnly?: boolean;
 }> {
-  return APP_STATIC_REGISTRY.filter(
-    (a) => a.appName !== 'os' && a.appName !== 'settings' && a.icon && a.color,
-  ).map((a) => ({
+  return APP_STATIC_REGISTRY.filter((a) => a.appName !== 'os' && a.icon && a.color).map((a) => ({
     appId: a.appId,
     displayName: a.displayName,
     icon: a.icon!,
     color: a.color!,
+    hiddenByDefault: a.hiddenByDefault,
+    adminOnly: a.adminOnly,
   }));
+}
+
+export function isAppHiddenByDefault(appId: number | string): boolean {
+  const id = Number(appId);
+  return !!APP_STATIC_REGISTRY.find((a) => a.appId === id)?.hiddenByDefault;
+}
+
+export function isAppAdminOnly(appId: number | string): boolean {
+  const id = Number(appId);
+  return !!APP_STATIC_REGISTRY.find((a) => a.appId === id)?.adminOnly;
+}
+
+export function isDesktopAppVisible(
+  appId: number | string,
+  character: { disabled_apps?: string[]; enabled_apps?: string[] },
+  isAdmin = true,
+): boolean {
+  const id = String(appId);
+  if (isAppAdminOnly(id) && !isAdmin) return false;
+  if (character.disabled_apps?.includes(id)) return false;
+  if (isAppHiddenByDefault(id)) return !!character.enabled_apps?.includes(id);
+  return true;
 }
 
 /** Source directory name to appName mapping, used for seedMeta */
