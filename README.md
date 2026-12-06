@@ -60,6 +60,33 @@ isolated folders and 500 MB default guest storage quota; pass `--no-build` to sk
 support `PORT`, `OPENROOM_DATA_DIR`, and `OPENROOM_GUEST_QUOTA_MB` overrides, and force the correct
 `NODE_ENV`. Use them rather than a bare `pnpm dev` if you rely on the `/api` middleware.
 
+## Containers
+
+Build and run the compiled app in one container:
+
+```bash
+cp .env.example .env          # optional, defaults work as-is
+docker compose up -d --build
+# or
+podman-compose -f podman-compose.yml up -d --build
+```
+
+Open <http://localhost:3000>. The image runs `vite preview` from the repo, so `/api/*` middleware
+works exactly as in `start.sh`; the build stage compiles the frontend, the runtime stage adds
+`ffmpeg` for the media tools.
+
+- Data lives in the `openbloom-data` volume mounted at `/data` (`OPENROOM_DATA_DIR`). Back it up
+  with `docker run --rm -v openbloom-data:/data -v "$PWD":/out alpine tar czf /out/openbloom-data.tgz -C /data .`
+- Live2D models: drop model folders into `./live2d` (one directory per model, directory name becomes
+  the model id) or point `OPENROOM_LIVE2D_HOST_DIR` elsewhere. The directory is mounted read-only.
+- llama-swap: put `config.yaml` in `./llama-swap` (or set `LLAMA_SWAP_CONFIG_DIR`) so the Backend
+  page can read and edit model params.
+- Backends on the host: Docker reaches them at `host.docker.internal`; the podman file defaults to
+  `host.containers.internal`. Set `LLAMA_SWAP_URL` / `COMFY_URL` in `.env` if they listen elsewhere.
+- Podman runs rootless with `userns_mode: keep-id` and `:Z` on bind mounts, so the container keeps
+  your UID and SELinux hosts are labelled correctly.
+- Terminal access stays off unless `OPENROOM_TERMINAL_ENABLED=1` is set in `.env`.
+
 ## Backends
 
 Select the provider in **Settings → Global settings**; use the refresh button next to the model
@@ -96,6 +123,7 @@ explicit value in **Request Params** if a backend needs one.
 | `OPENROOM_TERMINAL_ALLOW_REMOTE` | off                     | Set to `1` to allow non-loopback admin terminal clients                                             |
 | `OPENROOM_TERMINAL_ALLOWED_IPS`  | empty                   | Comma-separated IPs/CIDRs allowed to use the remote terminal                                        |
 | `OPENROOM_TERMINAL_CWD`          | `$HOME`                 | Starting directory for new terminal sessions                                                        |
+| `OPENROOM_LIVE2D_DIR`            | unset                   | Extra directory scanned for Live2D models (one subdirectory per model)                              |
 
 Put overrides in `.env.local` at the repo root; the launchers and the auth/terminal servers read it.
 

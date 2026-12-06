@@ -1,0 +1,47 @@
+services:
+  openbloom:
+    build:
+      context: .
+    image: openbloom:latest
+    container_name: openbloom
+    restart: unless-stopped
+    userns_mode: keep-id
+    ports:
+      - "${OPENBLOOM_PORT:-3000}:3000"
+    environment:
+      OPENROOM_DATA_DIR: /data
+      LLAMA_SWAP_URL: ${LLAMA_SWAP_URL:-http://host.containers.internal:8888}
+      COMFY_URL: ${COMFY_URL:-http://host.containers.internal:8188}
+      LLAMA_SWAP_CONFIG: ${LLAMA_SWAP_CONFIG:-/config/config.yaml}
+      OPENROOM_LIVE2D_DIR: /live2d
+      OPENROOM_GUEST_QUOTA_MB: ${OPENROOM_GUEST_QUOTA_MB:-500}
+      OPENROOM_AUTH_PASSWORD: ${OPENROOM_AUTH_PASSWORD:-}
+      OPENROOM_TERMINAL_ENABLED: ${OPENROOM_TERMINAL_ENABLED:-0}
+      OPENROOM_TERMINAL_ALLOW_REMOTE: ${OPENROOM_TERMINAL_ALLOW_REMOTE:-0}
+      OPENROOM_TERMINAL_ALLOWED_IPS: ${OPENROOM_TERMINAL_ALLOWED_IPS:-}
+    volumes:
+      - openbloom-data:/data
+      - ${OPENROOM_LIVE2D_HOST_DIR:-./live2d}:/live2d:ro,Z
+      - ${LLAMA_SWAP_CONFIG_DIR:-./llama-swap}:/config:ro,Z
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/api/auth/status').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  test:
+    profiles: ["test"]
+    build:
+      context: .
+      dockerfile: apps/webuiapps/Dockerfile.test
+    environment:
+      CI: "1"
+    command: ["pnpm", "--filter", "@openroom/webuiapps", "test"]
+
+volumes:
+  openbloom-data:

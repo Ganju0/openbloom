@@ -108,3 +108,7 @@ trash/
 
 # Files app workspace
 files/
+
+# Container bind mounts (see docker-compose.yml / podman-compose.yml)
+live2d/
+llama-swap/
