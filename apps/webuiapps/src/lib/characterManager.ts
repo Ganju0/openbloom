@@ -263,7 +263,7 @@ export const DEFAULT_COLLECTION: CharacterCollection = {
   defaultsVersion: 9,
 };
 
-const DEFAULTS_VERSION = 9;
+const DEFAULTS_VERSION = 10;
 
 /**
  * Add bundled defaults that were introduced after a collection was created and
@@ -347,6 +347,15 @@ export function migrateDefaultCharacters(collection: CharacterCollection): Chara
     items.audrey = {
       ...items.audrey,
       desktop_instructions: DEFAULT_AUDREY.desktop_instructions,
+    };
+  }
+
+  // v10: update Sakura with full awareness of OpenBloom features, apps, icons, and controls.
+  if (version < 10 && items.sakura && items.sakura !== DEFAULT_SAKURA) {
+    items.sakura = {
+      ...items.sakura,
+      character_desc: DEFAULT_SAKURA.character_desc,
+      desktop_instructions: DEFAULT_SAKURA.desktop_instructions,
     };
   }
 

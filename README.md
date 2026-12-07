@@ -37,24 +37,50 @@ hosted API.
 
 ## Quick start
 
-Prerequisites: Node.js 18+ and pnpm 9+.
+### 1. Prerequisites
+
+- **Node.js 18+** (Node 20 or 22 recommended)
+- **pnpm 9+** — if you don't have `pnpm` installed yet:
+  ```bash
+  corepack enable
+  corepack prepare pnpm@9.0.0 --activate
+  # or: npm install -g pnpm@9
+  ```
+
+### 2. Clone and install
 
 ```bash
 git clone https://github.com/Ganju0/openbloom.git
 cd openbloom
-pnpm install
-./dev.sh            # solo / live-editing mode (default, single-user on :3000)
+COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm install --frozen-lockfile
 ```
 
-Open <http://localhost:3000>. On the first run, create the password from the host machine, then open
-**Settings** and point the LLM provider at your backend.
+> **Note for scripts / AI agents:** A fresh install takes **~20–60 seconds**. Do not pipe `pnpm install` into `tail` without `COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=true` — otherwise Corepack can pause on an invisible `[Y/n]` download prompt and look hung.
+>
+> For non-interactive environments (or to skip git hooks):
+> ```bash
+> COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=true pnpm install --frozen-lockfile --ignore-scripts --reporter=append-only
+> ```
 
-Hosting / multi-user mode (compiled bundle, fast on mobile, unlocks guest accounts with per-user
-isolated folders and 500 MB default guest storage quota; pass `--no-build` to skip rebuilding):
+### 3. Run OpenBloom
+
+**Development / solo mode** (live-reloading, single-user on `:3000`):
+
+```bash
+./dev.sh
+```
+
+**Production / hosting mode** (compiled bundle, fast on mobile, unlocks multi-user guest accounts with isolated folders and 500 MB default guest quota; pass `--no-build` to skip rebuilding):
 
 ```bash
 ./start.sh
 ```
+
+### 4. First-run setup
+
+1. Open <http://localhost:3000> from the host machine and create your admin password.
+2. Open the **Models** app (or **Settings**), add your LLM backend base URL (e.g. `http://127.0.0.1:8888` for llama-swap or `http://127.0.0.1:8080` for llama.cpp), and pick a model.
+3. Open **Characters** to pick or import a SillyTavern character card and start chatting.
 
 `dev.sh` (alias `run.sh`) and `start.sh` (alias `run-prod.sh`) load `.env.local` when present,
 support `PORT`, `OPENROOM_DATA_DIR`, and `OPENROOM_GUEST_QUOTA_MB` overrides, and force the correct
