@@ -1,0 +1,58 @@
+name: container
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - "docker-compose.yml"
+      - "podman-compose.yml"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "apps/**"
+      - "packages/**"
+      - ".github/workflows/container.yml"
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux/amd64
+          - runner: ubuntu-24.04-arm
+            platform: linux/arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image (${{ matrix.platform }})
+        run: docker build -t openbloom:ci .
+
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          docker run -d --name openbloom -p 3000:3000 -e OPENROOM_DATA_DIR=/data openbloom:ci
+          ok=0
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3000/api/auth/status >/dev/null; then ok=1; break; fi
+            sleep 2
+          done
+          docker logs openbloom || true
+          test "$ok" = 1
+          curl -fsS -o /dev/null http://127.0.0.1:3000/login
+          docker exec openbloom sh -c 'touch /data/probe'
+
+      - name: Dump logs
+        if: failure()
+        run: docker logs openbloom || true
+
+      - name: Stop container
+        if: always()
+        run: docker rm -f openbloom || true
