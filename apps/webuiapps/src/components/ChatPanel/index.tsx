@@ -114,6 +114,7 @@ import {
 import {
   MODELS_REGISTRY_CHANGED_EVENT,
   discoverAllModels,
+  fetchLoadedModelIds,
   loadModelsRegistry,
   loadModelsRegistrySync,
   resolveActiveModel,
@@ -862,6 +863,7 @@ const ChatPanel: React.FC<{
   } | null>(null);
   const [quickDiscovered, setQuickDiscovered] = useState<DiscoveredModelEntry[]>([]);
   const [quickModels, setQuickModels] = useState<string[]>([]);
+  const [loadedModelIds, setLoadedModelIds] = useState<Set<string>>(() => new Set());
   const [quickModelsLoading, setQuickModelsLoading] = useState(false);
   const [quickModelsError, setQuickModelsError] = useState<string | null>(null);
   const [guidedModal, setGuidedModal] = useState<{
@@ -1321,6 +1323,16 @@ const ChatPanel: React.FC<{
       el.scrollTop = el.scrollHeight;
     }
   }, [messages, loading, streamingText, streamingReasoning, videoProgress]);
+
+  // Keep chat anchored to the latest message whenever chat opens/expands or mode/chat switches
+  useEffect(() => {
+    if (!visible || mobileCollapsed) return;
+    const raf = window.requestAnimationFrame(() => {
+      const el = messagesContainerRef.current;
+      if (el) el.scrollTop = el.scrollHeight;
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [visible, mobileCollapsed, immersion, activeChatId]);
 
   const handleExportChat = useCallback(() => {
     try {
@@ -2665,6 +2677,7 @@ const ChatPanel: React.FC<{
           });
         }
         const enabledConns = modelsRegistry.connections.filter((c) => c.enabled);
+        void fetchLoadedModelIds().then(setLoadedModelIds);
         if (enabledConns.length > 0) {
           setQuickModelsLoading(true);
           setQuickModelsError(null);
@@ -3412,21 +3425,12 @@ ${postHistory}`,
       chatId,
       characterId: char.id,
       fullMessages,
-      tools: resolvedModel?.completionMode === 'text' ? [] : tools,
+      tools,
       config: effectiveCfg,
       imageGenConfig: igCfg,
       disableThinking: !modelThinkingRef.current,
       requestOverrides:
         Object.keys(mergedRequestOverrides).length > 0 ? mergedRequestOverrides : undefined,
-      ...(resolvedModel?.completionMode === 'text' && resolvedModel.instructTemplate
-        ? {
-            textCompletion: {
-              enabled: true,
-              template: resolvedModel.instructTemplate,
-              stopStrings: resolvedModel.stopStrings,
-            },
-          }
-        : {}),
       maxIterations: chatModeMaxIterations(chatModeRef.current),
       baseImageUrl: char.character_meta_info?.base_image_url,
       commitToChat: !!chatId,
@@ -3666,7 +3670,9 @@ ${postHistory}`,
   const lastAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
   const lastHistoryAssistant = chatHistory.map((m) => m.role).lastIndexOf('assistant');
   const chatTransparency = Math.max(0, Math.min(100, character.chat_transparency ?? 0));
-  const chatScrim = (1 - chatTransparency / 100) * 0.94;
+  const chatScrim = 1 - chatTransparency / 100;
+  const chatScrimMid = chatTransparency === 0 ? 1 : chatScrim * 0.92;
+  const chatScrimTop = chatTransparency === 0 ? 1 : chatScrim * 0.78;
   const bubbleOpacity = Math.max(0, Math.min(100, character.bubble_opacity ?? 100));
   const bubbleBlur = Math.max(0, Math.min(30, character.bubble_blur ?? 0));
   const immersionBubbleOpacity = Math.max(
@@ -3758,7 +3764,15 @@ ${postHistory}`,
       </div>
     ) : null;
 
-  if (!visible) return <>{canvasNode}</>;
+  const hasOpenChatModal = !!(
+    editingMessageId ||
+    showPromptsModal ||
+    guidedModal ||
+    showChatSettings ||
+    showChatList ||
+    showModelSwitcher
+  );
+  if (!visible && !hasOpenChatModal) return <>{canvasNode}</>;
 
   const activeResolvedModel = resolveActiveModel(modelsRegistry, config);
   const activeModelLabel = activeResolvedModel?.displayName || config?.model?.trim() || 'No model';
@@ -3906,8 +3920,8 @@ ${postHistory}`,
                           }
               : desktopPanelStyle),
             '--chat-scrim': String(isMobileImmersion ? 0 : chatScrim),
-            '--chat-scrim-mid': String(isMobileImmersion ? 0 : chatScrim * 0.8),
-            '--chat-scrim-top': String(isMobileImmersion ? 0 : chatScrim * 0.4),
+            '--chat-scrim-mid': String(isMobileImmersion ? 0 : chatScrimMid),
+            '--chat-scrim-top': String(isMobileImmersion ? 0 : chatScrimTop),
             '--chat-blur': `${isMobileImmersion ? 0 : Math.max(0, Math.min(20, character.chat_blur ?? 10))}px`,
             '--bubble-opacity': `${isMobileImmersion ? immersionBubbleOpacity : effectiveBubbleOpacity}%`,
             '--bubble-blur': `${isMobileImmersion ? immersionBubbleBlur : bubbleBlur}px`,
@@ -4076,7 +4090,32 @@ ${postHistory}`,
 
           <div
             ref={messagesContainerRef}
-            className={`${styles.messages} ${isMobileImmersion ? styles.immersionMessages : ''}`}
+            className={`${styles.messages} ${
+              isMobileImmersion ? styles.immersionMessages : styles.stMessages
+            }`}
+            onScroll={
+              isMobileImmersion
+                ? (e) => {
+                    const box = e.currentTarget;
+                    const topEdge = box.getBoundingClientRect().top;
+                    const fadeBand = 34;
+                    for (const child of Array.from(box.children)) {
+                      if (!(child instanceof HTMLElement)) continue;
+                      const rect = child.getBoundingClientRect();
+                      const overlap = topEdge + fadeBand - rect.top;
+                      if (overlap <= 0) {
+                        child.style.opacity = '';
+                      } else {
+                        const visibleRatio = Math.max(
+                          0.08,
+                          Math.min(1, (rect.bottom - topEdge) / Math.max(24, fadeBand + 18)),
+                        );
+                        child.style.opacity = String(visibleRatio);
+                      }
+                    }
+                  }
+                : undefined
+            }
             data-testid="chat-messages"
           >
             {messages.length === 0 && (
@@ -4103,6 +4142,10 @@ ${postHistory}`,
                 isLastAssistant && swipeState && swipeState.historyIndex === lastHistoryAssistant;
               const swipeTotal = hasActiveSwipe ? swipeState.contents.length : 1;
               const swipeCurrent = hasActiveSwipe ? swipeState.index + 1 : 1;
+              const msgApproxTok =
+                msg.stats?.completionTokens ??
+                Math.max(1, Math.round((msg.content?.length || 0) / 4));
+              const speakerNum = messages.slice(0, idx + 1).filter((m) => m.role !== 'tool').length;
 
               if (msg.role === 'tool') {
                 return (
@@ -4112,6 +4155,238 @@ ${postHistory}`,
                     className={`${styles.message} ${styles.toolInfo}`}
                   >
                     {msg.content}
+                  </div>
+                );
+              }
+
+              // Non-Immersion Mode: SillyTavern-style full-width spacious card layout
+              if (!isMobileImmersion) {
+                const authorLabel =
+                  msg.role === 'assistant'
+                    ? character.character_name
+                    : msg.authorName || activePersona?.name || 'You';
+                const avatarSrc =
+                  msg.role === 'assistant'
+                    ? characterAvatarUrl
+                    : msg.authorAvatar || activePersona?.avatarUrl;
+                const avatarInitial =
+                  msg.role === 'assistant'
+                    ? characterInitial
+                    : authorLabel.slice(0, 1).toUpperCase();
+
+                return (
+                  <div
+                    key={msg.id}
+                    data-testid="chat-message"
+                    className={`${styles.stCard} ${
+                      msg.role === 'user' ? styles.stCardUser : styles.stCardAssistant
+                    }`}
+                    onPointerDown={(e) => {
+                      if (!isLastAssistant || loading) return;
+                      bubbleSwipeRef.current = {
+                        msgId: msg.id,
+                        startX: e.clientX,
+                        startY: e.clientY,
+                      };
+                    }}
+                    onPointerUp={(e) => {
+                      const sw = bubbleSwipeRef.current;
+                      bubbleSwipeRef.current = null;
+                      if (!sw || sw.msgId !== msg.id || !isLastAssistant || loading) return;
+                      const dx = e.clientX - sw.startX;
+                      const dy = e.clientY - sw.startY;
+                      if (Math.abs(dx) < 54 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+                      if (dx < 0) {
+                        if (hasActiveSwipe && swipeState.index < swipeState.contents.length - 1) {
+                          handleSwipe(1);
+                        } else {
+                          void handleRegenerate(msg);
+                        }
+                      } else if (dx > 0 && hasActiveSwipe && swipeState.index > 0) {
+                        handleSwipe(-1);
+                      }
+                    }}
+                    onPointerCancel={() => {
+                      bubbleSwipeRef.current = null;
+                    }}
+                  >
+                    <div className={styles.stAvatarRail}>
+                      {avatarSrc ? (
+                        <img
+                          src={avatarSrc}
+                          alt={authorLabel}
+                          className={styles.stAvatar}
+                          data-testid={
+                            msg.role === 'assistant' ? 'assistant-avatar' : 'user-avatar'
+                          }
+                        />
+                      ) : (
+                        <div
+                          className={`${styles.stAvatarFallback} ${
+                            msg.role === 'user' ? styles.userAvatarFallback : ''
+                          }`}
+                          data-testid={
+                            msg.role === 'assistant' ? 'assistant-avatar' : 'user-avatar'
+                          }
+                        >
+                          {avatarInitial}
+                        </div>
+                      )}
+                      <span className={styles.stMetaTag}>#{speakerNum}</span>
+                      <span className={styles.stMetaTag}>{msgApproxTok}t</span>
+                    </div>
+
+                    <div className={styles.stBodyCol}>
+                      <div className={styles.stHeaderRow}>
+                        <span className={styles.stAuthor} data-testid="bubble-author">
+                          {authorLabel}
+                        </span>
+                        {!loading && isLastAssistant && (
+                          <div
+                            className={styles.bubbleSwipeBadge}
+                            data-testid="swipe-row"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              className={styles.swipeArrowBtn}
+                              onClick={() => handleSwipe(-1)}
+                              disabled={!hasActiveSwipe || swipeState.index === 0}
+                              title="Previous swipe"
+                              data-testid="swipe-prev"
+                            >
+                              ‹
+                            </button>
+                            <span
+                              className={styles.swipeCounterText}
+                              title="Swipe left or click › to generate a new reply"
+                              data-testid="swipe-counter"
+                            >
+                              {swipeCurrent}/{swipeTotal}
+                            </span>
+                            <button
+                              type="button"
+                              className={styles.swipeArrowBtn}
+                              onClick={() => {
+                                if (
+                                  hasActiveSwipe &&
+                                  swipeState.index < swipeState.contents.length - 1
+                                ) {
+                                  handleSwipe(1);
+                                } else {
+                                  void handleRegenerate(msg);
+                                }
+                              }}
+                              title={
+                                hasActiveSwipe && swipeState.index < swipeState.contents.length - 1
+                                  ? 'Next swipe'
+                                  : 'Generate new swipe'
+                              }
+                              data-testid="swipe-next"
+                            >
+                              ›
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {!loading && (
+                        <div
+                          className={styles.stActionRow}
+                          data-testid="bubble-action-strip"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            className={styles.stActionBtn}
+                            onClick={() => startEditMessage(msg)}
+                            title="Edit message"
+                            data-testid="message-edit"
+                          >
+                            <Pencil size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.stActionBtn}
+                            onClick={() => handleCopyMessage(msg)}
+                            title="Copy"
+                            data-testid="message-copy"
+                          >
+                            {copiedMessageId === msg.id ? <Check size={12} /> : <Copy size={12} />}
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.stActionBtn}
+                            onClick={() => void handleBranchFromMessage(msg)}
+                            title="Branch from here"
+                            data-testid="message-branch"
+                          >
+                            <GitBranch size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.stActionBtn}
+                            onClick={() => handleDeleteMessage(msg)}
+                            title="Delete"
+                            data-testid="message-delete"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                          {isLastAssistant && (
+                            <button
+                              type="button"
+                              className={styles.stActionBtn}
+                              onClick={() => void handleContinue()}
+                              title="Continue"
+                              data-testid="continue-btn"
+                            >
+                              <ArrowRightToLine size={12} />
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {msg.role === 'assistant' && msg.reasoning && (
+                        <div className={styles.inlineThinking}>
+                          <button
+                            type="button"
+                            className={styles.inlineThinkingToggle}
+                            onClick={() => toggleThinkingBlock(msg.id)}
+                            data-testid="thinking-block-toggle"
+                          >
+                            <Brain size={11} />
+                            <span>Thinking</span>
+                            {expandedThinkingIds[msg.id] ? (
+                              <ChevronDown size={11} />
+                            ) : (
+                              <ChevronRight size={11} />
+                            )}
+                          </button>
+                          {expandedThinkingIds[msg.id] && (
+                            <pre className={styles.inlineThinkingBody}>{msg.reasoning}</pre>
+                          )}
+                        </div>
+                      )}
+
+                      <div className={styles.stMessageText}>
+                        {msg.role === 'assistant' ? renderMessageContent(msg.content) : msg.content}
+                      </div>
+
+                      {msg.imageUrl && (
+                        <img src={msg.imageUrl} alt="Generated" className={styles.messageImage} />
+                      )}
+                      {msg.role === 'assistant' &&
+                        ((msg.toolCalls && msg.toolCalls.length > 0) ||
+                          (msg.replayActions && msg.replayActions.length > 0) ||
+                          msg.canvas) && (
+                          <ActionsTaken
+                            calls={msg.toolCalls}
+                            replayActions={msg.replayActions}
+                            canvas={msg.canvas}
+                            onReplay={handleReplayAction}
+                          />
+                        )}
+                    </div>
                   </div>
                 );
               }
@@ -4774,9 +5049,27 @@ ${postHistory}`,
                           onClick={() => handleSelectCustomModel(cm)}
                           data-testid={`quick-custom-model-${cm.id}`}
                         >
-                          <span>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <span
+                              style={{
+                                width: 7,
+                                height: 7,
+                                borderRadius: '50%',
+                                flexShrink: 0,
+                                background: loadedModelIds.has(cm.baseModelId)
+                                  ? '#22c55e'
+                                  : 'rgba(148, 163, 184, 0.35)',
+                                boxShadow: loadedModelIds.has(cm.baseModelId)
+                                  ? '0 0 6px rgba(34, 197, 94, 0.7)'
+                                  : 'none',
+                              }}
+                              title={
+                                loadedModelIds.has(cm.baseModelId)
+                                  ? 'Loaded in VRAM'
+                                  : 'Not currently loaded'
+                              }
+                            />
                             ★ {cm.name}
-                            {cm.completionMode === 'text' ? ' [Text]' : ''}
                           </span>
                           {isActive && <Check size={13} />}
                         </button>
@@ -4829,9 +5122,32 @@ ${postHistory}`,
                               onClick={() => handleSelectQuickModel(entry.modelId, entry)}
                               data-testid={`quick-model-${entry.modelId}`}
                             >
-                              <span>
-                                {entry.modelId}{' '}
-                                <small style={{ opacity: 0.55 }}>({entry.connectionName})</small>
+                              <span
+                                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                              >
+                                <span
+                                  style={{
+                                    width: 7,
+                                    height: 7,
+                                    borderRadius: '50%',
+                                    flexShrink: 0,
+                                    background: loadedModelIds.has(entry.modelId)
+                                      ? '#22c55e'
+                                      : 'rgba(148, 163, 184, 0.35)',
+                                    boxShadow: loadedModelIds.has(entry.modelId)
+                                      ? '0 0 6px rgba(34, 197, 94, 0.7)'
+                                      : 'none',
+                                  }}
+                                  title={
+                                    loadedModelIds.has(entry.modelId)
+                                      ? 'Loaded in VRAM'
+                                      : 'Not currently loaded'
+                                  }
+                                />
+                                <span>
+                                  {entry.modelId}{' '}
+                                  <small style={{ opacity: 0.55 }}>({entry.connectionName})</small>
+                                </span>
                               </span>
                               {isActive && <Check size={13} />}
                             </button>
@@ -5256,7 +5572,7 @@ ${postHistory}`,
             setShowChatSettings(false);
             openWindow(25);
           }}
-          immersionTop={isMobileImmersion}
+          immersionTop={isMobile}
           onSaveGlobal={(c, igc) => {
             setConfig(c);
             setImageGenConfig(igc);
@@ -5351,6 +5667,13 @@ const ChatSettingsModal: React.FC<{
   const [tab, setTab] = useState<'samplers' | 'appearance' | 'apps' | 'fonts' | 'global'>(
     embedded ? 'apps' : 'appearance',
   );
+  const [showIcons, setShowIcons] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('openroom-show-desktop-icons') !== '0';
+    } catch {
+      return true;
+    }
+  });
   const [bgTransparency, setBgTransparency] = useState(character.chat_transparency ?? 0);
   const [bgBlur, setBgBlur] = useState(character.chat_blur ?? 10);
   const [uiFont, setUiFont] = useState<UiFontSettings>(() => loadUiFontSettings());
@@ -5664,6 +5987,26 @@ const ChatSettingsModal: React.FC<{
 
       {tab === 'appearance' && (
         <div className={styles.appearanceScrollBody} data-testid="appearance-scroll-body">
+          <label className={styles.settingsCheck}>
+            <input
+              type="checkbox"
+              checked={showIcons}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setShowIcons(next);
+                try {
+                  localStorage.setItem('openroom-show-desktop-icons', next ? '1' : '0');
+                } catch {
+                  // ignore
+                }
+                window.dispatchEvent(
+                  new CustomEvent('openroom-desktop-icons-changed', { detail: { show: next } }),
+                );
+              }}
+              data-testid="toggle-desktop-icons"
+            />
+            Show desktop app icons
+          </label>
           {immersionTop && (
             <>
               <div className={styles.field}>

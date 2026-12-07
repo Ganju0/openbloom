@@ -343,11 +343,23 @@ const Shell: React.FC = () => {
     }
   }, [mobileChatCollapsed]);
 
-  // Allow ChatPanel's Appearance gear to pop open the top-of-screen glass pane in Immersion Mode
+  const [showDesktopIcons, setShowDesktopIcons] = useState<boolean>(() =>
+    loadBoolStorage('openroom-show-desktop-icons', true),
+  );
   useEffect(() => {
-    const handler = () => setShowImmersionAppearance((v) => !v);
-    window.addEventListener('openroom-open-immersion-appearance', handler);
-    return () => window.removeEventListener('openroom-open-immersion-appearance', handler);
+    try {
+      localStorage.setItem('openroom-show-desktop-icons', showDesktopIcons ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [showDesktopIcons]);
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const next = (e as CustomEvent<{ show?: boolean }>).detail?.show;
+      if (typeof next === 'boolean') setShowDesktopIcons(next);
+    };
+    window.addEventListener('openroom-desktop-icons-changed', handler);
+    return () => window.removeEventListener('openroom-desktop-icons-changed', handler);
   }, []);
 
   // Restore open non-minimized app windows once on initial boot.
@@ -696,6 +708,13 @@ const Shell: React.FC = () => {
       if (shrunk) {
         wasShrunk = true;
         setMobileKeyboardOpen(true);
+        const ae = document.activeElement;
+        if (
+          ae instanceof HTMLElement &&
+          ae.closest('[data-testid="chat-panel"], [data-chat-modal="true"]')
+        ) {
+          setMobileChatKeyboard(true);
+        }
       } else if (wasShrunk && h >= baselineHeight - 60) {
         wasShrunk = false;
         setMobileKeyboardOpen(false);
@@ -1221,14 +1240,14 @@ const Shell: React.FC = () => {
 
       {/* Desktop with app icons */}
       <div
-        className={`${styles.desktop} ${!isMobile && immersion ? styles.immersion : ''}`}
+        className={`${styles.desktop} ${!showDesktopIcons || (!isMobile && immersion) ? styles.immersion : ''}`}
         data-testid="desktop"
         onPointerDown={handleDesktopPointerDown}
         onPointerMove={handleDesktopPointerMove}
         onPointerUp={handleDesktopPointerUp}
         onPointerCancel={handleDesktopPointerUp}
       >
-        {isMobile && !immersion && (
+        {isMobile && !immersion && showDesktopIcons && (
           <div className={styles.mobileBottomAppsPane} data-testid="mobile-apps-pane">
             <div className={styles.iconGrid}>
               {desktopApps.map((app) => (
@@ -1250,7 +1269,10 @@ const Shell: React.FC = () => {
                 >
                   <div
                     className={styles.iconCircle}
-                    style={{ background: `${app.color}22`, borderColor: `${app.color}44` }}
+                    style={{
+                      background: `linear-gradient(180deg, ${app.color}2a 0%, rgba(10, 12, 18, 0.78) 100%), rgba(10, 12, 18, 0.72)`,
+                      borderColor: `${app.color}55`,
+                    }}
                   >
                     <app.IconComp size={24} color={app.color} />
                   </div>
@@ -1265,7 +1287,11 @@ const Shell: React.FC = () => {
               >
                 <div
                   className={styles.iconCircle}
-                  style={{ background: '#f59e0b22', borderColor: '#f59e0b44' }}
+                  style={{
+                    background:
+                      'linear-gradient(180deg, #f59e0b2a 0%, rgba(10, 12, 18, 0.78) 100%), rgba(10, 12, 18, 0.72)',
+                    borderColor: '#f59e0b55',
+                  }}
                 >
                   <Upload size={24} color="#f59e0b" />
                 </div>
@@ -1287,7 +1313,7 @@ const Shell: React.FC = () => {
           </div>
         )}
 
-        {!isMobile && (
+        {!isMobile && showDesktopIcons && (
           <div className={styles.iconGrid}>
             {desktopApps.map((app) => (
               <button
@@ -1308,7 +1334,10 @@ const Shell: React.FC = () => {
               >
                 <div
                   className={styles.iconCircle}
-                  style={{ background: `${app.color}22`, borderColor: `${app.color}44` }}
+                  style={{
+                    background: `linear-gradient(180deg, ${app.color}2a 0%, rgba(10, 12, 18, 0.78) 100%), rgba(10, 12, 18, 0.72)`,
+                    borderColor: `${app.color}55`,
+                  }}
                 >
                   <app.IconComp size={24} color={app.color} />
                 </div>
@@ -1323,7 +1352,11 @@ const Shell: React.FC = () => {
             >
               <div
                 className={styles.iconCircle}
-                style={{ background: '#f59e0b22', borderColor: '#f59e0b44' }}
+                style={{
+                  background:
+                    'linear-gradient(180deg, #f59e0b2a 0%, rgba(10, 12, 18, 0.78) 100%), rgba(10, 12, 18, 0.72)',
+                  borderColor: '#f59e0b55',
+                }}
               >
                 <Upload size={24} color="#f59e0b" />
               </div>
@@ -1925,7 +1958,10 @@ const Shell: React.FC = () => {
                     >
                       <div
                         className={styles.recentsAppCircle}
-                        style={{ background: `${app.color}22`, borderColor: `${app.color}44` }}
+                        style={{
+                          background: `linear-gradient(180deg, ${app.color}2a 0%, rgba(10, 12, 18, 0.78) 100%), rgba(10, 12, 18, 0.72)`,
+                          borderColor: `${app.color}55`,
+                        }}
                       >
                         <app.IconComp size={18} color={app.color} />
                       </div>

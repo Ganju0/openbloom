@@ -13,11 +13,11 @@ import {
   Sliders,
 } from 'lucide-react';
 import {
-  INSTRUCT_TEMPLATES,
   MODELS_REGISTRY_CHANGED_EVENT,
   backendToProvider,
   discoverAllModels,
   discoverModelsForConnection,
+  fetchLoadedModelIds,
   getSamplersForBackend,
   loadModelsRegistry,
   loadModelsRegistrySync,
@@ -53,6 +53,7 @@ const ModelsApp: React.FC = () => {
   const [tab, setTab] = useState<'models' | 'connections'>('models');
   const [search, setSearch] = useState('');
   const [discovered, setDiscovered] = useState<DiscoveredModelEntry[]>([]);
+  const [loadedModels, setLoadedModels] = useState<Set<string>>(() => new Set());
   const [discoveryErrors, setDiscoveryErrors] = useState<Record<string, string>>({});
   const [loadingDiscovery, setLoadingDiscovery] = useState(false);
 
@@ -63,7 +64,6 @@ const ModelsApp: React.FC = () => {
   // Custom model editor state
   const [editingCustom, setEditingCustom] = useState<CustomModelPreset | null>(null);
   const [samplerDraft, setSamplerDraft] = useState<Record<string, string>>({});
-  const [stopStringsDraft, setStopStringsDraft] = useState('');
 
   const persist = useCallback((next: ModelsRegistryData) => {
     setRegistry(next);
@@ -83,9 +83,13 @@ const ModelsApp: React.FC = () => {
     }
     setLoadingDiscovery(true);
     try {
-      const { models, errors } = await discoverAllModels(conns);
+      const [{ models, errors }, loaded] = await Promise.all([
+        discoverAllModels(conns),
+        fetchLoadedModelIds(),
+      ]);
       setDiscovered(models);
       setDiscoveryErrors(errors);
+      setLoadedModels(loaded);
     } finally {
       setLoadingDiscovery(false);
     }
@@ -147,17 +151,15 @@ const ModelsApp: React.FC = () => {
     };
     setEditingCustom(preset);
     setSamplerDraft({ temperature: '0.8' });
-    setStopStringsDraft('');
   };
 
   const openEditCustom = (preset: CustomModelPreset) => {
-    setEditingCustom({ ...preset, samplers: { ...preset.samplers } });
+    setEditingCustom({ ...preset, completionMode: 'chat', samplers: { ...preset.samplers } });
     const draft: Record<string, string> = {};
     for (const [k, v] of Object.entries(preset.samplers || {})) {
       draft[k] = String(v);
     }
     setSamplerDraft(draft);
-    setStopStringsDraft((preset.stopStrings || []).join('\n'));
   };
 
   const handleCloneCustom = (preset: CustomModelPreset) => {
@@ -196,16 +198,13 @@ const ModelsApp: React.FC = () => {
       const num = Number(trimmed);
       samplers[k] = Number.isFinite(num) ? num : trimmed;
     }
-    const stopStrings = stopStringsDraft
-      .split(/\r?\n/)
-      .map((s) => s.trim())
-      .filter(Boolean);
     const saved: CustomModelPreset = {
       ...editingCustom,
       name: editingCustom.name.trim(),
       baseModelId: editingCustom.baseModelId.trim(),
+      completionMode: 'chat',
       samplers,
-      stopStrings,
+      stopStrings: [],
       updatedAt: Date.now(),
     };
     const exists = registry.customModels.some((m) => m.id === saved.id);
@@ -401,61 +400,6 @@ const ModelsApp: React.FC = () => {
 
           <div className={styles.sectionCard}>
             <div className={styles.sectionHeader}>
-              <span>Completion Mode</span>
-              <div className={styles.segmented}>
-                <button
-                  type="button"
-                  className={editingCustom.completionMode === 'chat' ? styles.segActive : ''}
-                  onClick={() => setEditingCustom({ ...editingCustom, completionMode: 'chat' })}
-                  data-testid="mode-chat"
-                >
-                  Chat Completions
-                </button>
-                <button
-                  type="button"
-                  className={editingCustom.completionMode === 'text' ? styles.segActive : ''}
-                  onClick={() => setEditingCustom({ ...editingCustom, completionMode: 'text' })}
-                  data-testid="mode-text"
-                >
-                  Text Completion (SillyTavern)
-                </button>
-              </div>
-            </div>
-            {editingCustom.completionMode === 'text' && (
-              <div className={styles.formGrid} style={{ marginTop: 10 }}>
-                <label className={styles.field}>
-                  <span>Instruct Template</span>
-                  <select
-                    className={styles.input}
-                    value={editingCustom.instructTemplateId || 'chatml'}
-                    onChange={(e) =>
-                      setEditingCustom({ ...editingCustom, instructTemplateId: e.target.value })
-                    }
-                    data-testid="custom-model-template"
-                  >
-                    {INSTRUCT_TEMPLATES.map((tpl) => (
-                      <option key={tpl.id} value={tpl.id}>
-                        {tpl.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className={styles.field}>
-                  <span>Extra Stop Strings (one per line)</span>
-                  <textarea
-                    className={styles.textarea}
-                    rows={2}
-                    value={stopStringsDraft}
-                    onChange={(e) => setStopStringsDraft(e.target.value)}
-                    placeholder="Defaults from selected template if left blank"
-                  />
-                </label>
-              </div>
-            )}
-          </div>
-
-          <div className={styles.sectionCard}>
-            <div className={styles.sectionHeader}>
               <span>Custom Model System Prompt (optional)</span>
             </div>
             <textarea
@@ -595,10 +539,28 @@ const ModelsApp: React.FC = () => {
                     >
                       <div className={styles.modelInfo}>
                         <div className={styles.modelName}>
+                          <span
+                            style={{
+                              width: 8,
+                              height: 8,
+                              borderRadius: '50%',
+                              display: 'inline-block',
+                              flexShrink: 0,
+                              background: loadedModels.has(preset.baseModelId)
+                                ? '#22c55e'
+                                : 'rgba(148, 163, 184, 0.35)',
+                              boxShadow: loadedModels.has(preset.baseModelId)
+                                ? '0 0 6px rgba(34, 197, 94, 0.7)'
+                                : 'none',
+                            }}
+                            title={
+                              loadedModels.has(preset.baseModelId)
+                                ? 'Model currently loaded in VRAM'
+                                : 'Model not currently loaded'
+                            }
+                            data-testid={`model-status-dot-${preset.baseModelId}`}
+                          />
                           {preset.name}
-                          <span className={styles.badgeAccent}>
-                            {preset.completionMode === 'text' ? 'Text Comp' : 'Chat'}
-                          </span>
                           {conn && <span className={styles.badgeMuted}>{conn.name}</span>}
                         </div>
                         <div className={styles.modelSub}>
@@ -670,6 +632,27 @@ const ModelsApp: React.FC = () => {
                   >
                     <div className={styles.modelInfo}>
                       <div className={styles.modelName}>
+                        <span
+                          style={{
+                            width: 8,
+                            height: 8,
+                            borderRadius: '50%',
+                            display: 'inline-block',
+                            flexShrink: 0,
+                            background: loadedModels.has(entry.modelId)
+                              ? '#22c55e'
+                              : 'rgba(148, 163, 184, 0.35)',
+                            boxShadow: loadedModels.has(entry.modelId)
+                              ? '0 0 6px rgba(34, 197, 94, 0.7)'
+                              : 'none',
+                          }}
+                          title={
+                            loadedModels.has(entry.modelId)
+                              ? 'Model currently loaded in VRAM'
+                              : 'Model not currently loaded'
+                          }
+                          data-testid={`model-status-dot-${entry.modelId}`}
+                        />
                         <span>{entry.modelId}</span>
                         <span className={styles.badgeMuted}>{entry.connectionName}</span>
                         <span className={styles.badgeMuted}>{entry.backend}</span>

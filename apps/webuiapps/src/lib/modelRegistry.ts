@@ -440,6 +440,32 @@ export async function discoverAllModels(
   return { models, errors };
 }
 
+/**
+ * Lightweight, read-only query to llama-swap's /running endpoint to see which models
+ * are currently loaded in VRAM. Never triggers a model load and fails silently when
+ * llama-swap is not in use.
+ */
+export async function fetchLoadedModelIds(): Promise<Set<string>> {
+  const loaded = new Set<string>();
+  try {
+    const res = await fetch('/api/llamaswap/running', { cache: 'no-store' });
+    if (!res.ok) return loaded;
+    const data = (await res.json()) as {
+      running?: Array<{ model?: string; state?: string }>;
+    };
+    if (Array.isArray(data?.running)) {
+      for (const item of data.running) {
+        if (item?.model && (!item.state || item.state === 'ready' || item.state === 'running')) {
+          loaded.add(item.model);
+        }
+      }
+    }
+  } catch {
+    // llama-swap not running or unreachable — safe no-op
+  }
+  return loaded;
+}
+
 export interface ResolvedActiveModel {
   displayName: string;
   config: LLMConfig;

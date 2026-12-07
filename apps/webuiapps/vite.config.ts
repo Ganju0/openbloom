@@ -1293,9 +1293,12 @@ function live2dPlugin(): Plugin {
 
           const dot = absFile.lastIndexOf('.');
           const ext = dot >= 0 ? absFile.slice(dot).toLowerCase() : '';
+          const isStaticBinary = ['.png', '.jpg', '.jpeg', '.webp', '.moc3'].includes(ext);
           res.writeHead(200, {
             'Content-Type': MIME_BY_EXT[ext] || 'application/octet-stream',
-            'Cache-Control': 'private, max-age=3600',
+            'Cache-Control': isStaticBinary
+              ? 'public, max-age=604800, immutable'
+              : 'private, max-age=3600',
           });
           fs.createReadStream(absFile).pipe(res);
           return;

@@ -49,6 +49,9 @@ const Live2DStage: React.FC<Live2DStageProps> = ({
   const thinkingRef = useRef(false);
   const gazeTargetRef = useRef<{ x: number; y: number } | null>(null);
   const lastWinCountRef = useRef(openWindowCount);
+  const expressionResetTimerRef = useRef<number | null>(null);
+  const emotionRef = useRef(emotion);
+  emotionRef.current = emotion;
 
   const [models, setModels] = useState<Live2DModelInfo[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -100,15 +103,43 @@ const Live2DStage: React.FC<Live2DStageProps> = ({
     model.y = baseY + (offsetY / 100) * h;
   }, [scale, offsetX, offsetY, isMobile, immersion, chatOpen]);
 
-  const triggerExpression = useCallback((name: string | null) => {
+  const clearExpressions = useCallback(() => {
     const model = modelRef.current;
-    if (!model || !name) return;
+    if (!model) return;
     try {
-      model.expression(name);
+      const em = model.internalModel?.motionManager?.expressionManager;
+      if (em && typeof em.resetExpression === 'function') {
+        em.resetExpression();
+      }
     } catch {
-      // ignore unsupported expression
+      // ignore
     }
   }, []);
+
+  const triggerExpression = useCallback(
+    (name: string | null, autoClearMs?: number) => {
+      const model = modelRef.current;
+      if (!model) return;
+      if (expressionResetTimerRef.current) {
+        window.clearTimeout(expressionResetTimerRef.current);
+        expressionResetTimerRef.current = null;
+      }
+      clearExpressions();
+      if (!name) return;
+      try {
+        void model.expression(name);
+      } catch {
+        // ignore unsupported expression
+      }
+      if (autoClearMs && autoClearMs > 0) {
+        expressionResetTimerRef.current = window.setTimeout(() => {
+          expressionResetTimerRef.current = null;
+          clearExpressions();
+        }, autoClearMs);
+      }
+    },
+    [clearExpressions],
+  );
 
   const triggerMotion = useCallback((group: string | null) => {
     const model = modelRef.current;
@@ -154,8 +185,8 @@ const Live2DStage: React.FC<Live2DStageProps> = ({
           view: canvasRef.current,
           autoStart: true,
           backgroundAlpha: 0,
-          antialias: true,
-          resolution: Math.min(window.devicePixelRatio || 1, 2),
+          antialias: !isMobile,
+          resolution: isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 2),
           autoDensity: true,
           width: window.innerWidth,
           height: window.innerHeight,
@@ -276,14 +307,14 @@ const Live2DStage: React.FC<Live2DStageProps> = ({
         // Headpat!
         const exp = pickExpressionForMood('pet', info.expressions);
         const mot = pickReactionMotion('head', info.motions);
-        triggerExpression(exp);
+        triggerExpression(exp, 3500);
         triggerMotion(mot);
         showReaction('♡', e.clientX, e.clientY - 18);
       } else {
         // Playful body poke!
         const exp = pickExpressionForMood('happy', info.expressions);
         const mot = pickReactionMotion('body', info.motions);
-        triggerExpression(exp);
+        triggerExpression(exp, 3500);
         triggerMotion(mot);
         showReaction('✦', e.clientX, e.clientY - 18);
       }
@@ -299,31 +330,45 @@ const Live2DStage: React.FC<Live2DStageProps> = ({
   // React to character emotion updates from chat
   useEffect(() => {
     const info = modelInfoRef.current;
-    if (!info || !emotion || emotion === 'default') return;
+    if (!info) return;
+    if (!emotion || emotion === 'default') {
+      clearExpressions();
+      return;
+    }
     const exp = pickExpressionForMood(emotion, info.expressions);
-    if (exp) triggerExpression(exp);
-  }, [emotion, triggerExpression]);
+    if (exp) triggerExpression(exp, 7000);
+  }, [emotion, triggerExpression, clearExpressions]);
 
-  // React to chat generation / streaming lip-sync
+  // React to chat generation / streaming lip-sync (and clear thinking pose when done!)
   useEffect(() => {
     const onGen = (e: Event) => {
       const generating = !!(e as CustomEvent<{ generating?: boolean }>).detail?.generating;
       thinkingRef.current = generating;
       talkingRef.current = generating;
       const info = modelInfoRef.current;
-      if (generating && info) {
-        // Glance softly toward chat panel when replying!
+      if (!info) return;
+      if (generating) {
+        // Glance softly toward chat panel when replying
         gazeTargetRef.current = {
           x: isMobile ? window.innerWidth * 0.5 : window.innerWidth * 0.85,
           y: isMobile ? window.innerHeight * 0.78 : window.innerHeight * 0.5,
         };
         const exp = pickExpressionForMood('thinking', info.expressions);
         if (exp) triggerExpression(exp);
+      } else {
+        // Clear thinking expression so reply emotion or idle pose shines through!
+        const currentMood = emotionRef.current;
+        if (currentMood && currentMood !== 'default') {
+          const exp = pickExpressionForMood(currentMood, info.expressions);
+          triggerExpression(exp, 7000);
+        } else {
+          clearExpressions();
+        }
       }
     };
     window.addEventListener('openroom-generation-state', onGen);
     return () => window.removeEventListener('openroom-generation-state', onGen);
-  }, [isMobile, triggerExpression]);
+  }, [isMobile, triggerExpression, clearExpressions]);
 
   // React playfully when the user opens an app window
   useEffect(() => {
@@ -334,7 +379,7 @@ const Live2DStage: React.FC<Live2DStageProps> = ({
       };
       const exp = pickExpressionForMood('surprised', modelInfoRef.current.expressions);
       const mot = pickReactionMotion('window', modelInfoRef.current.motions);
-      if (exp) triggerExpression(exp);
+      if (exp) triggerExpression(exp, 3000);
       if (mot) triggerMotion(mot);
     }
     lastWinCountRef.current = openWindowCount;
