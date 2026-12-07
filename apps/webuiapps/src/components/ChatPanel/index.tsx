@@ -1945,6 +1945,24 @@ const ChatPanel: React.FC<{
     }
   }, [isMobile, mobileChatHeight, mobileChatFull]);
 
+  // Split-screen sync: raise/lower the bottom edge of open mobile app windows
+  // as the chat bar is dragged or parked at partial height.
+  useEffect(() => {
+    if (!isMobile) {
+      document.documentElement.style.removeProperty('--mobile-chat-bottom-inset');
+      return;
+    }
+    let insetValue = '54px';
+    if (mobileDragPx !== null) {
+      const maxInset = Math.max(54, window.innerHeight - 120);
+      const clamped = Math.min(maxInset, Math.max(54, Math.round(mobileDragPx) + 34));
+      insetValue = `${clamped}px`;
+    } else if (!isMobileCollapsed && !mobileChatFull) {
+      insetValue = `calc(${mobileChatHeight}dvh + 34px)`;
+    }
+    document.documentElement.style.setProperty('--mobile-chat-bottom-inset', insetValue);
+  }, [isMobile, isMobileCollapsed, mobileDragPx, mobileChatFull, mobileChatHeight]);
+
   useEffect(() => {
     if (!isMobile) return;
     try {

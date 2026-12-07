@@ -711,7 +711,7 @@ const Shell: React.FC = () => {
     }
     document.documentElement.style.setProperty(
       '--mobile-bottom-inset',
-      mobileKeyboardOpen ? '0px' : '56px',
+      mobileKeyboardOpen ? '0px' : 'var(--mobile-chat-bottom-inset, 54px)',
     );
   }, [isMobile, mobileKeyboardOpen]);
 
