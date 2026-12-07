@@ -1832,28 +1832,117 @@
   background: rgba(0, 0, 0, 0.18) !important;
 }
 
+.settingsOverlayCenter {
+  align-items: center !important;
+  justify-content: center !important;
+  padding: 12px !important;
+  background: rgba(0, 0, 0, 0.34) !important;
+}
+
 .settingsModalGlass {
   background: color-mix(in srgb, var(--cc-bg, #181922) 74%, transparent) !important;
   backdrop-filter: blur(22px) !important;
   -webkit-backdrop-filter: blur(22px) !important;
   border: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.16) !important;
   box-shadow: 0 16px 42px rgba(0, 0, 0, 0.5) !important;
-  max-height: 68dvh !important;
-  overflow-y: auto !important;
+  display: flex !important;
+  flex-direction: column !important;
+  max-height: 76dvh !important;
+  height: auto !important;
+  overflow: hidden !important;
+  padding: 14px 14px 12px !important;
+  border-radius: 16px !important;
 }
 
 .settingsModalTop {
-  max-height: 44dvh !important;
+  max-height: 48dvh !important;
   width: calc(100% - 20px) !important;
   max-width: 420px !important;
 }
 
+.settingsModalFull {
+  max-height: 82dvh !important;
+  width: calc(100% - 20px) !important;
+  max-width: 440px !important;
+}
+
 .samplerSliderRow {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 44% auto;
+  grid-template-columns: minmax(0, 1fr) 34% 58px 20px;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   padding: 2px 0;
+
+  .label {
+    margin-bottom: 0;
+    font-size: 11.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+.samplerNumInput {
+  width: 100%;
+  height: 24px;
+  padding: 2px 5px;
+  border-radius: 5px;
+  border: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.14);
+  background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.06);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.92);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  box-sizing: border-box;
+  outline: none;
+
+  &::placeholder {
+    color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.42);
+  }
+
+  &:focus {
+    border-color: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.5);
+  }
+}
+
+.samplerActionsRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.samplerActionBtn {
+  flex: 1 1 auto;
+  min-width: 100px;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.88);
+  background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.08);
+  border: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.16);
+  border-radius: 7px;
+  cursor: pointer;
+
+  &:hover {
+    background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.14);
+  }
+}
+
+.samplerActionPrimary {
+  color: var(--cc-accent, #faea5f);
+  background: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.12);
+  border-color: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.36);
+
+  &:hover {
+    background: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.2);
+  }
+}
+
+.samplerSaveNote {
+  font-size: 11px;
+  color: var(--cc-accent, #faea5f);
+  margin-top: 4px;
 }
 
 .samplerClearBtn {
@@ -1876,15 +1965,17 @@
 }
 
 .appearanceScrollBody {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-height: 48dvh;
   overflow-y: auto;
   overscroll-behavior: contain;
   touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
   padding-right: 4px;
+  padding-bottom: 8px;
 }
 
 .appearanceTopRow {

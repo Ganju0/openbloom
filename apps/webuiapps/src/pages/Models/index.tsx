@@ -418,6 +418,33 @@ const ModelsApp: React.FC = () => {
                 <Sliders size={13} style={{ marginRight: 6, verticalAlign: '-2px' }} />
                 Samplers for {BACKEND_DEFAULTS[backend].label}
               </span>
+              <button
+                type="button"
+                className={styles.secondaryBtn}
+                onClick={() => {
+                  const neutralValues: Record<string, string> = {
+                    temperature: '1',
+                    top_p: '1',
+                    min_p: '0',
+                    top_k: '0',
+                    dry_multiplier: '0',
+                    repeat_penalty: '1',
+                    frequency_penalty: '0',
+                    presence_penalty: '0',
+                  };
+                  const nextDraft: Record<string, string> = {};
+                  for (const field of samplerFields) {
+                    if (neutralValues[field.key] !== undefined) {
+                      nextDraft[field.key] = neutralValues[field.key];
+                    }
+                  }
+                  setSamplerDraft(nextDraft);
+                }}
+                title="Set all samplers to neutral passthrough values"
+                data-testid="models-neutralize-samplers"
+              >
+                Neutralize
+              </button>
             </div>
             <div className={styles.samplerGrid}>
               {samplerFields.map((field) => (

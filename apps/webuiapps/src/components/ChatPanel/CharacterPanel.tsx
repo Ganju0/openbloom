@@ -83,7 +83,10 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
     : visibleCharacters;
 
   const handleSelect = (id: string) => {
-    setCol({ ...col, activeId: id });
+    const next: CharacterCollection = { ...col, activeId: id };
+    setCol(next);
+    void persist(next);
+    if (!embedded) onClose();
   };
 
   const handleToggleFavorite = (id: string) => {
@@ -184,11 +187,6 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
   const persist = async (next: CharacterCollection) => {
     setCol(next);
     await onSave(next);
-  };
-
-  const handleSave = async () => {
-    await persist(col);
-    onClose();
   };
 
   if (editing) {
@@ -479,10 +477,6 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
             >
               <Trash2 size={14} /> Trash
               {trashedCharacters.length > 0 ? ` (${trashedCharacters.length})` : ''}
-            </button>
-            <div style={{ flex: 1 }} />
-            <button className={styles.saveBtn} onClick={handleSave}>
-              Select
             </button>
           </div>
         )}

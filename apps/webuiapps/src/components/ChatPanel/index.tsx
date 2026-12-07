@@ -5797,6 +5797,12 @@ const ChatSettingsModal: React.FC<{
   const [tab, setTab] = useState<
     'samplers' | 'appearance' | 'wallpaperFont' | 'apps' | 'fonts' | 'global'
   >(embedded ? 'apps' : mode === 'samplers' ? 'samplers' : 'appearance');
+  const [samplerStatus, setSamplerStatus] = useState<string | null>(null);
+  const activeModelSamplers = useMemo(() => {
+    const reg = loadModelsRegistrySync();
+    const resolved = resolveActiveModel(reg, config);
+    return (resolved?.samplers || {}) as Record<string, number | string>;
+  }, [config]);
   const [showIcons, setShowIcons] = useState<boolean>(() => {
     try {
       return localStorage.getItem('openroom-show-desktop-icons') !== '0';
@@ -6011,41 +6017,65 @@ const ChatSettingsModal: React.FC<{
                     value={rawVal}
                     onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
                     onBlur={(e) => commitSampler(f.key, e.target.value, true)}
-                    placeholder="default"
+                    placeholder={
+                      activeModelSamplers[f.key] !== undefined
+                        ? String(activeModelSamplers[f.key])
+                        : 'default'
+                    }
                     data-testid={`sampler-${f.key}`}
                   />
                 </div>
               );
             }
             const hasVal = rawVal !== '';
-            const numVal = hasVal ? Number(rawVal) : (f.defaultVal ?? f.min ?? 0);
+            const modelDefault = activeModelSamplers[f.key];
+            const displayDefault =
+              modelDefault !== undefined && Number.isFinite(Number(modelDefault))
+                ? Number(modelDefault)
+                : (f.defaultVal ?? f.min ?? 0);
+            const numVal = hasVal ? Number(rawVal) : displayDefault;
             return (
               <div key={f.key} className={styles.samplerSliderRow}>
-                <label className={styles.label}>
-                  {f.label}: {hasVal ? rawVal : 'default'}
-                </label>
+                <label className={styles.label}>{f.label}</label>
                 <input
                   className={styles.rangeInput}
                   type="range"
                   min={f.min ?? 0}
                   max={f.max ?? 2}
                   step={f.step}
-                  value={Number.isFinite(numVal) ? numVal : (f.defaultVal ?? 0)}
+                  value={Number.isFinite(numVal) ? numVal : displayDefault}
                   onChange={(e) => {
                     const nextStr = e.target.value;
                     setDraft((d) => ({ ...d, [f.key]: nextStr }));
                     commitSampler(f.key, nextStr, false);
+                    setSamplerStatus(null);
                   }}
                   data-testid={`sampler-${f.key}`}
+                />
+                <input
+                  className={styles.samplerNumInput}
+                  type="number"
+                  step={f.step}
+                  value={rawVal}
+                  placeholder={String(displayDefault)}
+                  onChange={(e) => {
+                    const nextStr = e.target.value;
+                    setDraft((d) => ({ ...d, [f.key]: nextStr }));
+                    setSamplerStatus(null);
+                  }}
+                  onBlur={(e) => commitSampler(f.key, e.target.value, false)}
+                  aria-label={`${f.label} value`}
+                  data-testid={`sampler-num-${f.key}`}
                 />
                 {hasVal ? (
                   <button
                     type="button"
                     className={styles.samplerClearBtn}
-                    title={`Reset ${f.label} to default`}
+                    title={`Reset ${f.label} to model default`}
                     onClick={() => {
                       setDraft((d) => ({ ...d, [f.key]: '' }));
                       commitSampler(f.key, '', false);
+                      setSamplerStatus(null);
                     }}
                   >
                     <X size={11} />
@@ -6056,18 +6086,136 @@ const ChatSettingsModal: React.FC<{
               </div>
             );
           })}
-          <button
-            type="button"
-            className={styles.settingsChatBtn}
-            onClick={() => {
-              const cleared: Record<string, string> = {};
-              for (const f of SAMPLER_FIELDS) cleared[f.key] = '';
-              setDraft(cleared);
-              onUpdate({ samplers: {} });
-            }}
-          >
-            Reset all samplers to model defaults
-          </button>
+          <div className={styles.samplerActionsRow}>
+            <button
+              type="button"
+              className={`${styles.samplerActionBtn} ${styles.samplerActionPrimary}`}
+              data-testid="samplers-save-model-default"
+              onClick={() => {
+                const reg = loadModelsRegistrySync();
+                const resolved = resolveActiveModel(reg, config);
+                if (!resolved) {
+                  setSamplerStatus('Select a model in Models first.');
+                  return;
+                }
+                const merged: Record<string, number | string> = { ...resolved.samplers };
+                for (const f of SAMPLER_FIELDS) {
+                  const raw = (draft[f.key] ?? '').trim();
+                  if (!raw) continue;
+                  if (f.text) {
+                    merged[f.key] = raw;
+                  } else {
+                    const n = Number(raw);
+                    if (Number.isFinite(n)) merged[f.key] = n;
+                  }
+                }
+                const now = Date.now();
+                if (resolved.customModelId) {
+                  const nextCustoms = reg.customModels.map((m) =>
+                    m.id === resolved.customModelId
+                      ? { ...m, samplers: merged, updatedAt: now }
+                      : m,
+                  );
+                  const nextReg = { ...reg, customModels: nextCustoms };
+                  saveModelsRegistry(nextReg);
+                  window.dispatchEvent(
+                    new CustomEvent(MODELS_REGISTRY_CHANGED_EVENT, { detail: nextReg }),
+                  );
+                  setSamplerStatus(`Saved defaults to ${resolved.displayName}`);
+                } else {
+                  const existing = reg.customModels.find(
+                    (m) =>
+                      m.connectionId === resolved.connectionId &&
+                      m.baseModelId === resolved.modelId,
+                  );
+                  if (existing) {
+                    const nextCustoms = reg.customModels.map((m) =>
+                      m.id === existing.id ? { ...m, samplers: merged, updatedAt: now } : m,
+                    );
+                    const nextReg: ModelsRegistryData = {
+                      ...reg,
+                      customModels: nextCustoms,
+                      activeSelection: { kind: 'custom', customModelId: existing.id },
+                    };
+                    saveModelsRegistry(nextReg);
+                    window.dispatchEvent(
+                      new CustomEvent(MODELS_REGISTRY_CHANGED_EVENT, { detail: nextReg }),
+                    );
+                    setSamplerStatus(`Saved defaults to ${existing.name}`);
+                  } else {
+                    const newPreset: CustomModelPreset = {
+                      id: `custom_${now}_${Math.random().toString(36).slice(2, 6)}`,
+                      name: `${resolved.modelId} (Default)`,
+                      description: 'Saved from chat samplers',
+                      connectionId: resolved.connectionId,
+                      baseModelId: resolved.modelId,
+                      systemPrompt: '',
+                      completionMode: 'chat',
+                      instructTemplateId: 'chatml',
+                      stopStrings: [],
+                      samplers: merged,
+                      createdAt: now,
+                      updatedAt: now,
+                    };
+                    const nextReg: ModelsRegistryData = {
+                      ...reg,
+                      customModels: [newPreset, ...reg.customModels],
+                      activeSelection: { kind: 'custom', customModelId: newPreset.id },
+                    };
+                    saveModelsRegistry(nextReg);
+                    window.dispatchEvent(
+                      new CustomEvent(MODELS_REGISTRY_CHANGED_EVENT, { detail: nextReg }),
+                    );
+                    setSamplerStatus(`Saved defaults to ${newPreset.name}`);
+                  }
+                }
+              }}
+            >
+              Save as model default
+            </button>
+            <button
+              type="button"
+              className={styles.samplerActionBtn}
+              data-testid="samplers-neutralize"
+              onClick={() => {
+                const neutral: Record<string, number> = {
+                  temperature: 1,
+                  top_p: 1,
+                  min_p: 0,
+                  top_k: 0,
+                  dry_multiplier: 0,
+                };
+                const nextDraft: Record<string, string> = {};
+                for (const f of SAMPLER_FIELDS) {
+                  nextDraft[f.key] = neutral[f.key] !== undefined ? String(neutral[f.key]) : '';
+                }
+                setDraft(nextDraft);
+                onUpdate({ samplers: neutral });
+                setSamplerStatus('Neutralized samplers (raw model output)');
+              }}
+            >
+              Neutralize
+            </button>
+            <button
+              type="button"
+              className={styles.samplerActionBtn}
+              data-testid="samplers-reset-defaults"
+              onClick={() => {
+                const cleared: Record<string, string> = {};
+                for (const f of SAMPLER_FIELDS) cleared[f.key] = '';
+                setDraft(cleared);
+                onUpdate({ samplers: {} });
+                setSamplerStatus('Reset to model defaults');
+              }}
+            >
+              Reset defaults
+            </button>
+          </div>
+          {samplerStatus && (
+            <div className={styles.samplerSaveNote} data-testid="samplers-status">
+              {samplerStatus}
+            </div>
+          )}
         </div>
       )}
 
@@ -6428,7 +6576,11 @@ const ChatSettingsModal: React.FC<{
   return (
     <div
       className={`${styles.overlay} ${styles.settingsOverlay} ${
-        immersionTop ? styles.settingsOverlayTop : ''
+        mode === 'samplers'
+          ? styles.settingsOverlayCenter
+          : immersionTop
+            ? styles.settingsOverlayTop
+            : ''
       }`}
       onClick={onClose}
       data-testid="chat-settings-overlay"
@@ -6436,7 +6588,11 @@ const ChatSettingsModal: React.FC<{
     >
       <div
         className={`${styles.settingsModal} ${styles.settingsModalGlass} ${
-          immersionTop ? styles.settingsModalTop : ''
+          mode === 'samplers'
+            ? styles.settingsModalFull
+            : immersionTop
+              ? styles.settingsModalTop
+              : ''
         }`}
         onClick={(e) => e.stopPropagation()}
         data-testid="chat-settings-modal"
