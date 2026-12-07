@@ -19,6 +19,8 @@ import {
   FileText,
   Settings,
   Play,
+  ImagePlus,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {
   chat,
@@ -893,6 +895,38 @@ const ChatPanel: React.FC<{
     return cache?.chatHistory ?? [];
   });
   const [input, setInput] = useState('');
+  const [pendingImage, setPendingImage] = useState<string | null>(null);
+  const chatImageInputRef = useRef<HTMLInputElement>(null);
+  const attachImageFile = useCallback((file: File) => {
+    if (!file.type.startsWith('image/')) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) return;
+      const img = new window.Image();
+      img.onload = () => {
+        const maxDim = 1600;
+        if (img.width <= maxDim && img.height <= maxDim) {
+          setPendingImage(dataUrl);
+          return;
+        }
+        const scale = maxDim / Math.max(img.width, img.height);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          setPendingImage(canvas.toDataURL('image/jpeg', 0.88));
+        } else {
+          setPendingImage(dataUrl);
+        }
+      };
+      img.onerror = () => setPendingImage(dataUrl);
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  }, []);
   const [loading, setLoading] = useState(false);
   const [streamingText, setStreamingText] = useState('');
   const [streamingReasoning, setStreamingReasoning] = useState('');
@@ -932,6 +966,7 @@ const ChatPanel: React.FC<{
   });
   const [showSettings, setShowSettings] = useState(false);
   const [showChatSettings, setShowChatSettings] = useState(false);
+  const [showSamplersModal, setShowSamplersModal] = useState(false);
   const [config, setConfig] = useState<LLMConfig | null>(loadConfigSync);
   const [imageGenConfig, setImageGenConfig] = useState<ImageGenConfig | null>(
     loadImageGenConfigSync,
@@ -1903,7 +1938,7 @@ const ChatPanel: React.FC<{
     if (isMobile) {
       document.documentElement.style.setProperty(
         '--mobile-chat-h',
-        mobileChatFull ? 'calc(100dvh - 64px)' : `${mobileChatHeight}dvh`,
+        mobileChatFull ? 'calc(100dvh - 34px)' : `${mobileChatHeight}dvh`,
       );
     } else {
       document.documentElement.style.removeProperty('--mobile-chat-h');
@@ -1928,8 +1963,8 @@ const ChatPanel: React.FC<{
       e.preventDefault();
       (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
       const startY = e.clientY;
-      const collapsedPx = Math.max(42, headerRef.current?.getBoundingClientRect().height ?? 46);
-      const maxPx = Math.max(collapsedPx + 80, window.innerHeight - 64);
+      const collapsedPx = Math.max(22, headerRef.current?.getBoundingClientRect().height ?? 22);
+      const maxPx = Math.max(collapsedPx + 80, window.innerHeight - 34);
       const startPx =
         panelRef.current?.getBoundingClientRect().height ??
         (isMobileCollapsed
@@ -1937,6 +1972,19 @@ const ChatPanel: React.FC<{
           : mobileChatFull
             ? maxPx
             : (mobileChatHeight / 100) * window.innerHeight);
+      const msgBox = messagesContainerRef.current;
+      const distFromBottom = msgBox
+        ? Math.max(0, msgBox.scrollHeight - msgBox.scrollTop - msgBox.clientHeight)
+        : 0;
+      const anchorMessagesToBottom = () => {
+        if (!msgBox) return;
+        requestAnimationFrame(() => {
+          msgBox.scrollTop = Math.max(
+            0,
+            msgBox.scrollHeight - msgBox.clientHeight - distFromBottom,
+          );
+        });
+      };
       let moved = false;
       let lastPx = startPx;
       let lastY = startY;
@@ -1957,6 +2005,7 @@ const ChatPanel: React.FC<{
         const nextPx = Math.max(collapsedPx, Math.min(maxPx, startPx + dy));
         lastPx = nextPx;
         setMobileDragPx(nextPx);
+        anchorMessagesToBottom();
         if (nextPx > collapsedPx + 12) {
           onMobileCollapsedChange?.(false);
         }
@@ -1966,6 +2015,7 @@ const ChatPanel: React.FC<{
         window.removeEventListener('pointerup', onUp);
         window.removeEventListener('pointercancel', onUp);
         setMobileDragPx(null);
+        anchorMessagesToBottom();
         if (!moved) {
           onMobileCollapsedChange?.(!isMobileCollapsed);
           return;
@@ -1991,8 +2041,15 @@ const ChatPanel: React.FC<{
           return;
         }
         if (vy > 0.45 && totalDy <= -22) {
-          // Flick down -> minimize to docked bar
-          onMobileCollapsedChange?.(true);
+          // Two-stage flick down: from full-screen -> low chat height (34dvh);
+          // from low/partial height -> collapse to docked bar.
+          if (mobileChatFull) {
+            onMobileCollapsedChange?.(false);
+            setMobileChatFull(false);
+            setMobileChatHeight(34);
+          } else {
+            onMobileCollapsedChange?.(true);
+          }
           return;
         }
 
@@ -2270,7 +2327,8 @@ const ChatPanel: React.FC<{
   const handleSend = useCallback(
     async (overrideText?: string) => {
       const text = overrideText ?? input.trim();
-      if (!text || loading) return;
+      const attachedImg = overrideText ? null : pendingImage;
+      if ((!text && !attachedImg) || loading) return;
       hardStopRef.current = false;
       const resolvedActive = resolveActiveModel(modelsRegistry, config);
       const activeCfg = resolvedActive?.config ?? config;
@@ -2279,7 +2337,10 @@ const ChatPanel: React.FC<{
         return;
       }
 
-      if (!overrideText) setInput('');
+      if (!overrideText) {
+        setInput('');
+        setPendingImage(null);
+      }
       setSuggestedReplies([]);
       setSwipeState(null);
       setCompareRun(null);
@@ -2288,12 +2349,16 @@ const ChatPanel: React.FC<{
         id: String(Date.now()),
         role: 'user',
         content: text,
+        ...(attachedImg ? { imageUrl: attachedImg } : {}),
         ...(activePersona?.name ? { authorName: activePersona.name } : {}),
         ...(activePersona?.avatarUrl ? { authorAvatar: activePersona.avatarUrl } : {}),
       };
       addMessage(userDisplay);
 
-      const newHistory: ChatMessage[] = [...chatHistory, { role: 'user', content: text }];
+      const newHistory: ChatMessage[] = [
+        ...chatHistory,
+        { role: 'user', content: text, ...(attachedImg ? { imageUrl: attachedImg } : {}) },
+      ];
       setChatHistory(newHistory);
 
       // Multi-Model Compare mode (non-immersion, 2+ models selected)
@@ -2453,6 +2518,7 @@ const ChatPanel: React.FC<{
     },
     [
       input,
+      pendingImage,
       loading,
       config,
       chatHistory,
@@ -2482,27 +2548,15 @@ const ChatPanel: React.FC<{
     setLoading(false);
   }, []);
 
-  const findHistoryIndexForMessage = useCallback(
-    (
-      msg: CharacterDisplayMessage,
-      msgs: CharacterDisplayMessage[],
-      history: ChatMessage[],
-    ): number => {
-      const role = msg.role === 'assistant' ? 'assistant' : msg.role === 'user' ? 'user' : null;
-      if (!role) return -1;
-      const roleIndex = msgs.filter((m) => m.role === role).findIndex((m) => m.id === msg.id);
-      if (roleIndex < 0) return -1;
-      let seen = -1;
-      for (let i = 0; i < history.length; i++) {
-        if (history[i].role === role) {
-          seen++;
-          if (seen === roleIndex) return i;
-        }
-      }
-      return -1;
-    },
-    [],
-  );
+  const messagesToHistory = useCallback((msgs: CharacterDisplayMessage[]): ChatMessage[] => {
+    return msgs
+      .filter((m) => m.role === 'user' || m.role === 'assistant')
+      .map((m) => ({
+        role: m.role as 'user' | 'assistant',
+        content: m.content,
+        ...(m.role === 'user' && m.imageUrl ? { imageUrl: m.imageUrl } : {}),
+      }));
+  }, []);
 
   // Continue the last assistant message with a raw text completion (appends in place).
   const handleContinue = useCallback(async () => {
@@ -2578,17 +2632,14 @@ const ChatPanel: React.FC<{
 
   const handleDeleteMessage = useCallback(
     (msg: CharacterDisplayMessage) => {
-      const histIdx = findHistoryIndexForMessage(msg, messages, chatHistory);
-      setMessages((prev) => prev.filter((m) => m.id !== msg.id));
-      if (histIdx >= 0) {
-        setChatHistory((prev) => prev.filter((_, i) => i !== histIdx));
-      }
-      if (swipeState && histIdx >= 0 && swipeState.historyIndex >= histIdx) {
-        setSwipeState(null);
-      }
+      const nextMessages = messages.filter((m) => m.id !== msg.id);
+      const nextHistory = messagesToHistory(nextMessages);
+      setMessages(nextMessages);
+      setChatHistory(nextHistory);
+      setSwipeState(null);
       setOpenBubbleMenuId(null);
     },
-    [findHistoryIndexForMessage, messages, chatHistory, swipeState],
+    [messages, messagesToHistory],
   );
 
   const handleBranchFromMessage = useCallback(
@@ -2596,13 +2647,7 @@ const ChatPanel: React.FC<{
       const msgIdx = messages.findIndex((m) => m.id === msg.id);
       if (msgIdx < 0) return;
       const slicedMessages = messages.slice(0, msgIdx + 1);
-      const histIdx = findHistoryIndexForMessage(msg, messages, chatHistory);
-      const slicedHistory =
-        histIdx >= 0
-          ? chatHistory.slice(0, histIdx + 1)
-          : slicedMessages
-              .filter((m) => m.role === 'user' || m.role === 'assistant')
-              .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }));
+      const slicedHistory = messagesToHistory(slicedMessages);
       const branchId = newChatId();
       const snippet = msg.content.replace(/\s+/g, ' ').trim().slice(0, 36);
       const branchTitle = `Branch: ${snippet || 'Conversation'}${msg.content.trim().length > 36 ? '…' : ''}`;
@@ -2635,8 +2680,7 @@ const ChatPanel: React.FC<{
     },
     [
       messages,
-      chatHistory,
-      findHistoryIndexForMessage,
+      messagesToHistory,
       authorsNote,
       authorsNoteDepth,
       systemPromptOverride,
@@ -2799,7 +2843,7 @@ const ChatPanel: React.FC<{
         }
         if (!moved) return;
         const dyPct = ((startY - ev.clientY) / Math.max(300, window.innerHeight)) * 100;
-        latestH = Math.max(6, Math.min(86, Math.round(startH + dyPct)));
+        latestH = Math.max(6, Math.min(100, Math.round(startH + dyPct)));
         if (latestH > 16) {
           onMobileCollapsedChange?.(false);
           setImmersionHeightDvh(Math.max(26, latestH));
@@ -2843,32 +2887,21 @@ const ChatPanel: React.FC<{
     const nextReasoning = editReasoningDraft.trim();
     const target = messages.find((m) => m.id === editingMessageId);
     const role = target?.role === 'assistant' ? 'assistant' : 'user';
-    const roleIndex = messages
-      .filter((m) => m.role === role)
-      .findIndex((m) => m.id === editingMessageId);
-    setMessages((prev) =>
-      prev.map((m) =>
-        m.id === editingMessageId
-          ? {
-              ...m,
-              content: nextContent,
-              ...(role === 'assistant' ? { reasoning: nextReasoning || undefined } : {}),
-            }
-          : m,
-      ),
+    const nextMessages = messages.map((m) =>
+      m.id === editingMessageId
+        ? {
+            ...m,
+            content: nextContent,
+            ...(role === 'assistant' ? { reasoning: nextReasoning || undefined } : {}),
+          }
+        : m,
     );
-    setChatHistory((prev) => {
-      let seen = -1;
-      return prev.map((m) => {
-        if (m.role !== role) return m;
-        seen++;
-        return seen === roleIndex ? { ...m, content: nextContent } : m;
-      });
-    });
+    setMessages(nextMessages);
+    setChatHistory(messagesToHistory(nextMessages));
     setEditingMessageId(null);
     setEditDraft('');
     setEditReasoningDraft('');
-  }, [editingMessageId, editDraft, editReasoningDraft, messages]);
+  }, [editingMessageId, editDraft, editReasoningDraft, messages, messagesToHistory]);
 
   // Bottom-bar hard stop (Shell) and generation-state broadcast for its button.
   useEffect(() => {
@@ -3436,7 +3469,12 @@ ${postHistory}`,
       commitToChat: !!chatId,
       replaceLastAssistant: !!options?.replaceLastAssistant,
       userMessage: options?.userMessage
-        ? { id: options.userMessage.id, role: 'user', content: options.userMessage.content }
+        ? {
+            id: options.userMessage.id,
+            role: 'user',
+            content: options.userMessage.content,
+            ...(options.userMessage.imageUrl ? { imageUrl: options.userMessage.imageUrl } : {}),
+          }
         : undefined,
       existingSnapshot: {
         version: 1,
@@ -3466,19 +3504,26 @@ ${postHistory}`,
   // When regenerating the last assistant message, the previous reply is kept as a swipe alternative.
   const handleRegenerate = useCallback(
     async (targetMsg?: CharacterDisplayMessage) => {
-      if (loading || !hasUsableLLMConfig(config)) return;
-      const targetHistIdx = targetMsg
-        ? findHistoryIndexForMessage(targetMsg, messages, chatHistory)
-        : chatHistory.map((m) => m.role).lastIndexOf('assistant');
-      if (targetHistIdx < 0) return;
+      const resolvedActive = resolveActiveModel(modelsRegistry, config);
+      const activeCfg = resolvedActive?.config ?? config;
+      if (loading || !hasUsableLLMConfig(activeCfg)) return;
 
-      const lastHistIdx = chatHistory.map((m) => m.role).lastIndexOf('assistant');
-      const isLast = targetHistIdx === lastHistIdx;
-      const oldContent = chatHistory[targetHistIdx]?.content ?? '';
-      const oldCanvas =
-        targetMsg?.canvas ??
-        [...messages].reverse().find((m) => m.role === 'assistant')?.canvas ??
-        null;
+      const msgIdx = targetMsg
+        ? messages.findIndex((m) => m.id === targetMsg.id)
+        : messages.map((m) => m.role).lastIndexOf('assistant');
+      if (msgIdx < 0) return;
+
+      const targetDisplay = messages[msgIdx];
+      const lastAssistantMsgIdx = messages.map((m) => m.role).lastIndexOf('assistant');
+      const isLast = msgIdx === lastAssistantMsgIdx;
+      const oldContent = targetDisplay?.content ?? '';
+      const oldCanvas = targetDisplay?.canvas ?? null;
+
+      // Build clean history strictly from visible messages before this assistant reply
+      const prefixMessages = messages.slice(0, msgIdx);
+      const newHistory = messagesToHistory(prefixMessages);
+      const targetHistIdx = newHistory.length;
+
       const continuingSwipe = isLast && swipeState && swipeState.historyIndex === targetHistIdx;
       const baseContents = continuingSwipe
         ? [...swipeState.contents]
@@ -3492,30 +3537,16 @@ ${postHistory}`,
             ? oldCanvas
             : null,
       );
-      let newHistory = chatHistory.slice(0, targetHistIdx);
-      while (newHistory.length > 0 && newHistory[newHistory.length - 1].role === 'tool') {
-        newHistory = newHistory.slice(0, -1);
-      }
+
       setChatHistory(newHistory);
-      if (targetMsg) {
-        const msgIdx = messages.findIndex((m) => m.id === targetMsg.id);
-        if (msgIdx >= 0) {
-          setMessages(messages.slice(0, msgIdx));
-        }
-      } else {
-        setMessages((prev) => {
-          const next = [...prev];
-          while (next.length > 0 && next[next.length - 1].role !== 'user') next.pop();
-          return next;
-        });
-      }
+      setMessages(prefixMessages);
       setSuggestedReplies([]);
       lastAttachedCanvasRef.current = null;
       const controller = new AbortController();
       abortRef.current = controller;
       setLoading(true);
       try {
-        const newContent = await runConversation(newHistory, config, controller.signal, {
+        const newContent = await runConversation(newHistory, activeCfg, controller.signal, {
           replaceLastAssistant: true,
         });
         if (newContent) {
@@ -3528,8 +3559,8 @@ ${postHistory}`,
             modelIds: [
               ...(continuingSwipe && swipeState.modelIds
                 ? swipeState.modelIds
-                : baseContents.map(() => config.model)),
-              config.model,
+                : baseContents.map(() => activeCfg.model)),
+              activeCfg.model,
             ],
           });
         }
@@ -3546,7 +3577,7 @@ ${postHistory}`,
         setLoading(false);
       }
     },
-    [loading, config, chatHistory, addMessage, swipeState, messages, findHistoryIndexForMessage],
+    [loading, config, modelsRegistry, addMessage, swipeState, messages, messagesToHistory],
   );
 
   // Guided Generation (model does NOT see last reply + extra direction) &
@@ -3675,12 +3706,10 @@ ${postHistory}`,
   const chatScrimTop = chatTransparency === 0 ? 1 : chatScrim * 0.78;
   const bubbleOpacity = Math.max(0, Math.min(100, character.bubble_opacity ?? 100));
   const bubbleBlur = Math.max(0, Math.min(30, character.bubble_blur ?? 0));
-  const immersionBubbleOpacity = Math.max(
-    10,
-    Math.min(100, character.immersion_bubble_opacity ?? 74),
-  );
-  const immersionBubbleBlur = Math.max(0, Math.min(30, character.immersion_bubble_blur ?? 16));
+  const chatBubbleStyle: 'cards' | 'bubbles' =
+    character.chat_bubble_style === 'bubbles' ? 'bubbles' : 'cards';
   const chatFontSize = Math.max(11, Math.min(20, character.chat_font_size ?? 13));
+  const isMobileImmersion = false;
   // Respect user's exact opacity (so 100% can be fully opaque!).
   const effectiveBubbleOpacity = bubbleOpacity;
 
@@ -3769,6 +3798,7 @@ ${postHistory}`,
     showPromptsModal ||
     guidedModal ||
     showChatSettings ||
+    showSamplersModal ||
     showChatList ||
     showModelSwitcher
   );
@@ -3784,7 +3814,6 @@ ${postHistory}`,
     character.character_meta_info?.base_image_url ||
     '';
   const characterInitial = (character.character_name || 'A').trim().charAt(0).toUpperCase();
-  const isMobileImmersion = isMobile && immersion;
   const toggleModelThinking = () =>
     setModelThinking((v) => {
       const next = !v;
@@ -3890,41 +3919,41 @@ ${postHistory}`,
                 ? mobileKeyboardStyle
                 : immersionCollapsed
                   ? {
-                      height: '24px',
+                      height: '18px',
                       minHeight: 0,
-                      maxHeight: '24px',
+                      maxHeight: '18px',
                     }
                   : isMobileImmersion
                     ? {
                         height: `${immersionHeightDvh}dvh`,
                         minHeight: '200px',
-                        maxHeight: 'calc(100dvh - 64px)',
+                        maxHeight: 'calc(100dvh - 34px)',
                       }
                     : mobileDragPx !== null
                       ? {
                           height: `${Math.round(mobileDragPx)}px`,
                           minHeight: 0,
-                          maxHeight: 'calc(100dvh - 64px)',
+                          maxHeight: 'calc(100dvh - 34px)',
                         }
                       : collapsedBarActive
                         ? {
                             height: 'auto',
                             minHeight: 0,
-                            maxHeight: 'calc(100dvh - 64px)',
+                            maxHeight: 'calc(100dvh - 34px)',
                           }
                         : {
                             height: mobileChatFull
-                              ? 'calc(100dvh - 64px)'
+                              ? 'calc(100dvh - 34px)'
                               : `${mobileChatHeight}dvh`,
-                            maxHeight: 'calc(100dvh - 64px)',
+                            maxHeight: 'calc(100dvh - 34px)',
                           }
               : desktopPanelStyle),
-            '--chat-scrim': String(isMobileImmersion ? 0 : chatScrim),
-            '--chat-scrim-mid': String(isMobileImmersion ? 0 : chatScrimMid),
-            '--chat-scrim-top': String(isMobileImmersion ? 0 : chatScrimTop),
-            '--chat-blur': `${isMobileImmersion ? 0 : Math.max(0, Math.min(20, character.chat_blur ?? 10))}px`,
-            '--bubble-opacity': `${isMobileImmersion ? immersionBubbleOpacity : effectiveBubbleOpacity}%`,
-            '--bubble-blur': `${isMobileImmersion ? immersionBubbleBlur : bubbleBlur}px`,
+            '--chat-scrim': String(chatScrim),
+            '--chat-scrim-mid': String(chatScrimMid),
+            '--chat-scrim-top': String(chatScrimTop),
+            '--chat-blur': `${Math.max(0, Math.min(20, character.chat_blur ?? 10))}px`,
+            '--bubble-opacity': `${effectiveBubbleOpacity}%`,
+            '--bubble-blur': `${bubbleBlur}px`,
             '--chat-font-size': `${chatFontSize}px`,
           } as React.CSSProperties
         }
@@ -4090,32 +4119,7 @@ ${postHistory}`,
 
           <div
             ref={messagesContainerRef}
-            className={`${styles.messages} ${
-              isMobileImmersion ? styles.immersionMessages : styles.stMessages
-            }`}
-            onScroll={
-              isMobileImmersion
-                ? (e) => {
-                    const box = e.currentTarget;
-                    const topEdge = box.getBoundingClientRect().top;
-                    const fadeBand = 34;
-                    for (const child of Array.from(box.children)) {
-                      if (!(child instanceof HTMLElement)) continue;
-                      const rect = child.getBoundingClientRect();
-                      const overlap = topEdge + fadeBand - rect.top;
-                      if (overlap <= 0) {
-                        child.style.opacity = '';
-                      } else {
-                        const visibleRatio = Math.max(
-                          0.08,
-                          Math.min(1, (rect.bottom - topEdge) / Math.max(24, fadeBand + 18)),
-                        );
-                        child.style.opacity = String(visibleRatio);
-                      }
-                    }
-                  }
-                : undefined
-            }
+            className={`${styles.messages} ${chatBubbleStyle === 'cards' ? styles.stMessages : ''}`}
             data-testid="chat-messages"
           >
             {messages.length === 0 && (
@@ -4159,8 +4163,8 @@ ${postHistory}`,
                 );
               }
 
-              // Non-Immersion Mode: SillyTavern-style full-width spacious card layout
-              if (!isMobileImmersion) {
+              // Cards layout: SillyTavern-style full-width spacious card layout
+              if (chatBubbleStyle === 'cards') {
                 const authorLabel =
                   msg.role === 'assistant'
                     ? character.character_name
@@ -4821,12 +4825,41 @@ ${postHistory}`,
               </div>
             )}
 
+          {/* Pending attached/pasted image preview */}
+          {pendingImage && (
+            <div className={styles.pendingImageBar} data-testid="chat-pending-image">
+              <img src={pendingImage} alt="Attached preview" className={styles.pendingImageThumb} />
+              <span className={styles.pendingImageLabel}>Image attached (vision)</span>
+              <button
+                type="button"
+                className={styles.pendingImageRemove}
+                onClick={() => setPendingImage(null)}
+                title="Remove attached image"
+                data-testid="chat-pending-image-remove"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          )}
+
           <div
             className={styles.inputArea}
             onClick={(e) => {
               if (showComposerMenu) e.stopPropagation();
             }}
           >
+            <input
+              ref={chatImageInputRef}
+              type="file"
+              accept="image/*"
+              hidden
+              data-testid="chat-image-file-input"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) attachImageFile(file);
+                e.target.value = '';
+              }}
+            />
             <div className={styles.composerMenuWrap}>
               <button
                 ref={composerMenuBtnRef}
@@ -4840,7 +4873,7 @@ ${postHistory}`,
                 aria-label="Chat menu"
                 data-testid="composer-menu-btn"
               >
-                <Menu size={17} />
+                <Menu size={isMobile ? 15 : 17} />
               </button>
             </div>
             <textarea
@@ -4849,6 +4882,19 @@ ${postHistory}`,
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
+              onPaste={(e) => {
+                const items = Array.from(e.clipboardData?.items ?? []);
+                for (const item of items) {
+                  if (item.kind === 'file' && item.type.startsWith('image/')) {
+                    const file = item.getAsFile();
+                    if (file) {
+                      e.preventDefault();
+                      attachImageFile(file);
+                      return;
+                    }
+                  }
+                }
+              }}
               onFocus={() => {
                 if (isMobile) setChatInputFocused(true);
               }}
@@ -4858,7 +4904,7 @@ ${postHistory}`,
                   setTimeout(() => window.scrollTo(0, 0), 50);
                 }
               }}
-              placeholder="Type a message..."
+              placeholder="Type a message or paste an image..."
               rows={1}
               disabled={loading}
               data-testid="chat-input"
@@ -4871,7 +4917,7 @@ ${postHistory}`,
               <button
                 className={styles.sendBtn}
                 onClick={() => handleSend()}
-                disabled={!input.trim()}
+                disabled={!input.trim() && !pendingImage}
                 data-testid="send-btn"
               >
                 Send
@@ -4880,12 +4926,15 @@ ${postHistory}`,
             <button
               type="button"
               className={styles.composerSideBtn}
-              onClick={() => setShowChatSettings((v) => !v)}
-              title="Chat appearance & samplers"
-              aria-label="Chat appearance and samplers"
+              onClick={() => {
+                setShowSamplersModal(false);
+                setShowChatSettings((v) => !v);
+              }}
+              title="Chat appearance"
+              aria-label="Chat appearance"
               data-testid="composer-settings-btn"
             >
-              <Settings size={17} />
+              <Settings size={isMobile ? 15 : 17} />
             </button>
           </div>
         </div>
@@ -4913,6 +4962,18 @@ ${postHistory}`,
               className={styles.composerMenuItem}
               onClick={() => {
                 setShowComposerMenu(false);
+                chatImageInputRef.current?.click();
+              }}
+              data-testid="composer-attach-image"
+            >
+              <ImagePlus size={14} />
+              <span>Attach image</span>
+            </button>
+            <button
+              type="button"
+              className={styles.composerMenuItem}
+              onClick={() => {
+                setShowComposerMenu(false);
                 void handleOpenModelSwitcher();
               }}
               data-testid="composer-model-switch"
@@ -4931,6 +4992,19 @@ ${postHistory}`,
             >
               <Brain size={14} style={{ opacity: modelThinking ? 1 : 0.45 }} />
               <span>Thinking: {modelThinking ? 'ON' : 'OFF'}</span>
+            </button>
+            <button
+              type="button"
+              className={styles.composerMenuItem}
+              onClick={() => {
+                setShowComposerMenu(false);
+                setShowChatSettings(false);
+                setShowSamplersModal(true);
+              }}
+              data-testid="composer-samplers-btn"
+            >
+              <SlidersHorizontal size={14} />
+              <span>Samplers</span>
             </button>
             <button
               type="button"
@@ -5573,6 +5647,7 @@ ${postHistory}`,
             openWindow(25);
           }}
           immersionTop={isMobile}
+          mode="appearance"
           onSaveGlobal={(c, igc) => {
             setConfig(c);
             setImageGenConfig(igc);
@@ -5580,6 +5655,28 @@ ${postHistory}`,
             window.dispatchEvent(new CustomEvent(LLM_CONFIG_CHANGED_EVENT, { detail: c }));
           }}
           onClose={() => setShowChatSettings(false)}
+        />
+      )}
+
+      {showSamplersModal && (
+        <ChatSettingsModal
+          character={character}
+          config={config}
+          imageGenConfig={imageGenConfig}
+          onUpdate={updateActiveCharacter}
+          onOpenChats={() => {
+            setShowSamplersModal(false);
+            openWindow(25);
+          }}
+          immersionTop={isMobile}
+          mode="samplers"
+          onSaveGlobal={(c, igc) => {
+            setConfig(c);
+            setImageGenConfig(igc);
+            saveConfig(c, igc);
+            window.dispatchEvent(new CustomEvent(LLM_CONFIG_CHANGED_EVENT, { detail: c }));
+          }}
+          onClose={() => setShowSamplersModal(false)}
         />
       )}
 
@@ -5627,21 +5724,52 @@ const SAMPLER_FIELDS: Array<{
   key: string;
   label: string;
   step: string;
+  min?: number;
+  max?: number;
+  defaultVal?: number;
   text?: boolean;
 }> = [
-  { key: 'temperature', label: 'Temperature', step: '0.01' },
-  { key: 'min_p', label: 'Min P', step: '0.01' },
-  { key: 'top_p', label: 'Top P', step: '0.01' },
-  { key: 'nsigma', label: 'NSigma', step: '0.01' },
-  { key: 'adaptive_target', label: 'Adaptive Target', step: '0.05' },
-  { key: 'adaptive_decay', label: 'Adaptive Decay', step: '0.05' },
-  { key: 'top_k', label: 'Top K', step: '1' },
-  { key: 'dry_multiplier', label: 'DRY multiplier', step: '0.01' },
-  { key: 'dry_base', label: 'DRY base', step: '0.01' },
-  { key: 'dry_allowed_length', label: 'DRY allowed length', step: '1' },
-  { key: 'dry_penalty_last_n', label: 'DRY penalty last n', step: '1' },
-  { key: 'reasoning_budget', label: 'Reasoning budget', step: '1' },
-  { key: 'reasoning_budget_message', label: 'Reasoning budget message', text: true },
+  { key: 'temperature', label: 'Temperature', step: '0.05', min: 0, max: 2, defaultVal: 0.7 },
+  { key: 'min_p', label: 'Min P', step: '0.01', min: 0, max: 1, defaultVal: 0.05 },
+  { key: 'top_p', label: 'Top P', step: '0.01', min: 0, max: 1, defaultVal: 0.95 },
+  { key: 'top_k', label: 'Top K', step: '1', min: 0, max: 200, defaultVal: 40 },
+  { key: 'nsigma', label: 'NSigma', step: '0.05', min: 0, max: 5, defaultVal: 1 },
+  {
+    key: 'adaptive_target',
+    label: 'Adaptive Target',
+    step: '0.05',
+    min: 0,
+    max: 1,
+    defaultVal: 0.5,
+  },
+  { key: 'adaptive_decay', label: 'Adaptive Decay', step: '0.05', min: 0, max: 1, defaultVal: 0.9 },
+  { key: 'dry_multiplier', label: 'DRY multiplier', step: '0.05', min: 0, max: 3, defaultVal: 0.8 },
+  { key: 'dry_base', label: 'DRY base', step: '0.05', min: 1, max: 3, defaultVal: 1.75 },
+  {
+    key: 'dry_allowed_length',
+    label: 'DRY allowed len',
+    step: '1',
+    min: 0,
+    max: 20,
+    defaultVal: 2,
+  },
+  {
+    key: 'dry_penalty_last_n',
+    label: 'DRY last N',
+    step: '64',
+    min: 0,
+    max: 4096,
+    defaultVal: 1024,
+  },
+  {
+    key: 'reasoning_budget',
+    label: 'Reasoning budget',
+    step: '64',
+    min: -1,
+    max: 8192,
+    defaultVal: 1024,
+  },
+  { key: 'reasoning_budget_message', label: 'Reasoning budget message', step: '1', text: true },
 ];
 
 const ChatSettingsModal: React.FC<{
@@ -5654,6 +5782,7 @@ const ChatSettingsModal: React.FC<{
   onClose: () => void;
   embedded?: boolean;
   immersionTop?: boolean;
+  mode?: 'appearance' | 'samplers';
 }> = ({
   character,
   config,
@@ -5663,10 +5792,11 @@ const ChatSettingsModal: React.FC<{
   onClose,
   embedded = false,
   immersionTop = false,
+  mode = 'appearance',
 }) => {
-  const [tab, setTab] = useState<'samplers' | 'appearance' | 'apps' | 'fonts' | 'global'>(
-    embedded ? 'apps' : 'appearance',
-  );
+  const [tab, setTab] = useState<
+    'samplers' | 'appearance' | 'wallpaperFont' | 'apps' | 'fonts' | 'global'
+  >(embedded ? 'apps' : mode === 'samplers' ? 'samplers' : 'appearance');
   const [showIcons, setShowIcons] = useState<boolean>(() => {
     try {
       return localStorage.getItem('openroom-show-desktop-icons') !== '0';
@@ -5802,7 +5932,11 @@ const ChatSettingsModal: React.FC<{
     <>
       <div className={styles.settingsTitleRow}>
         <div className={styles.settingsTitle}>
-          {embedded ? 'Global Settings' : `${character.character_name} — Chat Settings`}
+          {embedded
+            ? 'Global Settings'
+            : mode === 'samplers'
+              ? `${character.character_name} — Samplers`
+              : `${character.character_name} — Appearance`}
         </div>
         {!embedded && (
           <button type="button" className={styles.iconBtn} onClick={onClose} title="Close">
@@ -5811,73 +5945,129 @@ const ChatSettingsModal: React.FC<{
         )}
       </div>
 
-      <div className={styles.settingsTabs}>
-        {!embedded ? (
-          <>
-            <button
-              type="button"
-              className={`${styles.settingsTab} ${tab === 'appearance' ? styles.settingsTabActive : ''}`}
-              onClick={() => setTab('appearance')}
-              data-testid="chat-settings-tab-appearance"
-            >
-              Appearance
-            </button>
-            <button
-              type="button"
-              className={`${styles.settingsTab} ${tab === 'samplers' ? styles.settingsTabActive : ''}`}
-              onClick={() => setTab('samplers')}
-              data-testid="chat-settings-tab-samplers"
-            >
-              Samplers
-            </button>
-          </>
-        ) : (
-          <>
-            <button
-              type="button"
-              className={`${styles.settingsTab} ${tab === 'apps' ? styles.settingsTabActive : ''}`}
-              onClick={() => setTab('apps')}
-              data-testid="global-settings-tab-apps"
-            >
-              Apps
-            </button>
-            <button
-              type="button"
-              className={`${styles.settingsTab} ${tab === 'fonts' ? styles.settingsTabActive : ''}`}
-              onClick={() => setTab('fonts')}
-              data-testid="global-settings-tab-fonts"
-            >
-              Fonts &amp; UI
-            </button>
-            <button
-              type="button"
-              className={`${styles.settingsTab} ${tab === 'global' ? styles.settingsTabActive : ''}`}
-              onClick={() => setTab('global')}
-              data-testid="global-settings-tab-system"
-            >
-              System &amp; Media
-            </button>
-          </>
-        )}
-      </div>
+      {mode !== 'samplers' && (
+        <div className={styles.settingsTabs}>
+          {!embedded ? (
+            <>
+              <button
+                type="button"
+                className={`${styles.settingsTab} ${tab === 'appearance' ? styles.settingsTabActive : ''}`}
+                onClick={() => setTab('appearance')}
+                data-testid="chat-settings-tab-appearance"
+              >
+                Chat
+              </button>
+              <button
+                type="button"
+                className={`${styles.settingsTab} ${tab === 'wallpaperFont' ? styles.settingsTabActive : ''}`}
+                onClick={() => setTab('wallpaperFont')}
+                data-testid="chat-settings-tab-wallpaper-font"
+              >
+                Wallpaper &amp; Font
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className={`${styles.settingsTab} ${tab === 'apps' ? styles.settingsTabActive : ''}`}
+                onClick={() => setTab('apps')}
+                data-testid="global-settings-tab-apps"
+              >
+                Apps
+              </button>
+              <button
+                type="button"
+                className={`${styles.settingsTab} ${tab === 'fonts' ? styles.settingsTabActive : ''}`}
+                onClick={() => setTab('fonts')}
+                data-testid="global-settings-tab-fonts"
+              >
+                Fonts &amp; UI
+              </button>
+              <button
+                type="button"
+                className={`${styles.settingsTab} ${tab === 'global' ? styles.settingsTabActive : ''}`}
+                onClick={() => setTab('global')}
+                data-testid="global-settings-tab-system"
+              >
+                System &amp; Media
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
       {tab === 'samplers' && (
-        <div className={styles.samplerGrid}>
-          {SAMPLER_FIELDS.map((f) => (
-            <label key={f.key} className={styles.samplerField}>
-              <span>{f.label}</span>
-              <input
-                className={styles.fieldInput}
-                type={f.text ? 'text' : 'number'}
-                step={f.text ? undefined : f.step}
-                value={draft[f.key] ?? ''}
-                onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
-                onBlur={(e) => commitSampler(f.key, e.target.value, !!f.text)}
-                placeholder="default"
-                data-testid={`sampler-${f.key}`}
-              />
-            </label>
-          ))}
+        <div className={styles.appearanceScrollBody} data-testid="samplers-scroll-body">
+          {SAMPLER_FIELDS.map((f) => {
+            const rawVal = draft[f.key] ?? '';
+            if (f.text) {
+              return (
+                <div key={f.key} className={styles.field}>
+                  <label className={styles.label}>{f.label}</label>
+                  <input
+                    className={styles.fieldInput}
+                    type="text"
+                    value={rawVal}
+                    onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
+                    onBlur={(e) => commitSampler(f.key, e.target.value, true)}
+                    placeholder="default"
+                    data-testid={`sampler-${f.key}`}
+                  />
+                </div>
+              );
+            }
+            const hasVal = rawVal !== '';
+            const numVal = hasVal ? Number(rawVal) : (f.defaultVal ?? f.min ?? 0);
+            return (
+              <div key={f.key} className={styles.samplerSliderRow}>
+                <label className={styles.label}>
+                  {f.label}: {hasVal ? rawVal : 'default'}
+                </label>
+                <input
+                  className={styles.rangeInput}
+                  type="range"
+                  min={f.min ?? 0}
+                  max={f.max ?? 2}
+                  step={f.step}
+                  value={Number.isFinite(numVal) ? numVal : (f.defaultVal ?? 0)}
+                  onChange={(e) => {
+                    const nextStr = e.target.value;
+                    setDraft((d) => ({ ...d, [f.key]: nextStr }));
+                    commitSampler(f.key, nextStr, false);
+                  }}
+                  data-testid={`sampler-${f.key}`}
+                />
+                {hasVal ? (
+                  <button
+                    type="button"
+                    className={styles.samplerClearBtn}
+                    title={`Reset ${f.label} to default`}
+                    onClick={() => {
+                      setDraft((d) => ({ ...d, [f.key]: '' }));
+                      commitSampler(f.key, '', false);
+                    }}
+                  >
+                    <X size={11} />
+                  </button>
+                ) : (
+                  <span style={{ width: 20 }} />
+                )}
+              </div>
+            );
+          })}
+          <button
+            type="button"
+            className={styles.settingsChatBtn}
+            onClick={() => {
+              const cleared: Record<string, string> = {};
+              for (const f of SAMPLER_FIELDS) cleared[f.key] = '';
+              setDraft(cleared);
+              onUpdate({ samplers: {} });
+            }}
+          >
+            Reset all samplers to model defaults
+          </button>
         </div>
       )}
 
@@ -5987,90 +6177,71 @@ const ChatSettingsModal: React.FC<{
 
       {tab === 'appearance' && (
         <div className={styles.appearanceScrollBody} data-testid="appearance-scroll-body">
-          <label className={styles.settingsCheck}>
-            <input
-              type="checkbox"
-              checked={showIcons}
-              onChange={(e) => {
-                const next = e.target.checked;
-                setShowIcons(next);
-                try {
-                  localStorage.setItem('openroom-show-desktop-icons', next ? '1' : '0');
-                } catch {
-                  // ignore
-                }
-                window.dispatchEvent(
-                  new CustomEvent('openroom-desktop-icons-changed', { detail: { show: next } }),
-                );
-              }}
-              data-testid="toggle-desktop-icons"
-            />
-            Show desktop app icons
-          </label>
-          {immersionTop && (
-            <>
-              <div className={styles.field}>
-                <label className={styles.label}>
-                  Immersion bubble opacity: {character.immersion_bubble_opacity ?? 74}%
-                </label>
-                <input
-                  className={styles.rangeInput}
-                  type="range"
-                  min={10}
-                  max={100}
-                  value={character.immersion_bubble_opacity ?? 74}
-                  onChange={(e) => onUpdate({ immersion_bubble_opacity: Number(e.target.value) })}
-                  data-testid="immersion-bubble-opacity"
-                />
-              </div>
-              <div className={styles.field}>
-                <label className={styles.label}>
-                  Immersion bubble blur: {character.immersion_bubble_blur ?? 16}px
-                </label>
-                <input
-                  className={styles.rangeInput}
-                  type="range"
-                  min={0}
-                  max={30}
-                  value={character.immersion_bubble_blur ?? 16}
-                  onChange={(e) => onUpdate({ immersion_bubble_blur: Number(e.target.value) })}
-                  data-testid="immersion-bubble-blur"
-                />
-              </div>
-            </>
-          )}
-          <div className={styles.field}>
-            <label className={styles.label}>Chat text size: {chatFontSize}px</label>
-            <input
-              className={styles.rangeInput}
-              type="range"
-              min={11}
-              max={20}
-              step={1}
-              value={chatFontSize}
-              onChange={(e) => onUpdate({ chat_font_size: Number(e.target.value) })}
-              data-testid="chat-font-size"
-            />
+          <div className={styles.appearanceTopRow}>
+            <div className={styles.styleSegment} role="group" aria-label="Message layout style">
+              <button
+                type="button"
+                className={`${styles.styleSegmentBtn} ${
+                  (character.chat_bubble_style ?? 'cards') === 'cards'
+                    ? styles.styleSegmentActive
+                    : ''
+                }`}
+                onClick={() => onUpdate({ chat_bubble_style: 'cards' })}
+                data-testid="chat-style-cards"
+              >
+                Cards
+              </button>
+              <button
+                type="button"
+                className={`${styles.styleSegmentBtn} ${
+                  character.chat_bubble_style === 'bubbles' ? styles.styleSegmentActive : ''
+                }`}
+                onClick={() => onUpdate({ chat_bubble_style: 'bubbles' })}
+                data-testid="chat-style-bubbles"
+              >
+                Bubbles
+              </button>
+            </div>
+            <label className={styles.settingsCheckCompact}>
+              <input
+                type="checkbox"
+                checked={showIcons}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setShowIcons(next);
+                  try {
+                    localStorage.setItem('openroom-show-desktop-icons', next ? '1' : '0');
+                  } catch {
+                    // ignore
+                  }
+                  window.dispatchEvent(
+                    new CustomEvent('openroom-desktop-icons-changed', { detail: { show: next } }),
+                  );
+                }}
+                data-testid="toggle-desktop-icons"
+              />
+              Show apps
+            </label>
           </div>
           <div className={styles.field}>
-            <label className={styles.label}>Chat background transparency: {bgTransparency}%</label>
+            <label className={styles.label}>Bg opacity: {100 - bgTransparency}%</label>
             <input
               className={styles.rangeInput}
               type="range"
               min={0}
               max={100}
-              value={bgTransparency}
+              value={100 - bgTransparency}
               onChange={(e) => {
-                const value = Number(e.target.value);
-                setBgTransparency(value);
-                updateBackground({ chat_transparency: value });
+                const transparency = 100 - Number(e.target.value);
+                setBgTransparency(transparency);
+                updateBackground({ chat_transparency: transparency });
               }}
               onPointerUp={() => onUpdate({ chat_transparency: bgTransparency })}
               data-testid="chat-transparency"
             />
           </div>
           <div className={styles.field}>
-            <label className={styles.label}>Chat background blur: {bgBlur}px</label>
+            <label className={styles.label}>Bg blur: {bgBlur}px</label>
             <input
               className={styles.rangeInput}
               type="range"
@@ -6088,7 +6259,7 @@ const ChatSettingsModal: React.FC<{
           </div>
           <div className={styles.field}>
             <label className={styles.label}>
-              Message bubble opacity: {character.bubble_opacity ?? 100}%
+              Bubble opacity: {character.bubble_opacity ?? 100}%
             </label>
             <input
               className={styles.rangeInput}
@@ -6101,9 +6272,7 @@ const ChatSettingsModal: React.FC<{
             />
           </div>
           <div className={styles.field}>
-            <label className={styles.label}>
-              Message bubble blur: {character.bubble_blur ?? 0}px
-            </label>
+            <label className={styles.label}>Bubble blur: {character.bubble_blur ?? 0}px</label>
             <input
               className={styles.rangeInput}
               type="range"
@@ -6114,42 +6283,26 @@ const ChatSettingsModal: React.FC<{
               data-testid="bubble-blur"
             />
           </div>
-          {!immersionTop && (
-            <>
-              <div className={styles.field}>
-                <label className={styles.label}>
-                  Immersion bubble opacity: {character.immersion_bubble_opacity ?? 74}%
-                </label>
-                <input
-                  className={styles.rangeInput}
-                  type="range"
-                  min={10}
-                  max={100}
-                  value={character.immersion_bubble_opacity ?? 74}
-                  onChange={(e) => onUpdate({ immersion_bubble_opacity: Number(e.target.value) })}
-                  data-testid="immersion-bubble-opacity"
-                />
-              </div>
-              <div className={styles.field}>
-                <label className={styles.label}>
-                  Immersion bubble blur: {character.immersion_bubble_blur ?? 16}px
-                </label>
-                <input
-                  className={styles.rangeInput}
-                  type="range"
-                  min={0}
-                  max={30}
-                  value={character.immersion_bubble_blur ?? 16}
-                  onChange={(e) => onUpdate({ immersion_bubble_blur: Number(e.target.value) })}
-                  data-testid="immersion-bubble-blur"
-                />
-              </div>
-            </>
-          )}
+        </div>
+      )}
+
+      {tab === 'wallpaperFont' && (
+        <div className={styles.appearanceScrollBody} data-testid="wallpaper-font-scroll-body">
           <div className={styles.field}>
-            <label className={styles.label}>
-              Wallpaper horizontal: {character.wallpaper_x ?? 50}%
-            </label>
+            <label className={styles.label}>Text size: {chatFontSize}px</label>
+            <input
+              className={styles.rangeInput}
+              type="range"
+              min={11}
+              max={20}
+              step={1}
+              value={chatFontSize}
+              onChange={(e) => onUpdate({ chat_font_size: Number(e.target.value) })}
+              data-testid="chat-font-size"
+            />
+          </div>
+          <div className={styles.field}>
+            <label className={styles.label}>Wallpaper X: {character.wallpaper_x ?? 50}%</label>
             <input
               className={styles.rangeInput}
               type="range"
@@ -6161,9 +6314,7 @@ const ChatSettingsModal: React.FC<{
             />
           </div>
           <div className={styles.field}>
-            <label className={styles.label}>
-              Wallpaper vertical: {character.wallpaper_y ?? 50}%
-            </label>
+            <label className={styles.label}>Wallpaper Y: {character.wallpaper_y ?? 50}%</label>
             <input
               className={styles.rangeInput}
               type="range"
@@ -6196,6 +6347,36 @@ const ChatSettingsModal: React.FC<{
           >
             Reset wallpaper position &amp; zoom
           </button>
+          <div className={styles.field} style={{ marginTop: 6 }}>
+            <label className={styles.label}>UI font</label>
+            <select
+              className={styles.fieldInput}
+              value={uiFont.presetId}
+              onChange={(e) => {
+                const next: UiFontSettings = { ...uiFont, presetId: e.target.value };
+                setUiFont(next);
+                saveUiFontSettings(next);
+              }}
+              data-testid="chat-ui-font-select"
+            >
+              {uploadedFonts.length > 0 && (
+                <optgroup label="Uploaded fonts">
+                  {uploadedFonts.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              <optgroup label="Built-in & free fonts">
+                {UI_FONT_PRESETS.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {preset.label}
+                  </option>
+                ))}
+              </optgroup>
+            </select>
+          </div>
         </div>
       )}
 

@@ -64,12 +64,11 @@ export interface CharacterConfig {
   chat_blur?: number;
   /** Main chat message and input font size in pixels. */
   chat_font_size?: number;
+  /** Message layout style: 'cards' (SillyTavern full-width) or 'bubbles' (compact glass bubbles). */
+  chat_bubble_style?: 'cards' | 'bubbles';
   /** Message bubble opacity (0–100) and blur in pixels. */
   bubble_opacity?: number;
   bubble_blur?: number;
-  /** Separate Immersion mode message bubble opacity (0–100) and blur (px). */
-  immersion_bubble_opacity?: number;
-  immersion_bubble_blur?: number;
   /** Generate/show starting follow-up suggestions (off by default). */
   suggested_replies_enabled?: boolean;
   /** Desktop app ids hidden for this character. */

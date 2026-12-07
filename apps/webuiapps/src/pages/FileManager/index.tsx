@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowUp,
+  ClipboardPaste,
   Download,
   File,
   FilePlus2,
@@ -63,6 +64,8 @@ const FileManager: React.FC = () => {
   const [newName, setNewName] = useState('');
   const [rename, setRename] = useState<{ entry: Entry; value: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<Entry | null>(null);
+  const [pasteBoxOpen, setPasteBoxOpen] = useState(false);
+  const pasteBoxRef = useRef<HTMLInputElement>(null);
   const uploadRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async (path: string) => {
@@ -232,11 +235,12 @@ const FileManager: React.FC = () => {
     }
   }, [binaryPath, confirmDelete, cwd, editing?.path, load]);
 
-  const upload = useCallback(
-    async (files: FileList) => {
+  const uploadFiles = useCallback(
+    async (files: File[]) => {
+      if (files.length === 0) return;
       setError(null);
       try {
-        for (const file of Array.from(files)) {
+        for (const file of files) {
           const res = await fetch(
             `/api/files/upload?path=${encodeURIComponent(cwd)}&name=${encodeURIComponent(file.name)}`,
             { method: 'POST', body: file },
@@ -252,12 +256,121 @@ const FileManager: React.FC = () => {
     [cwd, load],
   );
 
+  const upload = useCallback(
+    async (files: FileList) => {
+      await uploadFiles(Array.from(files));
+    },
+    [uploadFiles],
+  );
+
+  const makePastedImageFile = useCallback((blob: Blob, index = 0): File => {
+    const ext =
+      blob.type === 'image/jpeg'
+        ? 'jpg'
+        : blob.type === 'image/webp'
+          ? 'webp'
+          : blob.type === 'image/gif'
+            ? 'gif'
+            : 'png';
+    const d = new Date();
+    const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(
+      d.getDate(),
+    ).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(
+      2,
+      '0',
+    )}${String(d.getSeconds()).padStart(2, '0')}`;
+    const suffix = index > 0 ? `-${index + 1}` : '';
+    return new File([blob], `paste-${stamp}${suffix}.${ext}`, {
+      type: blob.type || 'image/png',
+    });
+  }, []);
+
+  const handlePasteEvent = useCallback(
+    (e: ClipboardEvent | React.ClipboardEvent) => {
+      const items = Array.from(e.clipboardData?.items ?? []);
+      const imageFiles: File[] = [];
+      for (const item of items) {
+        if (item.kind === 'file' && item.type.startsWith('image/')) {
+          const blob = item.getAsFile();
+          if (blob) imageFiles.push(makePastedImageFile(blob, imageFiles.length));
+        }
+      }
+      if (imageFiles.length > 0) {
+        e.preventDefault();
+        setPasteBoxOpen(false);
+        void uploadFiles(imageFiles);
+        return true;
+      }
+      return false;
+    },
+    [makePastedImageFile, uploadFiles],
+  );
+
+  // Support Ctrl+V / Cmd+V image paste anywhere inside the Files app
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        target !== pasteBoxRef.current &&
+        (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT')
+      ) {
+        return;
+      }
+      handlePasteEvent(e);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [handlePasteEvent]);
+
+  const handlePasteButton = useCallback(async () => {
+    setError(null);
+    // Try Clipboard API first (works on HTTPS / localhost)
+    if (navigator.clipboard?.read) {
+      try {
+        const clipItems = await navigator.clipboard.read();
+        const imageFiles: File[] = [];
+        for (const item of clipItems) {
+          const imgType = item.types.find((t) => t.startsWith('image/'));
+          if (imgType) {
+            const blob = await item.getType(imgType);
+            imageFiles.push(makePastedImageFile(blob, imageFiles.length));
+          }
+        }
+        if (imageFiles.length > 0) {
+          await uploadFiles(imageFiles);
+          return;
+        }
+      } catch {
+        // Blocked on LAN HTTP — fall back seamlessly to the native paste input box below
+      }
+    }
+    setPasteBoxOpen(true);
+    window.setTimeout(() => pasteBoxRef.current?.focus(), 30);
+  }, [makePastedImageFile, uploadFiles]);
+
   const segments = cwd.split('/').filter(Boolean);
   const parentPath = segments.slice(0, -1).join('/');
   const rootLabel = listing?.root || 'OpenRoom';
 
   return (
-    <div className={styles.app} data-testid="file-manager">
+    <div
+      className={styles.app}
+      tabIndex={-1}
+      data-testid="file-manager"
+      onPaste={(e) => {
+        handlePasteEvent(e);
+      }}
+      onDragOver={(e) => {
+        e.preventDefault();
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        if (e.dataTransfer?.files?.length) {
+          void upload(e.dataTransfer.files);
+        }
+      }}
+    >
       <div className={styles.toolbar}>
         <button
           type="button"
@@ -315,6 +428,40 @@ const FileManager: React.FC = () => {
         <button type="button" className={styles.btn} onClick={() => uploadRef.current?.click()}>
           <Upload size={14} /> Upload
         </button>
+        <button
+          type="button"
+          className={styles.btn}
+          onClick={() => void handlePasteButton()}
+          title="Paste image from clipboard (works on HTTP & mobile)"
+          data-testid="files-paste-image-btn"
+        >
+          <ClipboardPaste size={14} /> Paste image
+        </button>
+        {pasteBoxOpen && (
+          <input
+            ref={pasteBoxRef}
+            type="text"
+            value=""
+            onChange={() => {}}
+            onPaste={(e) => {
+              if (!handlePasteEvent(e)) {
+                setError('No image found in clipboard.');
+              }
+            }}
+            onBlur={() => setPasteBoxOpen(false)}
+            placeholder="Long-press → Paste or Ctrl+V image here…"
+            style={{
+              width: 210,
+              padding: '4px 8px',
+              borderRadius: 6,
+              border: '1px solid var(--cc-accent, #faea5f)',
+              background: 'var(--cc-surface, rgba(255,255,255,0.08))',
+              color: 'var(--cc-text, #fff)',
+              fontSize: 12,
+            }}
+            data-testid="files-paste-input"
+          />
+        )}
         <input
           ref={uploadRef}
           type="file"

@@ -334,7 +334,7 @@ const AppWindow: React.FC<Props> = ({ win }) => {
               left: 0,
               top: 0,
               width: '100vw',
-              height: 'calc(100dvh - var(--mobile-bottom-inset, 110px))',
+              height: 'calc(100dvh - var(--mobile-bottom-inset, 56px))',
             }
           : {
               left: win.x,

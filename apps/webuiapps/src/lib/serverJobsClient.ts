@@ -88,7 +88,7 @@ export interface StartChatJobPayload {
   baseImageUrl?: string;
   commitToChat?: boolean;
   replaceLastAssistant?: boolean;
-  userMessage?: { id: string; role: 'user'; content: string };
+  userMessage?: { id: string; role: 'user'; content: string; imageUrl?: string };
   existingSnapshot?: ChatHistoryData;
 }
 

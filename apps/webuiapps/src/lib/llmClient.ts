@@ -125,6 +125,8 @@ export async function syncSelectedModelWithRunning(
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string;
+  /** Optional attached image (data URL or http(s) URL) sent as a multimodal vision part. */
+  imageUrl?: string;
   tool_call_id?: string;
   tool_calls?: ToolCall[];
 }
@@ -453,8 +455,25 @@ async function chatOpenAI(
   signal?: AbortSignal,
   options: ChatOptions = {},
 ): Promise<LLMResponse> {
+  const wireMessages = messages.map((m) => {
+    if (m.role === 'user' && m.imageUrl) {
+      const parts: Array<Record<string, unknown>> = [];
+      if (m.content) parts.push({ type: 'text', text: m.content });
+      parts.push({ type: 'image_url', image_url: { url: m.imageUrl } });
+      return { role: 'user', content: parts };
+    }
+    if ('imageUrl' in m) {
+      const copy = { ...m };
+      delete copy.imageUrl;
+      return copy;
+    }
+    return m;
+  });
   const params = await loadModelParams(config.model);
-  const body = mergeModelParams<Record<string, unknown>>({ model: config.model, messages }, params);
+  const body = mergeModelParams<Record<string, unknown>>(
+    { model: config.model, messages: wireMessages },
+    params,
+  );
   if (options.disableThinking) {
     // A per-model value wins; otherwise only send the family default to
     // servers whose templates understand it. llama.cpp wants no_think,

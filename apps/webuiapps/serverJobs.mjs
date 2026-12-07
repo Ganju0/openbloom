@@ -621,6 +621,22 @@ async function streamOpenAITextCompletion({
   };
 }
 
+function formatOpenAIMessages(messages) {
+  return (messages || []).map((m) => {
+    if (m && m.role === 'user' && m.imageUrl) {
+      const parts = [];
+      if (m.content) parts.push({ type: 'text', text: m.content });
+      parts.push({ type: 'image_url', image_url: { url: m.imageUrl } });
+      return { role: 'user', content: parts };
+    }
+    if (m && 'imageUrl' in m) {
+      const { imageUrl: _img, ...rest } = m;
+      return rest;
+    }
+    return m;
+  });
+}
+
 async function streamOpenAI({
   messages,
   tools,
@@ -631,7 +647,12 @@ async function streamOpenAI({
   onDelta,
 }) {
   const params = loadModelParamsForId(config.model);
-  const body = { ...params, model: config.model, messages, stream: true };
+  const body = {
+    ...params,
+    model: config.model,
+    messages: formatOpenAIMessages(messages),
+    stream: true,
+  };
   if (disableThinking) {
     if (params.reasoning_effort !== undefined) {
       body.reasoning_effort = params.reasoning_effort;
@@ -872,6 +893,18 @@ async function streamAnthropic({ messages, tools, config, signal, onDelta }) {
           }),
         ],
       };
+    }
+    if (m.role === 'user' && m.imageUrl) {
+      const parts = [];
+      const dataMatch = String(m.imageUrl).match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+      if (dataMatch) {
+        parts.push({
+          type: 'image',
+          source: { type: 'base64', media_type: dataMatch[1], data: dataMatch[2] },
+        });
+      }
+      if (m.content) parts.push({ type: 'text', text: m.content });
+      return { role: 'user', content: parts.length > 0 ? parts : m.content };
     }
     return { role: m.role, content: m.content };
   });

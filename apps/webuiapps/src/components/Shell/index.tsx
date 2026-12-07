@@ -32,8 +32,6 @@ import {
   Square,
   Folder,
   Gamepad2,
-  Eye,
-  EyeOff,
   Upload,
   Columns2,
   SlidersHorizontal,
@@ -137,7 +135,6 @@ const SETTINGS_APP_ID = 18;
 const CANVAS_APP_ID = 19;
 const CHARACTERS_APP_ID = 21;
 const TILING_STORAGE_KEY = 'openroom-desktop-tiling';
-const IMMERSION_STORAGE_KEY = 'openroom-immersion';
 const MOBILE_CHAT_COLLAPSED_KEY = 'openroom-mobile-chat-collapsed';
 const OPEN_WINDOWS_STORAGE_KEY = 'openroom-open-windows';
 const RECENT_SCENES_STORAGE_KEY = 'openroom-recent-scenes';
@@ -237,16 +234,14 @@ function isVideoUrl(url: string): boolean {
 
 const Shell: React.FC = () => {
   const [chatOpen, setChatOpen] = useState(true);
-  const [immersion, setImmersion] = useState(() => loadBoolStorage(IMMERSION_STORAGE_KEY, false));
   const [mobileChatCollapsed, setMobileChatCollapsed] = useState(() =>
-    loadBoolStorage(MOBILE_CHAT_COLLAPSED_KEY, !loadBoolStorage(IMMERSION_STORAGE_KEY, false)),
+    loadBoolStorage(MOBILE_CHAT_COLLAPSED_KEY, true),
   );
   const [showRecents, setShowRecents] = useState(false);
   const [recentsPosition, setRecentsPosition] = useState<{ left: number; bottom: number } | null>(
     null,
   );
   const recentsButtonRef = useRef<HTMLButtonElement>(null);
-  const [showImmersionAppearance, setShowImmersionAppearance] = useState(false);
   const [showSceneMenu, setShowSceneMenu] = useState(false);
   const [showMediaPane, setShowMediaPane] = useState(false);
   const [recentScenes, setRecentScenes] = useState<RecentSceneItem[]>(() => loadRecentScenes());
@@ -326,14 +321,7 @@ const Shell: React.FC = () => {
   const lastCharWallpaperRef = useRef<string | null>(null);
   const [chatZIndex, setChatZIndex] = useState(() => claimZIndex());
   const windows = useWindows();
-  // Persist immersion, mobile chat collapsed, mobile apps open, and open windows across reloads/sleep.
-  useEffect(() => {
-    try {
-      localStorage.setItem(IMMERSION_STORAGE_KEY, immersion ? '1' : '0');
-    } catch {
-      // ignore
-    }
-  }, [immersion]);
+  // Persist mobile chat collapsed and open windows across reloads/sleep.
 
   useEffect(() => {
     try {
@@ -398,24 +386,7 @@ const Shell: React.FC = () => {
     setShowRecents(false);
     setShowSceneMenu(false);
     setShowMediaPane(false);
-    setShowImmersionAppearance(false);
   }, []);
-
-  const handleToggleImmersion = useCallback(() => {
-    setImmersion((prev) => {
-      const next = !prev;
-      if (isMobile) {
-        setShowRecents(false);
-        setShowMediaPane(false);
-        setShowImmersionAppearance(false);
-        if (next) {
-          minimizeAllWindows();
-          setMobileChatCollapsed(false);
-        }
-      }
-      return next;
-    });
-  }, [isMobile]);
 
   const updateActiveCharacterAppearance = useCallback((patch: Partial<CharacterConfig>) => {
     const col = loadCharacterCollectionSync() ?? DEFAULT_COLLECTION;
@@ -558,35 +529,26 @@ const Shell: React.FC = () => {
     [isMobile, windows],
   );
 
-  const handleDesktopPointerMove = useCallback(
-    (e: React.PointerEvent) => {
-      const drag = mobileSwipeRef.current;
-      if (!drag) return;
-      const dx = e.clientX - drag.startX;
-      const dy = e.clientY - drag.startY;
-      if (drag.axis === 'none') {
-        if (Math.abs(dx) < 16 && Math.abs(dy) < 16) return;
-        drag.axis = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
-      }
+  const handleDesktopPointerMove = useCallback((e: React.PointerEvent) => {
+    const drag = mobileSwipeRef.current;
+    if (!drag) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (drag.axis === 'none') {
+      if (Math.abs(dx) < 16 && Math.abs(dy) < 16) return;
+      drag.axis = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
+    }
 
-      if (drag.axis === 'y') {
-        const deltaStep = drag.lastY - e.clientY;
-        drag.lastY = e.clientY;
-        if (immersion) {
-          // Dragging vertically anywhere above immersion chat smoothly adjusts immersion height!
-          window.dispatchEvent(
-            new CustomEvent('openroom-immersion-drag-delta', { detail: { deltaPx: deltaStep } }),
-          );
-        } else if (dy < -46) {
-          // Swipe up anywhere on regular desktop -> raise/maximize chat!
-          mobileSwipeRef.current = null;
-          setMobileChatCollapsed(false);
-          window.dispatchEvent(new Event('openroom-mobile-swipe-up-chat'));
-        }
+    if (drag.axis === 'y') {
+      drag.lastY = e.clientY;
+      if (dy < -46) {
+        // Swipe up anywhere on desktop -> raise chat!
+        mobileSwipeRef.current = null;
+        setMobileChatCollapsed(false);
+        window.dispatchEvent(new Event('openroom-mobile-swipe-up-chat'));
       }
-    },
-    [immersion],
-  );
+    }
+  }, []);
 
   const handleDesktopPointerUp = useCallback(() => {
     mobileSwipeRef.current = null;
@@ -749,7 +711,7 @@ const Shell: React.FC = () => {
     }
     document.documentElement.style.setProperty(
       '--mobile-bottom-inset',
-      mobileKeyboardOpen ? '0px' : '110px',
+      mobileKeyboardOpen ? '0px' : '56px',
     );
   }, [isMobile, mobileKeyboardOpen]);
 
@@ -1229,7 +1191,7 @@ const Shell: React.FC = () => {
           offsetY={activeCharacter.live2d_offset_y ?? 0}
           emotion={activeEmotion}
           isMobile={isMobile}
-          immersion={immersion}
+          immersion={false}
           chatOpen={chatOpen && (!isMobile || !mobileChatCollapsed)}
           openWindowCount={windows.filter((w) => !w.minimized).length}
           onSelectModel={(nextModelId) =>
@@ -1240,14 +1202,14 @@ const Shell: React.FC = () => {
 
       {/* Desktop with app icons */}
       <div
-        className={`${styles.desktop} ${!showDesktopIcons || (!isMobile && immersion) ? styles.immersion : ''}`}
+        className={`${styles.desktop} ${!showDesktopIcons ? styles.immersion : ''}`}
         data-testid="desktop"
         onPointerDown={handleDesktopPointerDown}
         onPointerMove={handleDesktopPointerMove}
         onPointerUp={handleDesktopPointerUp}
         onPointerCancel={handleDesktopPointerUp}
       >
-        {isMobile && !immersion && showDesktopIcons && (
+        {isMobile && showDesktopIcons && (
           <div className={styles.mobileBottomAppsPane} data-testid="mobile-apps-pane">
             <div className={styles.iconGrid}>
               {desktopApps.map((app) => (
@@ -1476,57 +1438,6 @@ const Shell: React.FC = () => {
         </div>
       )}
 
-      {/* Live top-of-screen Immersion Appearance sliders (clear view of bubbles below) */}
-      {isMobile && immersion && showImmersionAppearance && (
-        <div
-          className={styles.immersionAppearanceBar}
-          data-testid="immersion-appearance-bar"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className={styles.immersionAppearanceHeader}>
-            <span>Immersion Bubble Appearance</span>
-            <button
-              type="button"
-              className={styles.recentsClose}
-              onClick={() => setShowImmersionAppearance(false)}
-              aria-label="Close appearance bar"
-            >
-              <X size={15} />
-            </button>
-          </div>
-          <label className={styles.immersionSliderRow}>
-            <span>Opacity: {activeCharacter.immersion_bubble_opacity ?? 74}%</span>
-            <input
-              type="range"
-              min={10}
-              max={100}
-              value={activeCharacter.immersion_bubble_opacity ?? 74}
-              onChange={(e) =>
-                updateActiveCharacterAppearance({
-                  immersion_bubble_opacity: Number(e.target.value),
-                })
-              }
-              data-testid="immersion-opacity-slider"
-            />
-          </label>
-          <label className={styles.immersionSliderRow}>
-            <span>Blur: {activeCharacter.immersion_bubble_blur ?? 16}px</span>
-            <input
-              type="range"
-              min={0}
-              max={30}
-              value={activeCharacter.immersion_bubble_blur ?? 16}
-              onChange={(e) =>
-                updateActiveCharacterAppearance({
-                  immersion_bubble_blur: Number(e.target.value),
-                })
-              }
-              data-testid="immersion-blur-slider"
-            />
-          </label>
-        </div>
-      )}
-
       {/* Scene / Wallpaper Menu (Reset · Mute · Recent Scenes & Video Library) */}
       {showSceneMenu && (
         <div
@@ -1737,8 +1648,7 @@ const Shell: React.FC = () => {
         visible={isMobile ? !(mobileKeyboardOpen && !mobileChatKeyboard) : chatOpen}
         zIndex={isMobile ? 199000 : chatZIndex}
         onFocus={() => setChatZIndex(claimZIndex())}
-        immersion={immersion}
-        onToggleImmersion={handleToggleImmersion}
+        immersion={false}
         onResetScene={handleResetScene}
         onOpenSettings={() => {
           setShowRecents(false);
@@ -1856,12 +1766,12 @@ const Shell: React.FC = () => {
           </button>
 
           <button
-            className={`${styles.barBtn} ${immersion ? styles.liveOn : styles.liveOff}`}
-            onClick={() => setImmersion((v) => !v)}
-            title={immersion ? 'Immersion: ON' : 'Immersion: OFF'}
-            data-testid="immersion-toggle"
+            className={`${styles.barBtn} ${showRecents ? styles.liveOn : styles.liveOff}`}
+            onClick={() => setShowRecents((v) => !v)}
+            title="Apps & open windows"
+            data-testid="desktop-apps-launcher"
           >
-            {immersion ? <EyeOff size={16} /> : <Eye size={16} />}
+            <LayoutGrid size={16} />
           </button>
 
           <button
@@ -1927,8 +1837,8 @@ const Shell: React.FC = () => {
             onClick={(e) => e.stopPropagation()}
             data-testid="recents-panel"
           >
-            {/* In Mobile Immersion: Condensed scrollable App Menu at the top */}
-            {isMobile && immersion && (
+            {/* Condensed scrollable App Menu at the top ONLY when home/desktop apps are hidden */}
+            {!showDesktopIcons && (
               <div className={styles.recentsSection}>
                 <div className={styles.recentsHeader}>
                   <span>Apps</span>
@@ -1945,7 +1855,7 @@ const Shell: React.FC = () => {
                       data-testid={`recents-app-${app.appId}`}
                       onClick={() => {
                         setShowRecents(false);
-                        setMobileChatCollapsed(true);
+                        if (isMobile) setMobileChatCollapsed(true);
                         if (app.appId === CANVAS_APP_ID) {
                           window.dispatchEvent(new Event('openroom-open-canvas'));
                         } else {
@@ -1972,19 +1882,9 @@ const Shell: React.FC = () => {
               </div>
             )}
 
-            {/* Mobile Quick Controls (Immersion · Wallpaper · Music · Reactivity) */}
+            {/* Mobile Quick Controls (Wallpaper · Music · Reactivity) */}
             {isMobile && (
               <div className={styles.recentsQuickBar} data-testid="recents-quick-controls">
-                <button
-                  type="button"
-                  className={`${styles.recentsQuickBtn} ${immersion ? styles.liveOn : ''}`}
-                  onClick={handleToggleImmersion}
-                  title={immersion ? 'Exit Immersion mode' : 'Enter Immersion mode'}
-                  data-testid="immersion-toggle"
-                >
-                  {immersion ? <EyeOff size={16} /> : <Eye size={16} />}
-                  <span>{immersion ? 'Immersion' : 'Regular'}</span>
-                </button>
                 <button
                   type="button"
                   className={styles.recentsQuickBtn}
@@ -2029,7 +1929,7 @@ const Shell: React.FC = () => {
             {/* Recent open apps as easy-to-tap horizontal bars */}
             <div className={styles.recentsHeader}>
               <span>Recent apps</span>
-              {!(isMobile && immersion) && (
+              {showDesktopIcons && (
                 <button className={styles.recentsClose} onClick={() => setShowRecents(false)}>
                   <X size={16} />
                 </button>
@@ -2072,7 +1972,7 @@ const Shell: React.FC = () => {
             title="Recent apps"
             data-testid="mobile-recents"
           >
-            <LayoutGrid size={20} />
+            <LayoutGrid size={16} />
           </button>
           <button
             className={`${styles.mobileNavBtn} ${styles.mobileCloseAppBtn}`}
@@ -2081,7 +1981,7 @@ const Shell: React.FC = () => {
             title="Close open app"
             data-testid="mobile-close-app"
           >
-            <XSquare size={20} />
+            <XSquare size={16} />
           </button>
           <button
             className={`${styles.mobileNavBtn} ${styles.mobileHomeBtn}`}
@@ -2089,7 +1989,7 @@ const Shell: React.FC = () => {
             title="Home"
             data-testid="mobile-home"
           >
-            <Home size={22} />
+            <Home size={17} />
           </button>
           <button
             className={`${styles.mobileNavBtn} ${styles.mobileChatNavBtn}`}
@@ -2097,7 +1997,7 @@ const Shell: React.FC = () => {
             title={mobileChatCollapsed ? 'Open chat' : 'Collapse chat'}
             data-testid="mobile-chat"
           >
-            <MessageCircle size={20} />
+            <MessageCircle size={16} />
           </button>
           <button
             className={`${styles.mobileNavBtn} ${styles.mobileStopNavBtn}`}
@@ -2105,7 +2005,7 @@ const Shell: React.FC = () => {
             title="Stop AI until your next message"
             data-testid="mobile-stop"
           >
-            <Square size={18} />
+            <Square size={14} />
           </button>
         </nav>
       )}
