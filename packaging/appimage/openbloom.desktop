@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=OpenBloom
+Comment=Local-first AI desktop companion
+Exec=AppRun
+Icon=openbloom
+Terminal=false
+Categories=Utility;Network;

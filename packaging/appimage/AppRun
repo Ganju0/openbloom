@@ -1,0 +1,32 @@
+#!/bin/sh
+set -eu
+
+HERE="$(dirname "$(readlink -f "$0")")"
+PAYLOAD="$HERE/usr/share/openbloom"
+RUNTIME="${XDG_DATA_HOME:-$HOME/.local/share}/openbloom/runtime"
+
+export NODE_ENV=production
+export PORT="${PORT:-3000}"
+export OPENROOM_DATA_DIR="${OPENROOM_DATA_DIR:-$HOME/.openroom}"
+
+mkdir -p "$RUNTIME"
+ln -sfn "$PAYLOAD/node_modules" "$RUNTIME/node_modules"
+cp -a "$PAYLOAD/package.json" "$PAYLOAD/pnpm-workspace.yaml" "$RUNTIME/"
+
+STAMP="$(stat -c %Y "$PAYLOAD/apps/webuiapps/dist/index.html")"
+if [ ! -f "$RUNTIME/apps/webuiapps/dist/index.html" ] || [ "$(cat "$RUNTIME/.build" 2>/dev/null || true)" != "$STAMP" ]; then
+  rm -rf "$RUNTIME/apps"
+  cp -a "$PAYLOAD/apps" "$RUNTIME/apps"
+  printf '%s' "$STAMP" > "$RUNTIME/.build"
+fi
+
+cd "$RUNTIME/apps/webuiapps"
+"$HERE/usr/bin/node" ../../node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port "$PORT" &
+PID=$!
+trap 'kill "$PID" 2>/dev/null || true' EXIT INT TERM
+
+if [ -z "${OPENBLOOM_NO_BROWSER:-}" ] && command -v xdg-open >/dev/null 2>&1; then
+  ( sleep 2; xdg-open "http://127.0.0.1:$PORT" >/dev/null 2>&1 || true ) &
+fi
+
+wait "$PID"

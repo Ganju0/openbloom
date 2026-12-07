@@ -113,6 +113,30 @@ works exactly as in `start.sh`; the build stage compiles the frontend, the runti
   your UID and SELinux hosts are labelled correctly.
 - Terminal access stays off unless `OPENROOM_TERMINAL_ENABLED=1` is set in `.env`.
 
+## Linux desktop (AppImage)
+
+```bash
+./packaging/appimage/build.sh
+./dist-appimage/OpenBloom-x86_64.AppImage
+```
+
+The build bundles the frontend, `node_modules`, and a pinned Node runtime into one file
+(`dist-appimage/OpenBloom-<arch>.AppImage`, ~210 MB). The launcher:
+
+- runs `vite preview` bound to `127.0.0.1` on `PORT` (default 3000) and opens the browser unless
+  `OPENBLOOM_NO_BROWSER=1` is set;
+- keeps data in `OPENROOM_DATA_DIR` (default `~/.openroom`, same as the shell launchers);
+- copies the app tree once to `${XDG_DATA_HOME:-~/.local/share}/openbloom/runtime` because Vite
+  writes a temporary file next to `vite.config.ts`, which a read-only AppImage mount forbids. The
+  copy is refreshed when the bundled `dist` changes.
+
+If FUSE is unavailable, run it with `APPIMAGE_EXTRACT_AND_RUN=1`. The build works on x86_64 and
+aarch64 hosts; `NODE_VERSION` and `OUT_DIR` override the runtime version and output directory.
+
+Flatpak is not packaged yet. The payload is the same runtime, so a manifest would need the
+`org.freedesktop.Platform` runtime plus `--share=network` and a `--persist=.openroom` mapping for
+the data directory.
+
 ## Backends
 
 Select the provider in **Settings → Global settings**; use the refresh button next to the model
