@@ -545,38 +545,43 @@ const Shell: React.FC = () => {
     });
   }, []);
 
-  const applySceneWallpaper = useCallback((url: string, loop = true, label?: string) => {
-    setWallpaper(url);
-    setWallpaperLoop(loop);
-    setShowSceneMenu(false);
-    setRecentScenes((prev) => {
-      const entry: RecentSceneItem = {
-        url,
-        label: labelFromSceneUrl(url, label),
-        isVideo: isVideoUrl(url),
-        loop,
-        at: Date.now(),
-      };
-      const next = [entry, ...prev.filter((item) => item.url !== url)].slice(0, 12);
-      try {
-        localStorage.setItem(recentScenesKey(activeCharIdRef.current), JSON.stringify(next));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-    idb
-      .putTextFilesByJSON({
-        files: [
-          {
-            path: '/wallpaper',
-            name: 'state.json',
-            content: JSON.stringify({ selected_wallpaper: url }),
-          },
-        ],
-      })
-      .catch(() => {});
-  }, []);
+  const applySceneWallpaper = useCallback(
+    (url: string, loop = true, label?: string) => {
+      setWallpaper(url);
+      setWallpaperLoop(loop);
+      setShowSceneMenu(false);
+      setRecentScenes((prev) => {
+        const entry: RecentSceneItem = {
+          url,
+          label: labelFromSceneUrl(url, label),
+          isVideo: isVideoUrl(url),
+          loop,
+          at: Date.now(),
+        };
+        const next = [entry, ...prev.filter((item) => item.url !== url)].slice(0, 12);
+        try {
+          localStorage.setItem(recentScenesKey(activeCharIdRef.current), JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+      // Persist on the host character config so other browsers & devices load the same wallpaper
+      updateActiveCharacterAppearance({ wallpaper: url });
+      idb
+        .putTextFilesByJSON({
+          files: [
+            {
+              path: '/wallpaper',
+              name: 'state.json',
+              content: JSON.stringify({ selected_wallpaper: url }),
+            },
+          ],
+        })
+        .catch(() => {});
+    },
+    [updateActiveCharacterAppearance],
+  );
 
   const handleDesktopPointerDown = useCallback(
     (e: React.PointerEvent) => {
