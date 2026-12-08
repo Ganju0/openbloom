@@ -13,13 +13,20 @@ displayDesc: >
   and browse version history.
 
 actions:
+  - type: LIST_CHARACTERS
+    name: List Characters
+    description: >
+      List all non-trashed characters with their id, name, avatar_url (portrait),
+      wallpaper, desktop_wallpaper, mobile_wallpaper, theme, and role_mode.
+    params: []
+
   - type: UPDATE_CHARACTER
     name: Update Character
     description: >
-      Stage text-field changes in the character editor. Only works while the user has
-      the Characters app open and AI access is enabled for the active character. The
-      changes are not saved: the user must review and press Save. Omit character_id to
-      edit the active character. Every save is recorded in version history.
+      Stage text or visual field changes (including avatar_url, wallpaper,
+      desktop_wallpaper, mobile_wallpaper, theme, role_mode) in the character editor.
+      Only works while the user has the Characters app open and AI access is enabled.
+      The changes are not saved until the user reviews and presses Save.
     params:
       - name: character_id
         type: string
@@ -44,6 +51,30 @@ actions:
       - name: desktop_instructions
         type: string
         description: Instructions for how the character uses desktop apps, tools, and canvas.
+        required: false
+      - name: avatar_url
+        type: string
+        description: Portrait / default avatar image URL (e.g. from Image Studio or Album).
+        required: false
+      - name: wallpaper
+        type: string
+        description: Scene wallpaper URL (image or video).
+        required: false
+      - name: desktop_wallpaper
+        type: string
+        description: Landscape desktop wallpaper override URL (16:9).
+        required: false
+      - name: mobile_wallpaper
+        type: string
+        description: Portrait mobile wallpaper override URL (9:16).
+        required: false
+      - name: theme
+        type: string
+        description: Theme preset id (optional).
+        required: false
+      - name: role_mode
+        type: string
+        description: Role preset: "character" (safe RP defaults) or "assistant" (full capabilities).
         required: false
 
   - type: CREATE_CHARACTER
@@ -73,4 +104,28 @@ actions:
       - name: desktop_instructions
         type: string
         description: Instructions for how the character uses desktop apps, tools, and canvas.
+        required: false
+      - name: avatar_url
+        type: string
+        description: Portrait / default avatar image URL (e.g. from Image Studio or Album).
+        required: false
+      - name: wallpaper
+        type: string
+        description: Scene wallpaper URL (image or video).
+        required: false
+      - name: desktop_wallpaper
+        type: string
+        description: Landscape desktop wallpaper override URL (16:9).
+        required: false
+      - name: mobile_wallpaper
+        type: string
+        description: Portrait mobile wallpaper override URL (9:16).
+        required: false
+      - name: theme
+        type: string
+        description: Theme preset id (optional).
+        required: false
+      - name: role_mode
+        type: string
+        description: Role preset: "character" (safe RP defaults) or "assistant" (full capabilities).
         required: false

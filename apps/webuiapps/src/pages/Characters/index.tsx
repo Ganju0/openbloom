@@ -115,12 +115,33 @@ const Characters: React.FC = () => {
 
     const params = action.params ?? {};
 
+    if (action.action_type === 'LIST_CHARACTERS') {
+      const list = Object.values(collection.items)
+        .filter((c) => !c.trashed)
+        .map((c) => ({
+          id: c.id,
+          name: c.character_name,
+          active: c.id === collection.activeId,
+          role_mode: c.role_mode ?? 'assistant',
+          avatar_url: c.character_meta_info?.base_image_url || '',
+          wallpaper: c.wallpaper || '',
+          desktop_wallpaper: c.desktop_wallpaper || '',
+          mobile_wallpaper: c.mobile_wallpaper || '',
+          theme: c.theme || DEFAULT_THEME_ID,
+          tags: c.tags ?? [],
+        }));
+      return JSON.stringify({ activeId: collection.activeId, characters: list });
+    }
+
     if (action.action_type === 'UPDATE_CHARACTER') {
       const targetId = params.character_id || active.id;
       const target = collection.items[targetId];
       if (!target) return 'error: character not found';
 
-      const updated: CharacterConfig = { ...target };
+      const updated: CharacterConfig = {
+        ...target,
+        character_meta_info: { ...target.character_meta_info },
+      };
       if (params.name !== undefined) {
         updated.character_name = params.name.trim() || target.character_name;
       }
@@ -129,6 +150,27 @@ const Characters: React.FC = () => {
       if (params.greetings !== undefined) updated.greetings = parseGreetings(params.greetings);
       if (params.desktop_instructions !== undefined) {
         updated.desktop_instructions = params.desktop_instructions.trim() || undefined;
+      }
+      if (params.avatar_url !== undefined) {
+        updated.character_meta_info = {
+          ...updated.character_meta_info,
+          base_image_url: params.avatar_url.trim() || undefined,
+        };
+      }
+      if (params.wallpaper !== undefined) {
+        updated.wallpaper = params.wallpaper.trim() || undefined;
+      }
+      if (params.desktop_wallpaper !== undefined) {
+        updated.desktop_wallpaper = params.desktop_wallpaper.trim() || undefined;
+      }
+      if (params.mobile_wallpaper !== undefined) {
+        updated.mobile_wallpaper = params.mobile_wallpaper.trim() || undefined;
+      }
+      if (params.theme !== undefined && params.theme.trim()) {
+        updated.theme = params.theme.trim();
+      }
+      if (params.role_mode === 'character' || params.role_mode === 'assistant') {
+        updated.role_mode = params.role_mode;
       }
 
       setAiDraft({ character: updated, nonce: Date.now() });
@@ -139,6 +181,11 @@ const Characters: React.FC = () => {
       const name = params.name?.trim();
       if (!name) return 'error: missing name';
       const id = generateCharacterId();
+      const avatarUrl = params.avatar_url?.trim() || '';
+      const roleMode =
+        params.role_mode === 'character' || params.role_mode === 'assistant'
+          ? params.role_mode
+          : 'character';
       const character: CharacterConfig = {
         id,
         character_name: name,
@@ -146,11 +193,14 @@ const Characters: React.FC = () => {
         desktop_instructions: params.desktop_instructions?.trim() || undefined,
         greetings: parseGreetings(params.greetings),
         tags: parseList(params.tags),
+        role_mode: roleMode,
         avatar_mode: 'card',
         character_emotion_list: [...CHARACTER_EMOTION_LIST],
-        character_meta_info: { base_image_url: '' },
-        theme: DEFAULT_THEME_ID,
-        wallpaper: DEFAULT_WALLPAPER,
+        character_meta_info: { base_image_url: avatarUrl },
+        theme: params.theme?.trim() || DEFAULT_THEME_ID,
+        wallpaper: params.wallpaper?.trim() || avatarUrl || DEFAULT_WALLPAPER,
+        desktop_wallpaper: params.desktop_wallpaper?.trim() || undefined,
+        mobile_wallpaper: params.mobile_wallpaper?.trim() || undefined,
         wallpaperFit: 'cover',
         wallpaperPosition: 'center',
         character_app_access: false,

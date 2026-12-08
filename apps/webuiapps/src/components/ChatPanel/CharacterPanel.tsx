@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Plus, Trash2, Check, Upload, Search, Star } from 'lucide-react';
+import { X, Plus, Trash2, Check, Upload, Search, Star, Images } from 'lucide-react';
 import {
   type CharacterConfig,
   type CharacterCollection,
@@ -16,6 +16,7 @@ import { DEFAULT_WALLPAPER } from '@/lib/appearance';
 import { extractPaletteFromImage } from '@/lib/palette';
 import { fetchLive2DModels, type Live2DModelInfo } from '@/lib/live2dManager';
 import { getDesktopApps, isAppHiddenByDefault } from '@/lib/appRegistry';
+import MediaPickerModal from '@/components/MediaPickerModal';
 import PersonasTab from './PersonasTab';
 import styles from './panel.module.scss';
 
@@ -481,6 +482,14 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
             </button>
           </div>
         )}
+        <MediaPickerModal
+          open={mediaPickerTarget !== null}
+          title={mediaPickerTarget?.title}
+          accept={mediaPickerTarget?.accept}
+          currentUrl={mediaPickerTarget?.currentUrl}
+          onSelect={(url) => mediaPickerTarget?.onPick(url)}
+          onClose={() => setMediaPickerTarget(null)}
+        />
       </div>
     </div>
   );
@@ -533,6 +542,12 @@ const CharacterEditor: React.FC<{
   const [imageUploading, setImageUploading] = useState<
     'avatar' | 'wallpaper' | 'desktop_wallpaper' | 'mobile_wallpaper' | null
   >(null);
+  const [mediaPickerTarget, setMediaPickerTarget] = useState<{
+    title: string;
+    accept: 'image' | 'video' | 'all';
+    currentUrl: string;
+    onPick: (url: string) => void;
+  } | null>(null);
   const [imageUploadError, setImageUploadError] = useState<string | null>(null);
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const wallpaperInputRef = useRef<HTMLInputElement>(null);
@@ -1077,6 +1092,24 @@ const CharacterEditor: React.FC<{
                     placeholder="https://..."
                   />
                   <button
+                    type="button"
+                    className={styles.addBtn}
+                    onClick={() =>
+                      setMediaPickerTarget({
+                        title: 'Choose Default Avatar',
+                        accept: 'image',
+                        currentUrl: imageUrl,
+                        onPick: (url) => {
+                          setImageUrl(url);
+                          if (!wallpaper.trim()) setWallpaper(url);
+                        },
+                      })
+                    }
+                    data-testid="character-avatar-album-pick"
+                  >
+                    <Images size={14} /> Album
+                  </button>
+                  <button
                     className={styles.addBtn}
                     onClick={() => avatarInputRef.current?.click()}
                     disabled={imageUploading !== null}
@@ -1147,6 +1180,21 @@ const CharacterEditor: React.FC<{
                     placeholder="https://... (blank = default)"
                   />
                   <button
+                    type="button"
+                    className={styles.addBtn}
+                    onClick={() =>
+                      setMediaPickerTarget({
+                        title: 'Choose Scene Wallpaper',
+                        accept: 'all',
+                        currentUrl: wallpaper,
+                        onPick: (url) => setWallpaper(url),
+                      })
+                    }
+                    data-testid="character-wallpaper-album-pick"
+                  >
+                    <Images size={14} /> Album
+                  </button>
+                  <button
                     className={styles.addBtn}
                     onClick={() => wallpaperInputRef.current?.click()}
                     disabled={imageUploading !== null}
@@ -1213,6 +1261,21 @@ const CharacterEditor: React.FC<{
                     data-testid="character-desktop-wallpaper"
                   />
                   <button
+                    type="button"
+                    className={styles.addBtn}
+                    onClick={() =>
+                      setMediaPickerTarget({
+                        title: 'Choose Desktop Wallpaper (Landscape)',
+                        accept: 'all',
+                        currentUrl: desktopWallpaper,
+                        onPick: (url) => setDesktopWallpaper(url),
+                      })
+                    }
+                    data-testid="character-desktop-wallpaper-album-pick"
+                  >
+                    <Images size={14} /> Album
+                  </button>
+                  <button
                     className={styles.addBtn}
                     onClick={() => desktopWallpaperInputRef.current?.click()}
                     disabled={imageUploading !== null}
@@ -1247,6 +1310,21 @@ const CharacterEditor: React.FC<{
                     placeholder="Blank = use Scene Wallpaper above"
                     data-testid="character-mobile-wallpaper"
                   />
+                  <button
+                    type="button"
+                    className={styles.addBtn}
+                    onClick={() =>
+                      setMediaPickerTarget({
+                        title: 'Choose Mobile Wallpaper (Portrait)',
+                        accept: 'all',
+                        currentUrl: mobileWallpaper,
+                        onPick: (url) => setMobileWallpaper(url),
+                      })
+                    }
+                    data-testid="character-mobile-wallpaper-album-pick"
+                  >
+                    <Images size={14} /> Album
+                  </button>
                   <button
                     className={styles.addBtn}
                     onClick={() => mobileWallpaperInputRef.current?.click()}
@@ -1365,12 +1443,28 @@ const CharacterEditor: React.FC<{
                             <img src={emotionImages[e]} alt={e} className={styles.emotionThumb} />
                           ))}
                       </div>
-                      <input
-                        className={styles.input}
-                        value={emotionImages[e] || ''}
-                        onChange={(ev) => updateEmotionImage(e, ev.target.value)}
-                        placeholder={`Image/Video URL for "${e}" (optional)`}
-                      />
+                      <div className={styles.uploadRow}>
+                        <input
+                          className={styles.input}
+                          value={emotionImages[e] || ''}
+                          onChange={(ev) => updateEmotionImage(e, ev.target.value)}
+                          placeholder={`Image/Video URL for "${e}" (optional)`}
+                        />
+                        <button
+                          type="button"
+                          className={styles.addBtn}
+                          onClick={() =>
+                            setMediaPickerTarget({
+                              title: `Choose media for "${e}"`,
+                              accept: 'all',
+                              currentUrl: emotionImages[e] || '',
+                              onPick: (url) => updateEmotionImage(e, url),
+                            })
+                          }
+                        >
+                          <Images size={13} /> Pick
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1460,6 +1554,14 @@ const CharacterEditor: React.FC<{
             </div>
           </div>
         )}
+        <MediaPickerModal
+          open={mediaPickerTarget !== null}
+          title={mediaPickerTarget?.title}
+          accept={mediaPickerTarget?.accept}
+          currentUrl={mediaPickerTarget?.currentUrl}
+          onSelect={(url) => mediaPickerTarget?.onPick(url)}
+          onClose={() => setMediaPickerTarget(null)}
+        />
       </div>
     </div>
   );

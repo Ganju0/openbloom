@@ -27,6 +27,7 @@ import {
   loadSavedWorkflows,
   runComfyApiWorkflow,
   saveWorkflowPreset,
+  uploadImageUrlToComfy,
   type ComfyApiWorkflow,
   type SavedComfyWorkflow,
 } from '@/lib/comfyWorkflows';
@@ -495,6 +496,7 @@ const ImageStudio: React.FC = () => {
         frames?: number;
         cfg?: number;
         seed?: number;
+        imageUrl?: string;
       },
     ): Promise<StudioImage[]> => {
       const cfg = await resolveImageCfg();
@@ -505,6 +507,15 @@ const ImageStudio: React.FC = () => {
       setBusy(true);
       setError(null);
       try {
+        let uploadedImageName: string | undefined;
+        if (overrides?.imageUrl?.trim()) {
+          setStatus('Uploading reference image to ComfyUI…');
+          uploadedImageName = await uploadImageUrlToComfy(
+            baseUrl,
+            overrides.imageUrl.trim(),
+            ctrl.signal,
+          );
+        }
         const effectivePrompt = overrides?.prompt ?? prompt.trim();
         const patched = applyParamsToWorkflow(workflow, {
           prompt: effectivePrompt || undefined,
@@ -516,6 +527,7 @@ const ImageStudio: React.FC = () => {
           frames: (overrides?.frames ?? frames) > 0 ? (overrides?.frames ?? frames) : undefined,
           cfg: overrides?.cfg ?? cfgScale,
           seed: overrides?.seed ?? seed,
+          imageName: uploadedImageName,
         });
         const outputs = await runComfyApiWorkflow(baseUrl, patched, setStatus, ctrl.signal);
         const saved = await persistOutputsToGallery(outputs, effectivePrompt || 'ComfyUI Output');
@@ -762,6 +774,7 @@ const ImageStudio: React.FC = () => {
           setRawJsonDraft(JSON.stringify(parsed, null, 2));
           const saved = await runWorkflowNow(parsed, {
             prompt: typeof p.prompt === 'string' ? p.prompt : undefined,
+            imageUrl: typeof p.image_url === 'string' ? p.image_url : undefined,
           });
           return `success: generated ${saved.length} output(s): ${saved.map((s) => s.src).join(', ')} (call view_image on an image url to visually inspect it)`;
         } catch (e) {
@@ -806,6 +819,7 @@ const ImageStudio: React.FC = () => {
               frames: p.frames !== undefined ? Number(p.frames) : undefined,
               cfg: p.cfg !== undefined ? Number(p.cfg) : undefined,
               seed: p.seed !== undefined ? Number(p.seed) : undefined,
+              imageUrl: typeof p.image_url === 'string' ? p.image_url : undefined,
             });
             return `success: generated ${saved.length} output(s): ${saved.map((s) => s.src).join(', ')} (call view_image on an image url to visually inspect it)`;
           } catch (e) {

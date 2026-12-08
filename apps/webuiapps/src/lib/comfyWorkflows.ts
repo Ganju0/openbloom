@@ -25,6 +25,7 @@ export interface ComfyWorkflowParams {
   cfg?: number;
   seed?: number;
   frames?: number;
+  imageName?: string;
 }
 
 export interface DetectedWorkflowBindings {
@@ -36,6 +37,7 @@ export interface DetectedWorkflowBindings {
   stepsNode?: { nodeId: string; key: string; current: number };
   cfgNode?: { nodeId: string; key: string; current: number };
   seedNode?: { nodeId: string; key: string; current: number };
+  loadImageNode?: { nodeId: string; key: string; current: string };
   isVideo: boolean;
 }
 
@@ -633,6 +635,15 @@ export function inspectComfyWorkflow(workflow: ComfyApiWorkflow): DetectedWorkfl
         }
       }
     }
+
+    // Reference / input image loader (LoadImage)
+    if (
+      !bindings.loadImageNode &&
+      /loadimage/i.test(node.class_type) &&
+      typeof inputs.image === 'string'
+    ) {
+      bindings.loadImageNode = { nodeId, key: 'image', current: inputs.image };
+    }
   }
 
   // Pick positive vs negative prompt node
@@ -687,6 +698,9 @@ export function applyParamsToWorkflow(
   }
   if (b.framesNode && typeof params.frames === 'number' && params.frames >= 1) {
     cloned[b.framesNode.nodeId].inputs[b.framesNode.key] = Math.round(params.frames);
+  }
+  if (b.loadImageNode && typeof params.imageName === 'string' && params.imageName.trim()) {
+    cloned[b.loadImageNode.nodeId].inputs[b.loadImageNode.key] = params.imageName.trim();
   }
   if (b.stepsNode && typeof params.steps === 'number' && params.steps >= 1) {
     cloned[b.stepsNode.nodeId].inputs[b.stepsNode.key] = Math.round(params.steps);
@@ -805,6 +819,44 @@ function arrayBufferToBase64(buf: ArrayBuffer): string {
     bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
   return btoa(bin);
+}
+
+/**
+ * Fetch an image URL (same-origin /api/session-data, data URL, or public path) and upload it
+ * to ComfyUI /upload/image so it can be referenced by a LoadImage node.
+ */
+export async function uploadImageUrlToComfy(
+  baseUrl: string,
+  imageUrl: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const base = normalizeBaseUrl(baseUrl);
+  const res = await fetch(imageUrl, { signal });
+  if (!res.ok) {
+    throw new Error(`Could not fetch reference image (${res.status}): ${imageUrl.slice(0, 80)}`);
+  }
+  const blob = await res.blob();
+  const mime = blob.type || 'image/png';
+  const ext =
+    mime.includes('jpeg') || mime.includes('jpg') ? 'jpg' : mime.includes('webp') ? 'webp' : 'png';
+  const filename = `openbloom_ref_${Date.now()}.${ext}`;
+  const form = new FormData();
+  form.append('image', blob, filename);
+  form.append('overwrite', 'true');
+
+  const upRes = await fetch(COMFY_PROXY_PATH, {
+    method: 'POST',
+    headers: { 'X-Comfy-Target-URL': `${base}/upload/image` },
+    body: form,
+    signal,
+  });
+  if (!upRes.ok) {
+    const errText = await upRes.text().catch(() => '');
+    throw new Error(`ComfyUI /upload/image failed (${upRes.status}): ${errText.slice(0, 200)}`);
+  }
+  const data = (await upRes.json()) as { name?: string; subfolder?: string };
+  if (!data?.name) throw new Error('ComfyUI /upload/image returned no filename');
+  return data.subfolder ? `${data.subfolder}/${data.name}` : data.name;
 }
 
 /**

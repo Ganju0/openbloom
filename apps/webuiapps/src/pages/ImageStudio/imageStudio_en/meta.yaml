@@ -98,6 +98,10 @@ actions:
         type: number
         required: false
         description: Optional seed override (-1 for random).
+      - name: image_url
+        type: string
+        required: false
+        description: Optional reference/input image URL (e.g. a character portrait) to upload to ComfyUI and wire into the workflow's LoadImage node for editing/outpainting/style-reference.
   - type: RUN_RAW_WORKFLOW
     description: Execute a raw ComfyUI API-format workflow JSON directly on the configured ComfyUI server and save all outputs to Image Studio and Album.
     params:
@@ -109,3 +113,7 @@ actions:
         type: string
         required: false
         description: Optional label/prompt text to patch into detected prompt node and save with the output.
+      - name: image_url
+        type: string
+        required: false
+        description: Optional reference/input image URL to upload to ComfyUI and patch into any LoadImage node.
