@@ -44,6 +44,7 @@ import {
   XSquare,
   Trash2,
   Pin,
+  Download,
   Cpu,
   GitBranch,
   BookMarked,
@@ -1698,6 +1699,37 @@ const Shell: React.FC = () => {
                 <Upload size={14} />
                 Load HTML wallpaper
               </button>
+              {isHtmlWallpaper && (
+                <button
+                  type="button"
+                  className={styles.sceneMenuActionBtn}
+                  onClick={() => {
+                    void (async () => {
+                      try {
+                        const res = await fetch(wallpaper);
+                        const html = await res.text();
+                        const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        const rawName =
+                          decodeURIComponent(wallpaper).split('/').pop() || 'wallpaper.html';
+                        a.href = url;
+                        a.download = rawName.endsWith('.html') ? rawName : `${rawName}.html`;
+                        document.body.appendChild(a);
+                        a.click();
+                        a.remove();
+                        setTimeout(() => URL.revokeObjectURL(url), 1000);
+                      } catch {
+                        // ignore download error
+                      }
+                    })();
+                  }}
+                  data-testid="scene-download-html"
+                >
+                  <Download size={14} />
+                  Download HTML wallpaper
+                </button>
+              )}
               <input
                 ref={htmlWallpaperInputRef}
                 type="file"
