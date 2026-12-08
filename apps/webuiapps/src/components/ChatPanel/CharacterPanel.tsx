@@ -483,14 +483,6 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
             </button>
           </div>
         )}
-        <MediaPickerModal
-          open={mediaPickerTarget !== null}
-          title={mediaPickerTarget?.title}
-          accept={mediaPickerTarget?.accept}
-          currentUrl={mediaPickerTarget?.currentUrl}
-          onSelect={(url) => mediaPickerTarget?.onPick(url)}
-          onClose={() => setMediaPickerTarget(null)}
-        />
       </div>
     </div>
   );
