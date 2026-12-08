@@ -1,0 +1,79 @@
+app_id: 17
+app_name: animationstudio
+app_display_name: Reaction Studio
+version: "2.0.0"
+description: >
+  Character Reaction & Visual Production Studio. Includes a Reactions Matrix tab
+  (columns = emotions such as idle, happy, shy, peaceful, sad, angry + custom emotions)
+  with H3 reference images, editable prompts, live WebGL chroma-key previews, and an
+  Image Gen tab for portraits and desktop/mobile wallpapers. The AI can inspect the board,
+  fill prompts, stage visuals, and trigger H3 renders, but ONLY the user can press
+  "Save to Character" to commit changes to a character card.
+displayDesc: >
+  Create idle loops, emotion reaction videos (chroma-keyed or full-scene), and character wallpapers.
+
+actions:
+  - type: GET_BOARD
+    name: Get Reaction Board
+    description: >
+      Inspect the active character in Reaction Studio: stage mode, staged avatar/wallpapers,
+      and all emotion columns (id, label, refImage, prompt, outputs, selectedOutput).
+    params: []
+
+  - type: SET_EMOTION_PROMPT
+    name: Set Emotion Prompt
+    description: >
+      Stage or update the H3 prompt (and optional reference image_url) for an emotion column
+      (e.g. idle, happy, shy, peaceful, depressing, angry, or a custom emotion name).
+      Creates the column if it does not exist yet.
+    params:
+      - name: emotion
+        type: string
+        required: true
+        description: Emotion id (e.g. "idle", "happy", "shy", "surprised").
+      - name: prompt
+        type: string
+        required: true
+        description: Full MiniMax H3 structured I2VA prompt for this emotion.
+      - name: image_url
+        type: string
+        required: false
+        description: Optional H3 reference image URL for this column.
+
+  - type: GENERATE_REACTION
+    name: Generate Emotion Reaction
+    description: >
+      Start a MiniMax H3 video render for an emotion column. The output is appended to that
+      column for the user to preview (with live chroma-key) and choose whether to Keep and Save.
+    params:
+      - name: emotion
+        type: string
+        required: true
+        description: Target emotion column id (e.g. "idle", "happy").
+      - name: prompt
+        type: string
+        required: false
+        description: Optional prompt override for this render.
+      - name: image_url
+        type: string
+        required: false
+        description: Optional reference image URL override.
+
+  - type: STAGE_VISUALS
+    name: Stage Character Visuals
+    description: >
+      Stage portrait (avatar_url), desktop_wallpaper (16:9), or mobile_wallpaper (9:16)
+      into Reaction Studio for the user to review and press Save to Character.
+    params:
+      - name: avatar_url
+        type: string
+        required: false
+        description: Staged portrait/avatar image URL.
+      - name: desktop_wallpaper
+        type: string
+        required: false
+        description: Staged landscape desktop wallpaper URL (16:9).
+      - name: mobile_wallpaper
+        type: string
+        required: false
+        description: Staged portrait mobile wallpaper URL (9:16).

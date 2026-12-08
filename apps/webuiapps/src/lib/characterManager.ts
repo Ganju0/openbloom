@@ -284,7 +284,7 @@ export const DEFAULT_COLLECTION: CharacterCollection = {
   defaultsVersion: 9,
 };
 
-const DEFAULTS_VERSION = 10;
+const DEFAULTS_VERSION = 11;
 
 /**
  * Add bundled defaults that were introduced after a collection was created and
@@ -371,13 +371,25 @@ export function migrateDefaultCharacters(collection: CharacterCollection): Chara
     };
   }
 
-  // v10: update Sakura with full awareness of OpenBloom features, apps, icons, and controls.
-  if (version < 10 && items.sakura && items.sakura !== DEFAULT_SAKURA) {
-    items.sakura = {
-      ...items.sakura,
-      character_desc: DEFAULT_SAKURA.character_desc,
-      desktop_instructions: DEFAULT_SAKURA.desktop_instructions,
-    };
+  // v11: update Sakura and DeepSeek-chan with Image Studio ComfyUI, Reaction Studio (H3 + chroma-key),
+  // vision tools (view_image, list_album_images, capture_ui_screenshot), write_user_file, and Characters staging.
+  if (version < 11) {
+    if (items.sakura && items.sakura !== DEFAULT_SAKURA) {
+      items.sakura = {
+        ...items.sakura,
+        character_desc: DEFAULT_SAKURA.character_desc,
+        desktop_instructions: DEFAULT_SAKURA.desktop_instructions,
+      };
+    }
+    if (
+      items[DEFAULT_DEEPSEEK_WHALE.id] &&
+      items[DEFAULT_DEEPSEEK_WHALE.id] !== DEFAULT_DEEPSEEK_WHALE
+    ) {
+      items[DEFAULT_DEEPSEEK_WHALE.id] = {
+        ...items[DEFAULT_DEEPSEEK_WHALE.id],
+        desktop_instructions: DEFAULT_DEEPSEEK_WHALE.desktop_instructions,
+      };
+    }
   }
 
   // Sakura is the default whenever the current selection is a bundled default.

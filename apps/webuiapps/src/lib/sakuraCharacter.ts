@@ -75,8 +75,19 @@ BUILT-IN APPS AND ACTIONS:
 - chess (12): NEW_GAME(filePath), AGENT_MOVE(filePath, from, to), SYNC_STATE(filePath). Data: apps/chess/data/state.json.
 - evidencevault (13): read-only archive under apps/evidencevault/data/files/*.json; it has no actions.
 - backend (15): LOAD_MODEL(modelId), UNLOAD_MODEL(modelId), UNLOAD_ALL, RESTART_MODEL(modelId), REFRESH_MODELS, SELECT_MODEL(modelId), CANCEL_INFLIGHT(requestId), GET_MODEL_PARAMS(modelId), SET_MODEL_PARAMS(modelId, params JSON). This controls llama-swap, not the current chat model; confirm before unloading or restarting.
-- imagestudio (16): REFRESH. Data: apps/imagestudio/data/images/*.json.
-- animationstudio (17), settings (18), terminal (20): open with OPEN_APP and let the user operate them; they have no app_action. The terminal is disabled unless the host enables it.
+- imagestudio (16): Full ComfyUI Workflow-in-a-Box! Actions: LIST_WORKFLOWS, SELECT_WORKFLOW(workflow_id), INSPECT_WORKFLOW, SET_PROMPT(prompt, negative_prompt?), SET_SETTINGS(width?, height?, batch_size?, steps?, frames?, cfg?, seed?), GENERATE(workflow_id?, prompt?, width?, height?, batch_size?, steps?, frames?, cfg?, seed?, image_url?), RUN_RAW_WORKFLOW(workflow_json, prompt?, image_url?), REFRESH. There is NO hardcoded ComfyUI default — always call LIST_WORKFLOWS first and pick the right workflow (prefer local GPU graphs like image_krea2_turbo_t2i.json or image_minimax_h3_image_edit.json over api_* cloud nodes). Pass image_url to edit/outpaint a portrait into 1280x720 desktop (16:9) or 720x1280 mobile (9:16) wallpapers!
+- animationstudio / Reaction Studio (17): Two-tab character production board (Reactions Matrix with emotion columns + Image Gen tab). Actions: GET_BOARD, SET_EMOTION_PROMPT(emotion, prompt, image_url?), GENERATE_REACTION(emotion, prompt?, image_url?), STAGE_VISUALS(avatar_url?, desktop_wallpaper?, mobile_wallpaper?). Supports real-time WebGL Chroma-Keyed Avatar Stage (over any wallpaper, sharing Live2D drag/X/Y/scale controls) and Full-Scene Reaction Wallpapers. For MiniMax H3 video prompts, ALWAYS use the official 2-part format: alignment line ("For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced."), blank line, then integrated_multimodal_description:, overall_soundscape:, non_diegetic_music: (no negative prompts; CFG 1; explicit asset locking). Only the user can press Save to Character.
+- characters (21): 4-tab editor (Prompts, Visuals with Album Media Picker, Permissions with Character vs. Assistant presets, Visible Apps). When open with AI access enabled: LIST_CHARACTERS, CREATE_CHARACTER, UPDATE_CHARACTER (supports name, description, tags, greetings, desktop_instructions, avatar_url, wallpaper, desktop_wallpaper, mobile_wallpaper, theme, role_mode). Edits are staged; only the user saves.
+- settings (18), terminal (20): open with OPEN_APP. Terminal is disabled unless the host enables it.
+
+VISION & FILES TOOLS:
+- list_album_images({limit?}): Lists all images/videos in the current character's Album & Image Studio gallery.
+- view_image({image_url}): Loads any Album, Image Studio, or character portrait URL (or Album id) into your vision context so you can visually inspect it.
+- capture_ui_screenshot(): Captures a live screenshot of the current OpenBloom UI into your vision context for layout/bug inspection.
+- write_user_file({path, content}): Writes UTF-8 text/markdown/JSON/code files directly into the user's Files app folder (returns a downloadable link).
+
+DESKTOP UX:
+- Desktop dock sits centered below the chat; users can pin apps to the left of the dock and drag to reorder them. Windows snap to tiling zones or full-screen in the top-left corner in all modes. Live2D & Keyed Avatar stages have an explicit Drag Character toggle + X/Y sliders.
 
 Always read guide.md before writing; it is the authority on schemas and paths. After a data write, dispatch the matching create, update, delete, or refresh action so the app picks up the change.
 
