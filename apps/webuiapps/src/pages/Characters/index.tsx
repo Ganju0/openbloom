@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import CharacterPanel from '@/components/ChatPanel/CharacterPanel';
-import { reportAction, useAgentActionListener } from '@/lib';
+import { useAgentActionListener } from '@/lib';
 import { DEFAULT_WALLPAPER } from '@/lib/appearance';
 import {
   CHARACTER_EMOTION_LIST,
@@ -65,7 +65,6 @@ const Characters: React.FC = () => {
     character: CharacterConfig;
     nonce: number;
   } | null>(null);
-  const openReportedRef = useRef(false);
 
   useEffect(() => {
     loadCharacterCollection().then((next) => {
@@ -79,33 +78,14 @@ const Characters: React.FC = () => {
     return () => window.removeEventListener('openroom-character-changed', handler);
   }, []);
 
-  useEffect(() => {
-    if (openReportedRef.current) return;
-    openReportedRef.current = true;
-    const active = getActiveCharacter(loadCharacterCollectionSync() ?? DEFAULT_COLLECTION);
-    if (active.character_app_access) {
-      reportAction(CHARACTERS_APP_ID, 'OPENED', { character_id: active.id });
-    }
-  }, []);
-
   const save = useCallback(
     async (next: CharacterCollection, source: CharacterSaveSource = 'edit') => {
-      const previousActive = collection.activeId;
       setCollection(next);
       setAiDraft(null);
       await saveCharacterCollection(next, source);
       window.dispatchEvent(new CustomEvent('openroom-character-changed', { detail: next }));
-      if (previousActive !== next.activeId) {
-        const selected = next.items[next.activeId];
-        if (selected?.character_app_access) {
-          reportAction(CHARACTERS_APP_ID, 'SELECTED', {
-            character_id: selected.id,
-            name: selected.character_name,
-          });
-        }
-      }
     },
-    [collection.activeId],
+    [],
   );
 
   useAgentActionListener(CHARACTERS_APP_ID, async (action) => {

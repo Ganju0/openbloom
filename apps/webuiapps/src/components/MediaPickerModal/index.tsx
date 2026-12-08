@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { X, Upload, Image as ImageIcon, Film, Link2, Loader2 } from 'lucide-react';
 import { createAppFileApi, generateId } from '@/lib';
 import { saveCharacterImage } from '@/lib/characterImport';
+import { loadCharacterCollectionSync } from '@/lib/characterManager';
 import * as idb from '@/lib/diskStorage';
 import { getSessionPath } from '@/lib/sessionPath';
 import styles from './index.module.scss';
@@ -12,6 +13,8 @@ export interface MediaPickerItem {
   prompt?: string;
   createdAt: number;
   isVideo: boolean;
+  characterId?: string;
+  sessionPath?: string;
 }
 
 export interface MediaPickerModalProps {
@@ -46,6 +49,7 @@ const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
   const [filter, setFilter] = useState<'all' | 'image' | 'video'>(
     accept === 'image' ? 'image' : accept === 'video' ? 'video' : 'all',
   );
+  const [scope, setScope] = useState<'all' | 'current'>('all');
   const [urlDraft, setUrlDraft] = useState('');
   const [showUrlBar, setShowUrlBar] = useState(false);
   const [dragOver, setDragOver] = useState(false);
@@ -60,6 +64,38 @@ const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
     setError(null);
     try {
       const bySrc = new Map<string, MediaPickerItem>();
+      const activeSess = getSessionPath() || '';
+      const activeCharId = activeSess.split('/')[0] || '';
+
+      const upsert = (entry: MediaPickerItem) => {
+        if (!entry.src) return;
+        const prev = bySrc.get(entry.src);
+        bySrc.set(entry.src, {
+          id: entry.id || prev?.id || entry.src,
+          src: entry.src,
+          prompt: entry.prompt || prev?.prompt || '',
+          createdAt: Math.max(Number(entry.createdAt || 0), prev?.createdAt || 0),
+          isVideo: isVideoSrc(entry.src, entry.isVideo || prev?.isVideo),
+          characterId: entry.characterId || prev?.characterId,
+          sessionPath: entry.sessionPath || prev?.sessionPath,
+        });
+      };
+
+      const fetchCrossCharacter = async () => {
+        try {
+          const resp = await fetch('/api/media-library', { cache: 'no-store' });
+          if (!resp.ok) return;
+          const data = (await resp.json()) as { items?: MediaPickerItem[] };
+          if (Array.isArray(data?.items)) {
+            for (const entry of data.items) {
+              upsert(entry);
+            }
+          }
+        } catch {
+          // fall back to current session scan
+        }
+      };
+
       const readDir = async (api: ReturnType<typeof createAppFileApi>) => {
         const files = await api.listFiles('/images').catch(() => []);
         const jsons = files.filter((f) => f.type === 'file' && f.name.endsWith('.json'));
@@ -80,18 +116,19 @@ const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
         );
         for (const entry of loaded) {
           if (!entry?.src) continue;
-          const prev = bySrc.get(entry.src);
-          bySrc.set(entry.src, {
-            id: entry.id || prev?.id || entry.src,
+          upsert({
+            id: entry.id || entry.src,
             src: entry.src,
-            prompt: entry.prompt || prev?.prompt || '',
-            createdAt: Number(entry.createdAt || prev?.createdAt || 0),
-            isVideo: isVideoSrc(entry.src, entry.isVideo || prev?.isVideo),
+            prompt: entry.prompt || '',
+            createdAt: Number(entry.createdAt || 0),
+            isVideo: isVideoSrc(entry.src, entry.isVideo),
+            characterId: activeCharId || undefined,
+            sessionPath: activeSess || undefined,
           });
         }
       };
 
-      await Promise.all([readDir(studioApi), readDir(albumApi)]);
+      await Promise.all([fetchCrossCharacter(), readDir(studioApi), readDir(albumApi)]);
       setItems(Array.from(bySrc.values()).sort((a, b) => b.createdAt - a.createdAt));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -168,13 +205,33 @@ const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
     [onSelect, onClose],
   );
 
+  const activeCharId = (getSessionPath() || '').split('/')[0] || '';
+  const charNameById = useMemo(() => {
+    const col = loadCharacterCollectionSync();
+    const map = new Map<string, string>();
+    if (col?.items) {
+      for (const c of Object.values(col.items)) {
+        map.set(c.id, c.character_name);
+      }
+    }
+    return map;
+  }, [open]);
+
   const filteredItems = useMemo(() => {
     return items.filter((item) => {
+      if (
+        scope === 'current' &&
+        activeCharId &&
+        item.characterId &&
+        item.characterId !== activeCharId
+      ) {
+        return false;
+      }
       if (filter === 'image') return !item.isVideo;
       if (filter === 'video') return item.isVideo;
       return true;
     });
-  }, [items, filter]);
+  }, [items, filter, scope, activeCharId]);
 
   if (!open) return null;
 
@@ -239,6 +296,23 @@ const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
         </div>
 
         <div className={styles.toolbar}>
+          <div className={styles.filterTabs}>
+            {(
+              [
+                { id: 'all', label: 'All Characters' },
+                { id: 'current', label: 'This Character' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                className={`${styles.filterTab} ${scope === tab.id ? styles.filterTabActive : ''}`}
+                onClick={() => setScope(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
           {accept === 'all' && (
             <div className={styles.filterTabs}>
               {(
@@ -348,6 +422,11 @@ const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
                       )}
                       <span className={styles.kindBadge}>
                         {item.isVideo ? <Film size={11} /> : <ImageIcon size={11} />}
+                        {item.characterId && (
+                          <span style={{ marginLeft: 4, fontSize: 10 }}>
+                            {charNameById.get(item.characterId) || item.characterId}
+                          </span>
+                        )}
                       </span>
                     </div>
                     {item.prompt && <span className={styles.caption}>{item.prompt}</span>}

@@ -9,6 +9,7 @@ import { sentryVitePlugin } from '@sentry/vite-plugin';
 import * as fs from 'fs';
 import { generateLogFileName, createLogMiddleware } from './src/lib/logPlugin';
 import { appGeneratorPlugin } from './src/lib/appGeneratorPlugin';
+import { injectWallpaperGuard } from './src/lib/wallpaperGuard';
 import { handleServerRequest } from '../server/src/server.mjs';
 import { attachTerminalServer, getTerminalStatus } from './terminalServer.mjs';
 import { authMiddleware, isAdminRequest } from './authServer.mjs';
@@ -142,6 +143,16 @@ function sessionDataPlugin(): Plugin {
           try {
             if (fs.existsSync(filePath)) {
               const ext = filePath.split('.').pop()?.toLowerCase() || '';
+              if (ext === 'html' || ext === 'htm') {
+                const html = fs.readFileSync(filePath, 'utf-8');
+                const body = /(^|\/)wallpapers\//.test(safePath)
+                  ? injectWallpaperGuard(html)
+                  : html;
+                res.setHeader('Content-Type', 'text/html; charset=utf-8');
+                res.writeHead(200);
+                res.end(body);
+                return;
+              }
               const binaryMimes: Record<string, string> = {
                 png: 'image/png',
                 jpg: 'image/jpeg',
@@ -154,8 +165,6 @@ function sessionDataPlugin(): Plugin {
                 mov: 'video/quicktime',
                 ogg: 'video/ogg',
                 m4v: 'video/mp4',
-                html: 'text/html; charset=utf-8',
-                htm: 'text/html; charset=utf-8',
               };
               const mime = binaryMimes[ext];
               if (mime) {
@@ -1784,6 +1793,160 @@ function htmlVaultPlugin(): Plugin {
   };
 }
 
+/**
+ * Cross-character Media Library endpoint:
+ * GET /api/media-library
+ * Scans every character session under the current user's sessions/ directory for
+ * ImageStudio, Album, and Reaction Studio images/videos so the Media Picker can
+ * access generations created while chatting with any character.
+ */
+function mediaLibraryPlugin(): Plugin {
+  const MEDIA_EXT_RE = /\.(png|jpe?g|webp|gif|mp4|webm|mov|m4v|ogg)$/i;
+  const VIDEO_EXT_RE = /\.(mp4|webm|mov|m4v|ogg)(\?|#|$)/i;
+
+  return {
+    name: 'openroom-media-library',
+    configureServer(server) {
+      server.middlewares.use('/api/media-library', (req, res, next) => {
+        if (req.method !== 'GET') return next();
+        const sessionsDir = getUserSessionsDir((req as AuthedReq).openroomUser ?? null);
+        const bySrc = new Map<
+          string,
+          {
+            id: string;
+            src: string;
+            prompt: string;
+            createdAt: number;
+            isVideo: boolean;
+            characterId: string;
+            sessionPath: string;
+          }
+        >();
+
+        const upsert = (entry: {
+          id: string;
+          src: string;
+          prompt?: string;
+          createdAt?: number;
+          isVideo?: boolean;
+          characterId: string;
+          sessionPath: string;
+        }) => {
+          if (!entry.src) return;
+          const prev = bySrc.get(entry.src);
+          const createdAt = Math.max(Number(entry.createdAt || 0), prev?.createdAt || 0);
+          bySrc.set(entry.src, {
+            id: entry.id || prev?.id || entry.src,
+            src: entry.src,
+            prompt: entry.prompt || prev?.prompt || '',
+            createdAt,
+            isVideo: Boolean(
+              entry.isVideo ||
+              prev?.isVideo ||
+              VIDEO_EXT_RE.test(entry.src) ||
+              entry.src.startsWith('data:video/'),
+            ),
+            characterId: prev?.characterId || entry.characterId,
+            sessionPath: prev?.sessionPath || entry.sessionPath,
+          });
+        };
+
+        const scanImagesDir = (dir: string, relDir: string, charId: string, sessPath: string) => {
+          if (!fs.existsSync(dir)) return;
+          let files: fs.Dirent[];
+          try {
+            files = fs.readdirSync(dir, { withFileTypes: true });
+          } catch {
+            return;
+          }
+          // Pass 1: JSON metadata records
+          for (const f of files) {
+            if (!f.isFile() || !f.name.endsWith('.json')) continue;
+            try {
+              const full = join(dir, f.name);
+              const parsed = JSON.parse(fs.readFileSync(full, 'utf-8')) as {
+                id?: string;
+                src?: string;
+                prompt?: string;
+                createdAt?: number;
+                isVideo?: boolean;
+              } | null;
+              if (!parsed?.src) continue;
+              const st = fs.statSync(full);
+              upsert({
+                id: parsed.id || f.name.replace(/\.json$/i, ''),
+                src: parsed.src,
+                prompt: parsed.prompt || '',
+                createdAt: Number(parsed.createdAt || Math.round(st.mtimeMs)),
+                isVideo: parsed.isVideo,
+                characterId: charId,
+                sessionPath: sessPath,
+              });
+            } catch {
+              // skip unreadable metadata
+            }
+          }
+          // Pass 2: Any raw image/video files not already referenced by a JSON record
+          for (const f of files) {
+            if (!f.isFile() || !MEDIA_EXT_RE.test(f.name)) continue;
+            const relFile = `${relDir}/${f.name}`;
+            const src = `/api/session-data?path=${encodeURIComponent(relFile)}`;
+            if (bySrc.has(src)) continue;
+            try {
+              const st = fs.statSync(join(dir, f.name));
+              upsert({
+                id: f.name,
+                src,
+                prompt: '',
+                createdAt: Math.round(st.mtimeMs),
+                isVideo: VIDEO_EXT_RE.test(f.name),
+                characterId: charId,
+                sessionPath: sessPath,
+              });
+            } catch {
+              // skip unreadable file
+            }
+          }
+        };
+
+        if (fs.existsSync(sessionsDir)) {
+          let charDirs: fs.Dirent[] = [];
+          try {
+            charDirs = fs.readdirSync(sessionsDir, { withFileTypes: true });
+          } catch {
+            charDirs = [];
+          }
+          for (const charEntry of charDirs) {
+            if (!charEntry.isDirectory()) continue;
+            const charId = charEntry.name;
+            const charPath = join(sessionsDir, charId);
+            let modDirs: fs.Dirent[] = [];
+            try {
+              modDirs = fs.readdirSync(charPath, { withFileTypes: true });
+            } catch {
+              continue;
+            }
+            for (const modEntry of modDirs) {
+              if (!modEntry.isDirectory()) continue;
+              const sessPath = `${charId}/${modEntry.name}`;
+              for (const appName of ['imagestudio', 'album', 'animationstudio']) {
+                const relDataImages = `${sessPath}/apps/${appName}/data/images`;
+                scanImagesDir(join(sessionsDir, relDataImages), relDataImages, charId, sessPath);
+                const relImages = `${sessPath}/apps/${appName}/images`;
+                scanImagesDir(join(sessionsDir, relImages), relImages, charId, sessPath);
+              }
+            }
+          }
+        }
+
+        const items = Array.from(bySrc.values()).sort((a, b) => b.createdAt - a.createdAt);
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ items }));
+      });
+    },
+  };
+}
+
 function serverJobsPlugin(): Plugin {
   return {
     name: 'openroom-server-jobs',
@@ -1837,6 +2000,7 @@ const config = ({ mode }: ConfigEnv): UserConfigExport => {
     jsonFilePlugin('lorebooks', '/api/lorebooks', 'lorebooks.json'),
     live2dPlugin(),
     htmlVaultPlugin(),
+    mediaLibraryPlugin(),
   ];
   const plugins: PluginOption[] = [
     authPlugin(),

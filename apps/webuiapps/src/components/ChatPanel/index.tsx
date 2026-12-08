@@ -1137,9 +1137,17 @@ const ChatPanel: React.FC<{
     const token = ++seedTokenRef.current;
     const lines = getSeedGreetings(character, characterModEntry?.config.prologue);
     if (lines.length > 0) {
-      setMessages([{ id: 'prologue', role: 'assistant', content: lines[0] }]);
-      setChatHistory([{ role: 'assistant', content: lines[0] }]);
+      const nextMsgs: CharacterDisplayMessage[] = [
+        { id: 'prologue', role: 'assistant', content: lines[0] },
+      ];
+      const nextHist: ChatMessage[] = [{ role: 'assistant', content: lines[0] }];
+      messagesRef.current = nextMsgs;
+      chatHistoryRef.current = nextHist;
+      setMessages(nextMsgs);
+      setChatHistory(nextHist);
     } else {
+      messagesRef.current = [];
+      chatHistoryRef.current = [];
       setMessages([]);
       setChatHistory([]);
     }
@@ -1166,6 +1174,10 @@ const ChatPanel: React.FC<{
       saveTimerRef.current = null;
     }
     streamDetachRef.current?.abort();
+    abortRef.current?.abort();
+    abortRef.current = null;
+    actionQueueRef.current = [];
+    processingRef.current = false;
     activeJobIdRef.current = null;
     setLoading(false);
     setStreamingText('');
@@ -1173,6 +1185,8 @@ const ChatPanel: React.FC<{
     setActiveToolStatus(null);
     loadedChatKeyRef.current = null;
     setActiveChatId('');
+    messagesRef.current = [];
+    chatHistoryRef.current = [];
     setMessages([]);
     setChatHistory([]);
     setSuggestedReplies([]);
@@ -1230,6 +1244,8 @@ const ChatPanel: React.FC<{
       }
 
       suppressNextNotifyRef.current = true;
+      messagesRef.current = data.messages as CharacterDisplayMessage[];
+      chatHistoryRef.current = data.chatHistory;
       setMessages(data.messages as CharacterDisplayMessage[]);
       setChatHistory(data.chatHistory);
       setSuggestedReplies(data.suggestedReplies ?? []);
@@ -1508,6 +1524,8 @@ const ChatPanel: React.FC<{
 
   const applySnapshot = useCallback((data: ChatHistoryData) => {
     suppressNextNotifyRef.current = true;
+    messagesRef.current = data.messages as CharacterDisplayMessage[];
+    chatHistoryRef.current = data.chatHistory;
     setMessages(data.messages as CharacterDisplayMessage[]);
     setChatHistory(data.chatHistory);
     setSuggestedReplies(data.suggestedReplies ?? []);
@@ -1542,21 +1560,41 @@ const ChatPanel: React.FC<{
 
   const openChat = useCallback(
     async (id: string) => {
-      const data = await loadChatSnapshot(sessionPath, id);
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      streamDetachRef.current?.abort();
+      abortRef.current?.abort();
+      abortRef.current = null;
+      actionQueueRef.current = [];
+      processingRef.current = false;
+      activeJobIdRef.current = null;
+      setLoading(false);
+      setStreamingText('');
+      setStreamingReasoning('');
+      setActiveToolStatus(null);
+      const targetSession = sessionPath;
+      const data = await loadChatSnapshot(targetSession, id);
+      if (sessionPathRef.current !== targetSession) return;
       try {
-        localStorage.setItem(activeChatKey(sessionPath), id);
+        localStorage.setItem(activeChatKey(targetSession), id);
       } catch {
         // storage unavailable
       }
       if (!data || (data.messages.length === 0 && data.chatHistory.length === 0)) {
         seedPrologue();
-        activateLoadedChat(sessionPath, id);
+        activateLoadedChat(targetSession, id);
         return;
       }
       applySnapshot(data);
-      activateLoadedChat(sessionPath, id);
-      const activeJob = await fetchActiveJob({ kind: 'chat', sessionPath, chatId: id });
-      if (activeJob && activeJob.status === 'running') {
+      activateLoadedChat(targetSession, id);
+      const activeJob = await fetchActiveJob({
+        kind: 'chat',
+        sessionPath: targetSession,
+        chatId: id,
+      });
+      if (sessionPathRef.current === targetSession && activeJob && activeJob.status === 'running') {
         void attachToChatJobRef.current?.(activeJob.id, { chatId: id });
       }
     },
@@ -2232,6 +2270,7 @@ const ChatPanel: React.FC<{
     processingRef.current = true;
 
     while (actionQueueRef.current.length > 0) {
+      const startSession = sessionPathRef.current;
       const actionMsg = actionQueueRef.current.shift()!;
       const cfg = configRef.current;
       if (!hasUsableLLMConfig(cfg)) break;
@@ -2242,6 +2281,7 @@ const ChatPanel: React.FC<{
       ];
       const controller = new AbortController();
       abortRef.current = controller;
+      chatHistoryRef.current = newHistory;
       setChatHistory(newHistory);
       setLoading(true);
       try {
@@ -2251,10 +2291,14 @@ const ChatPanel: React.FC<{
           logger.error('ChatPanel', 'User action error:', err);
         }
       } finally {
-        abortRef.current = null;
-        setLoading(false);
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+        }
+        if (sessionPathRef.current === startSession) {
+          setLoading(false);
+        }
       }
-      if (controller.signal.aborted) {
+      if (controller.signal.aborted || sessionPathRef.current !== startSession) {
         actionQueueRef.current = [];
         break;
       }

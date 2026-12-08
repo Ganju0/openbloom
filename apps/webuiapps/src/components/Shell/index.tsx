@@ -1147,7 +1147,8 @@ const Shell: React.FC = () => {
   }, []);
 
   // Restore the persisted wallpaper. SET_WALLPAPER writes /wallpaper/state.json,
-  // so a reload should not fall back to the stock wallpaper.
+  // so a reload should not fall back to the stock wallpaper — unless the active
+  // character explicitly defines an orientation-specific desktop/mobile wallpaper.
   useEffect(() => {
     let cancelled = false;
     idb
@@ -1157,6 +1158,11 @@ const Shell: React.FC = () => {
         const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
         const url = (data as { selected_wallpaper?: string } | null)?.selected_wallpaper;
         if (typeof url === 'string' && url) {
+          const curChar = getActiveCharacter(loadCharacterCollectionSync() ?? DEFAULT_COLLECTION);
+          const hasOrientationOverride = isMobile
+            ? Boolean(curChar.mobile_wallpaper?.trim())
+            : Boolean(curChar.desktop_wallpaper?.trim());
+          if (hasOrientationOverride && url === curChar.wallpaper) return;
           // Upgrade legacy unoptimized Sakura Phosphor session wallpaper to the bundled GPU-friendly version
           setWallpaper(/sakura-phosphor-crt-blossom/i.test(url) ? '/sakura-phosphor.html' : url);
         }
@@ -1167,7 +1173,7 @@ const Shell: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [isMobile]);
 
   // Sync default mute state when switching characters or toggling audio permission
   useEffect(() => {
@@ -1281,7 +1287,10 @@ const Shell: React.FC = () => {
       <div
         className={styles.wallpaperLayer}
         style={{
-          backgroundImage: isVideoWallpaper || isHtmlWallpaper ? undefined : `url(${bgWallpaper})`,
+          backgroundImage:
+            isVideoWallpaper || isHtmlWallpaper
+              ? undefined
+              : `url("${bgWallpaper.replace(/"/g, '\\"')}")`,
           backgroundSize: wallpaperZoom > 1 ? `${wallpaperZoom * 100}% auto` : wallpaperFit,
           backgroundPosition: `${wallpaperX}% ${wallpaperY}%`,
         }}
