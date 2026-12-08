@@ -111,7 +111,9 @@ const ImageStudio: React.FC = () => {
 
   // ComfyUI Workflow-in-a-Box state
   const [workflows, setWorkflows] = useState<SavedComfyWorkflow[]>(() => loadSavedWorkflows());
-  const [selectedWorkflowId, setSelectedWorkflowId] = useState<string>('default');
+  const [selectedWorkflowId, setSelectedWorkflowId] = useState<string>(
+    () => loadSavedWorkflows()[0]?.id || '',
+  );
   const [serverWorkflows, setServerWorkflows] = useState<string[]>([]);
   const [fetchingServerWfs, setFetchingServerWfs] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -250,7 +252,14 @@ const ImageStudio: React.FC = () => {
 
   useEffect(() => {
     (async () => {
-      await resolveImageCfg();
+      const cfg = await resolveImageCfg();
+      if (cfg.provider === 'comfyui') {
+        void fetchComfyServerWorkflows(cfg.baseUrl || 'http://127.0.0.1:8188')
+          .then((list) => setServerWorkflows(list))
+          .catch(() => {});
+      } else {
+        setSelectedWorkflowId((cur) => cur || 'default');
+      }
       setLlmCfg(await loadConfig());
       await refreshGallery();
       const active = await fetchActiveJob({ kind: 'image', sessionPath: getSessionPath() });
@@ -560,6 +569,10 @@ const ImageStudio: React.FC = () => {
 
     if (!prompt.trim()) return;
     const cfg = await resolveImageCfg();
+    if (cfg.provider === 'comfyui') {
+      setError('Select a ComfyUI workflow from the dropdown above (or drop a .json / PNG) first.');
+      return;
+    }
     setBusy(true);
     setError(null);
     setStatus('Submitting…');
@@ -618,8 +631,12 @@ const ImageStudio: React.FC = () => {
         const target = String(p.workflow_id || '').trim();
         if (!target) return 'error: missing workflow_id';
         if (target === 'default') {
+          const cfg = await resolveImageCfg();
+          if (cfg.provider === 'comfyui') {
+            return 'error: ComfyUI has no built-in default workflow. Call LIST_WORKFLOWS and select an appropriate workflow from comfyServerWorkflows or saved.';
+          }
           setSelectedWorkflowId('default');
-          return 'success: selected built-in default workflow';
+          return 'success: selected provider default generator';
         }
         const match = workflows.find(
           (w) => w.id === target || w.name.toLowerCase() === target.toLowerCase(),
@@ -681,9 +698,33 @@ const ImageStudio: React.FC = () => {
       if (action.action_type === 'GENERATE') {
         const nextPrompt = typeof p.prompt === 'string' ? p.prompt : prompt;
         if (typeof p.prompt === 'string') setPrompt(p.prompt);
-        if (activeWorkflow) {
+        let wfToRun: ComfyApiWorkflow | null = activeWorkflow?.workflow || null;
+        if (typeof p.workflow_id === 'string' && p.workflow_id.trim()) {
+          const reqId = p.workflow_id.trim();
+          const savedMatch = workflows.find(
+            (w) => w.id === reqId || w.name.toLowerCase() === reqId.toLowerCase(),
+          );
+          if (savedMatch) {
+            setSelectedWorkflowId(savedMatch.id);
+            wfToRun = savedMatch.workflow;
+          } else {
+            const cfg = await resolveImageCfg();
+            try {
+              const obj = await fetchComfyServerWorkflow(
+                cfg.baseUrl || 'http://127.0.0.1:8188',
+                reqId,
+              );
+              const imported = await importWorkflowObject(reqId, obj, 'server');
+              if (!imported) return `error: could not parse or convert workflow "${reqId}"`;
+              wfToRun = imported.workflow;
+            } catch (e) {
+              return `error: ${e instanceof Error ? e.message : String(e)}`;
+            }
+          }
+        }
+        if (wfToRun) {
           try {
-            const saved = await runWorkflowNow(activeWorkflow.workflow, {
+            const saved = await runWorkflowNow(wfToRun, {
               prompt: nextPrompt,
               width: p.width !== undefined ? Number(p.width) : undefined,
               height: p.height !== undefined ? Number(p.height) : undefined,
@@ -699,6 +740,17 @@ const ImageStudio: React.FC = () => {
           }
         }
         const cfg = await resolveImageCfg();
+        if (cfg.provider === 'comfyui') {
+          const remote = await fetchComfyServerWorkflows(
+            cfg.baseUrl || 'http://127.0.0.1:8188',
+          ).catch(() => serverWorkflows);
+          return `error: no ComfyUI workflow selected. Pick an appropriate workflow with SELECT_WORKFLOW (or pass workflow_id to GENERATE). Available: ${JSON.stringify(
+            {
+              saved: workflows.map((w) => ({ id: w.id, name: w.name })),
+              comfyServerWorkflows: remote,
+            },
+          )}`;
+        }
         if (!nextPrompt.trim()) {
           return 'error: missing prompt';
         }
@@ -723,6 +775,7 @@ const ImageStudio: React.FC = () => {
       resolveImageCfg,
       selectedWorkflowId,
       workflows,
+      serverWorkflows,
       syncSettingsFromWorkflow,
       importWorkflowObject,
       runWorkflowNow,
@@ -930,18 +983,39 @@ const ImageStudio: React.FC = () => {
               value={selectedWorkflowId}
               onChange={(e) => {
                 const nextId = e.target.value;
+                if (nextId.startsWith('server:')) {
+                  void handleLoadServerWorkflow(nextId.slice('server:'.length));
+                  return;
+                }
                 setSelectedWorkflowId(nextId);
                 const found = workflows.find((w) => w.id === nextId);
                 if (found) syncSettingsFromWorkflow(found.workflow);
               }}
               data-testid="studio-workflow-select"
             >
-              <option value="default">Built-in Default (ComfyUI Krea 2 / Provider)</option>
-              {workflows.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name} ({w.source.toUpperCase()})
-                </option>
-              ))}
+              {!imageCfg || imageCfg.provider === 'comfyui' ? (
+                <option value="">Select a ComfyUI workflow…</option>
+              ) : (
+                <option value="default">Provider Default ({imageCfg.provider})</option>
+              )}
+              {workflows.length > 0 && (
+                <optgroup label="Loaded Workflows">
+                  {workflows.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name} ({w.source.toUpperCase()})
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {serverWorkflows.length > 0 && (
+                <optgroup label="ComfyUI Server">
+                  {serverWorkflows.map((wf) => (
+                    <option key={`server:${wf}`} value={`server:${wf}`}>
+                      {wf}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
             <button
               type="button"
@@ -984,7 +1058,9 @@ const ImageStudio: React.FC = () => {
                 onClick={() => {
                   const next = deleteWorkflowPreset(activeWorkflow.id);
                   setWorkflows(next);
-                  setSelectedWorkflowId('default');
+                  setSelectedWorkflowId(
+                    next[0]?.id || (imageCfg && imageCfg.provider !== 'comfyui' ? 'default' : ''),
+                  );
                 }}
                 title="Remove saved workflow"
               >
