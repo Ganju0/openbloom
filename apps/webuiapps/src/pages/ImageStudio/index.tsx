@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { initVibeApp, AppLifecycle } from '@gui/vibe-container';
 import {
   createAppFileApi,
@@ -12,6 +12,20 @@ import {
   loadImageGenConfig,
   type ImageGenConfig,
 } from '@/lib/imageGenClient';
+import {
+  applyParamsToWorkflow,
+  deleteWorkflowPreset,
+  extractComfyWorkflowFromPng,
+  fetchComfyServerWorkflow,
+  fetchComfyServerWorkflows,
+  inspectComfyWorkflow,
+  isComfyApiWorkflow,
+  loadSavedWorkflows,
+  runComfyApiWorkflow,
+  saveWorkflowPreset,
+  type ComfyApiWorkflow,
+  type SavedComfyWorkflow,
+} from '@/lib/comfyWorkflows';
 import {
   cancelServerJob,
   fetchActiveJob,
@@ -32,6 +46,12 @@ import {
   Upload,
   Loader2,
   Trash2,
+  SlidersHorizontal,
+  ChevronDown,
+  ChevronUp,
+  Code,
+  RefreshCw,
+  FileJson,
 } from 'lucide-react';
 import styles from './index.module.scss';
 
@@ -47,13 +67,22 @@ interface StudioImage {
   prompt: string;
   src: string;
   createdAt: number;
+  isVideo?: boolean;
 }
 
 type Tab = 'generate' | 'card';
 
+const RESOLUTION_PRESETS = [
+  { label: '1024×1024', w: 1024, h: 1024 },
+  { label: '1280×720', w: 1280, h: 720 },
+  { label: '720×1280', w: 720, h: 1280 },
+  { label: '832×1216', w: 832, h: 1216 },
+];
+
 const ImageStudio: React.FC = () => {
   const [tab, setTab] = useState<Tab>('generate');
   const [prompt, setPrompt] = useState('');
+  const [negativePrompt, setNegativePrompt] = useState('');
   const [images, setImages] = useState<StudioImage[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -61,11 +90,60 @@ const ImageStudio: React.FC = () => {
   const [imageCfg, setImageCfg] = useState<ImageGenConfig | null>(null);
   const [llmCfg, setLlmCfg] = useState<LLMConfig | null>(null);
 
+  // ComfyUI Workflow-in-a-Box state
+  const [workflows, setWorkflows] = useState<SavedComfyWorkflow[]>(() => loadSavedWorkflows());
+  const [selectedWorkflowId, setSelectedWorkflowId] = useState<string>('default');
+  const [serverWorkflows, setServerWorkflows] = useState<string[]>([]);
+  const [fetchingServerWfs, setFetchingServerWfs] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showRawJson, setShowRawJson] = useState(false);
+  const [rawJsonDraft, setRawJsonDraft] = useState('');
+  const [dragOverWf, setDragOverWf] = useState(false);
+
+  // Standard ComfyUI flare settings
+  const [width, setWidth] = useState(1280);
+  const [height, setHeight] = useState(720);
+  const [batchSize, setBatchSize] = useState(1);
+  const [steps, setSteps] = useState(8);
+  const [frames, setFrames] = useState(0);
+  const [cfgScale, setCfgScale] = useState(1);
+  const [seed, setSeed] = useState(-1);
+
   const [cardImage, setCardImage] = useState<string | null>(null);
   const [cardBusy, setCardBusy] = useState(false);
   const [cardError, setCardError] = useState<string | null>(null);
   const activeJobIdRef = useRef<string | null>(null);
   const detachRef = useRef<AbortController | null>(null);
+  const workflowFileInputRef = useRef<HTMLInputElement>(null);
+
+  const activeWorkflow = useMemo(
+    () => workflows.find((w) => w.id === selectedWorkflowId) || null,
+    [workflows, selectedWorkflowId],
+  );
+
+  const detectedBindings = useMemo(
+    () => (activeWorkflow ? inspectComfyWorkflow(activeWorkflow.workflow) : null),
+    [activeWorkflow],
+  );
+
+  const syncSettingsFromWorkflow = useCallback(
+    (wf: ComfyApiWorkflow) => {
+      const b = inspectComfyWorkflow(wf);
+      if (b.positiveNode?.current && !prompt.trim()) setPrompt(b.positiveNode.current);
+      if (b.negativeNode?.current) setNegativePrompt(b.negativeNode.current);
+      if (b.sizeNode) {
+        setWidth(b.sizeNode.width);
+        setHeight(b.sizeNode.height);
+      }
+      if (b.batchNode) setBatchSize(b.batchNode.current);
+      if (b.stepsNode) setSteps(b.stepsNode.current);
+      if (b.cfgNode) setCfgScale(b.cfgNode.current);
+      if (b.framesNode) setFrames(b.framesNode.current);
+      else setFrames(0);
+      setRawJsonDraft(JSON.stringify(wf, null, 2));
+    },
+    [prompt],
+  );
 
   const refreshGallery = useCallback(async () => {
     try {
@@ -84,6 +162,7 @@ const ImageStudio: React.FC = () => {
                 prompt: o.prompt || '',
                 src: o.src,
                 createdAt: o.createdAt || 0,
+                isVideo: o.isVideo || /\.(mp4|webm|mov)(\?|$)/i.test(o.src),
               } as StudioImage;
             }
           } catch {
@@ -169,7 +248,6 @@ const ImageStudio: React.FC = () => {
     };
   }, [refreshGallery, attachToImageJob]);
 
-  // Live refresh when the chat agent generates an image elsewhere.
   useEffect(() => {
     const handler = () => {
       void refreshGallery();
@@ -210,20 +288,239 @@ const ImageStudio: React.FC = () => {
     };
   }, []);
 
-  const handleAgentAction = useCallback(
-    async (action: CharacterAppAction): Promise<string> => {
-      if (action.action_type === 'REFRESH') {
-        await refreshGallery();
-        return 'success';
+  const persistOutputsToGallery = useCallback(
+    async (
+      outputs: Array<{ base64: string; mimeType: string; isVideo: boolean; filename: string }>,
+      labelPrompt: string,
+    ): Promise<StudioImage[]> => {
+      const created: StudioImage[] = [];
+      const session = getSessionPath();
+      for (const out of outputs) {
+        const id = generateId();
+        const ext = out.isVideo
+          ? out.mimeType.includes('webm')
+            ? 'webm'
+            : out.filename.endsWith('.gif')
+              ? 'gif'
+              : 'mp4'
+          : out.mimeType.includes('jpeg')
+            ? 'jpg'
+            : out.mimeType.includes('webp')
+              ? 'webp'
+              : 'png';
+        const fileName = `${id}.${ext}`;
+        await idb.putBinaryFile(
+          `apps/imagestudio/data/images/${fileName}`,
+          out.base64,
+          out.mimeType,
+        );
+        const full = session
+          ? `${session}/apps/imagestudio/data/images/${fileName}`
+          : `apps/imagestudio/data/images/${fileName}`;
+        const src = `/api/session-data?path=${encodeURIComponent(full)}`;
+        const entry: StudioImage = {
+          id,
+          prompt: labelPrompt,
+          src,
+          createdAt: Date.now(),
+          isVideo: out.isVideo,
+        };
+        await studioApi.writeFile(`${IMAGES_DIR}/${id}.json`, entry);
+        await albumApi.writeFile(`/images/${id}.json`, {
+          id,
+          src,
+          createdAt: entry.createdAt,
+        });
+        created.push(entry);
       }
-      return `error: unknown action_type ${action.action_type}`;
+      if (created.length > 0) {
+        setImages((prev) => [...created, ...prev]);
+        window.dispatchEvent(new CustomEvent('openroom-gallery-updated'));
+      }
+      return created;
     },
-    [refreshGallery],
+    [],
   );
-  useAgentActionListener(APP_ID, handleAgentAction);
+
+  const importWorkflowObject = useCallback(
+    (name: string, obj: unknown, source: SavedComfyWorkflow['source']) => {
+      if (!isComfyApiWorkflow(obj)) {
+        setError(
+          'That file is a ComfyUI UI graph rather than API format. In ComfyUI, use "Save (API Format)" or drop a ComfyUI-generated PNG (which embeds the API prompt automatically), or paste raw API JSON.',
+        );
+        return null;
+      }
+      const preset: SavedComfyWorkflow = {
+        id: `wf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: name.replace(/\.(json|png)$/i, '').trim() || 'ComfyUI Workflow',
+        source,
+        workflow: obj,
+        createdAt: Date.now(),
+      };
+      const next = saveWorkflowPreset(preset);
+      setWorkflows(next);
+      setSelectedWorkflowId(preset.id);
+      syncSettingsFromWorkflow(obj);
+      setShowSettings(true);
+      setError(null);
+      setStatus(`Loaded workflow "${preset.name}".`);
+      return preset;
+    },
+    [syncSettingsFromWorkflow],
+  );
+
+  const handleWorkflowFileDrop = useCallback(
+    async (file: File) => {
+      setError(null);
+      try {
+        if (file.name.toLowerCase().endsWith('.json') || file.type === 'application/json') {
+          const text = await file.text();
+          const parsed = JSON.parse(text);
+          importWorkflowObject(file.name, parsed, 'json');
+          return;
+        }
+        if (file.name.toLowerCase().endsWith('.png') || file.type === 'image/png') {
+          const buf = await file.arrayBuffer();
+          const extracted = extractComfyWorkflowFromPng(buf);
+          if (extracted.apiWorkflow) {
+            importWorkflowObject(file.name, extracted.apiWorkflow, 'png');
+          } else if (extracted.hasUiGraphOnly) {
+            setError(
+              'PNG contains a UI workflow graph without an embedded API prompt. Re-save in ComfyUI with API format or let the assistant convert it.',
+            );
+          } else {
+            setError('No ComfyUI workflow metadata found in that PNG.');
+          }
+          return;
+        }
+        setError('Drop a ComfyUI .json workflow file or a ComfyUI-generated .png image.');
+      } catch (e) {
+        setError(`Failed to read workflow: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    },
+    [importWorkflowObject],
+  );
+
+  const handleFetchServerWorkflows = useCallback(async () => {
+    const baseUrl = imageCfg?.baseUrl || 'http://127.0.0.1:8188';
+    setFetchingServerWfs(true);
+    setError(null);
+    try {
+      const list = await fetchComfyServerWorkflows(baseUrl);
+      setServerWorkflows(list);
+      setStatus(
+        list.length > 0
+          ? `Found ${list.length} workflow(s) on ComfyUI.`
+          : 'Connected to ComfyUI, but no saved workflows found in /userdata/workflows.',
+      );
+    } catch (e) {
+      setError(`ComfyUI workflow fetch failed: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setFetchingServerWfs(false);
+    }
+  }, [imageCfg]);
+
+  const handleLoadServerWorkflow = useCallback(
+    async (wfFile: string) => {
+      const baseUrl = imageCfg?.baseUrl || 'http://127.0.0.1:8188';
+      setError(null);
+      setStatus(`Loading ${wfFile}…`);
+      try {
+        const obj = await fetchComfyServerWorkflow(baseUrl, wfFile);
+        importWorkflowObject(wfFile, obj, 'server');
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        setStatus('');
+      }
+    },
+    [imageCfg, importWorkflowObject],
+  );
+
+  const runWorkflowNow = useCallback(
+    async (
+      workflow: ComfyApiWorkflow,
+      overrides?: {
+        prompt?: string;
+        negativePrompt?: string;
+        width?: number;
+        height?: number;
+        batchSize?: number;
+        steps?: number;
+        frames?: number;
+        cfg?: number;
+        seed?: number;
+      },
+    ): Promise<StudioImage[]> => {
+      const baseUrl = imageCfg?.baseUrl || 'http://127.0.0.1:8188';
+      detachRef.current?.abort();
+      const ctrl = new AbortController();
+      detachRef.current = ctrl;
+      setBusy(true);
+      setError(null);
+      try {
+        const effectivePrompt = overrides?.prompt ?? prompt.trim();
+        const patched = applyParamsToWorkflow(workflow, {
+          prompt: effectivePrompt || undefined,
+          negativePrompt: overrides?.negativePrompt ?? (negativePrompt.trim() || undefined),
+          width: overrides?.width ?? width,
+          height: overrides?.height ?? height,
+          batchSize: overrides?.batchSize ?? batchSize,
+          steps: overrides?.steps ?? steps,
+          frames: (overrides?.frames ?? frames) > 0 ? (overrides?.frames ?? frames) : undefined,
+          cfg: overrides?.cfg ?? cfgScale,
+          seed: overrides?.seed ?? seed,
+        });
+        const outputs = await runComfyApiWorkflow(baseUrl, patched, setStatus, ctrl.signal);
+        const saved = await persistOutputsToGallery(outputs, effectivePrompt || 'ComfyUI Output');
+        setStatus(`Generated ${saved.length} output(s).`);
+        return saved;
+      } catch (e) {
+        if (!ctrl.signal.aborted) {
+          setError(e instanceof Error ? e.message : String(e));
+          setStatus('');
+        }
+        throw e;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [
+      imageCfg,
+      prompt,
+      negativePrompt,
+      width,
+      height,
+      batchSize,
+      steps,
+      frames,
+      cfgScale,
+      seed,
+      persistOutputsToGallery,
+    ],
+  );
 
   const handleGenerate = useCallback(async () => {
-    if (!prompt.trim() || busy) return;
+    if (busy) return;
+    if (showRawJson && rawJsonDraft.trim()) {
+      try {
+        const parsed = JSON.parse(rawJsonDraft);
+        if (!isComfyApiWorkflow(parsed)) {
+          setError('Raw JSON must be a valid ComfyUI API-format workflow object.');
+          return;
+        }
+        await runWorkflowNow(parsed);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
+      return;
+    }
+
+    if (activeWorkflow) {
+      await runWorkflowNow(activeWorkflow.workflow).catch(() => {});
+      return;
+    }
+
+    if (!prompt.trim()) return;
     if (!imageCfg) {
       setError('Image generator is not configured.');
       return;
@@ -245,11 +542,157 @@ const ImageStudio: React.FC = () => {
       setStatus('');
       setBusy(false);
     }
-  }, [prompt, busy, imageCfg, attachToImageJob]);
+  }, [
+    busy,
+    showRawJson,
+    rawJsonDraft,
+    activeWorkflow,
+    prompt,
+    imageCfg,
+    runWorkflowNow,
+    attachToImageJob,
+  ]);
+
+  const handleAgentAction = useCallback(
+    async (action: CharacterAppAction): Promise<string> => {
+      const p = action.params || {};
+      if (action.action_type === 'REFRESH') {
+        await refreshGallery();
+        return 'success';
+      }
+      if (action.action_type === 'LIST_WORKFLOWS') {
+        const baseUrl = imageCfg?.baseUrl || 'http://127.0.0.1:8188';
+        const remote = await fetchComfyServerWorkflows(baseUrl).catch(() => []);
+        setServerWorkflows(remote);
+        return JSON.stringify({
+          activeWorkflowId: selectedWorkflowId,
+          saved: workflows.map((w) => ({ id: w.id, name: w.name, source: w.source })),
+          comfyServerWorkflows: remote,
+        });
+      }
+      if (action.action_type === 'SELECT_WORKFLOW') {
+        const target = String(p.workflow_id || '').trim();
+        if (!target) return 'error: missing workflow_id';
+        if (target === 'default') {
+          setSelectedWorkflowId('default');
+          return 'success: selected built-in default workflow';
+        }
+        const match = workflows.find(
+          (w) => w.id === target || w.name.toLowerCase() === target.toLowerCase(),
+        );
+        if (match) {
+          setSelectedWorkflowId(match.id);
+          syncSettingsFromWorkflow(match.workflow);
+          return `success: selected workflow "${match.name}"`;
+        }
+        const baseUrl = imageCfg?.baseUrl || 'http://127.0.0.1:8188';
+        try {
+          const obj = await fetchComfyServerWorkflow(baseUrl, target);
+          const imported = importWorkflowObject(target, obj, 'server');
+          return imported
+            ? `success: loaded and selected ComfyUI workflow "${imported.name}"`
+            : 'error: workflow is not in ComfyUI API format';
+        } catch (e) {
+          return `error: ${e instanceof Error ? e.message : String(e)}`;
+        }
+      }
+      if (action.action_type === 'SET_PROMPT') {
+        if (typeof p.prompt === 'string') setPrompt(p.prompt);
+        if (typeof p.negative_prompt === 'string') setNegativePrompt(p.negative_prompt);
+        return 'success';
+      }
+      if (action.action_type === 'SET_SETTINGS') {
+        if (p.width !== undefined && Number.isFinite(Number(p.width))) setWidth(Number(p.width));
+        if (p.height !== undefined && Number.isFinite(Number(p.height)))
+          setHeight(Number(p.height));
+        if (p.batch_size !== undefined && Number.isFinite(Number(p.batch_size))) {
+          setBatchSize(Math.max(1, Math.min(8, Number(p.batch_size))));
+        }
+        if (p.steps !== undefined && Number.isFinite(Number(p.steps))) setSteps(Number(p.steps));
+        if (p.frames !== undefined && Number.isFinite(Number(p.frames)))
+          setFrames(Number(p.frames));
+        if (p.cfg !== undefined && Number.isFinite(Number(p.cfg))) setCfgScale(Number(p.cfg));
+        if (p.seed !== undefined && Number.isFinite(Number(p.seed))) setSeed(Number(p.seed));
+        setShowSettings(true);
+        return 'success';
+      }
+      if (action.action_type === 'RUN_RAW_WORKFLOW') {
+        const raw = String(p.workflow_json || '').trim();
+        if (!raw) return 'error: missing workflow_json';
+        try {
+          const parsed = JSON.parse(raw);
+          if (!isComfyApiWorkflow(parsed)) {
+            return 'error: workflow_json is not a valid ComfyUI API workflow object';
+          }
+          setRawJsonDraft(JSON.stringify(parsed, null, 2));
+          const saved = await runWorkflowNow(parsed, {
+            prompt: typeof p.prompt === 'string' ? p.prompt : undefined,
+          });
+          return `success: generated ${saved.length} output(s): ${saved.map((s) => s.src).join(', ')}`;
+        } catch (e) {
+          return `error: ${e instanceof Error ? e.message : String(e)}`;
+        }
+      }
+      if (action.action_type === 'GENERATE') {
+        const nextPrompt = typeof p.prompt === 'string' ? p.prompt : prompt;
+        if (typeof p.prompt === 'string') setPrompt(p.prompt);
+        if (activeWorkflow) {
+          try {
+            const saved = await runWorkflowNow(activeWorkflow.workflow, {
+              prompt: nextPrompt,
+              width: p.width !== undefined ? Number(p.width) : undefined,
+              height: p.height !== undefined ? Number(p.height) : undefined,
+              batchSize: p.batch_size !== undefined ? Number(p.batch_size) : undefined,
+              steps: p.steps !== undefined ? Number(p.steps) : undefined,
+              frames: p.frames !== undefined ? Number(p.frames) : undefined,
+              cfg: p.cfg !== undefined ? Number(p.cfg) : undefined,
+              seed: p.seed !== undefined ? Number(p.seed) : undefined,
+            });
+            return `success: generated ${saved.length} output(s): ${saved.map((s) => s.src).join(', ')}`;
+          } catch (e) {
+            return `error: ${e instanceof Error ? e.message : String(e)}`;
+          }
+        }
+        if (!imageCfg || !nextPrompt.trim()) {
+          return 'error: missing prompt or image generator config';
+        }
+        try {
+          const { jobId } = await startImageJob({
+            sessionPath: getSessionPath(),
+            prompt: nextPrompt.trim(),
+            config: imageCfg,
+            imageId: generateId(),
+            subdir: 'imagestudio/data/images',
+          });
+          await attachToImageJob(jobId);
+          return 'success: image generated';
+        } catch (e) {
+          return `error: ${e instanceof Error ? e.message : String(e)}`;
+        }
+      }
+      return `error: unknown action_type ${action.action_type}`;
+    },
+    [
+      refreshGallery,
+      imageCfg,
+      selectedWorkflowId,
+      workflows,
+      syncSettingsFromWorkflow,
+      importWorkflowObject,
+      runWorkflowNow,
+      prompt,
+      activeWorkflow,
+      attachToImageJob,
+    ],
+  );
+  useAgentActionListener(APP_ID, handleAgentAction);
 
   const handleCancelJob = useCallback(() => {
     const id = activeJobIdRef.current;
     if (id) void cancelServerJob(id);
+    detachRef.current?.abort();
+    setBusy(false);
+    setStatus('Cancelled');
   }, []);
 
   const persistImageSrc = useCallback(async (entry: StudioImage): Promise<string> => {
@@ -417,24 +860,137 @@ const ImageStudio: React.FC = () => {
       {status && <div className={styles.status}>{status}</div>}
 
       {tab === 'generate' && (
-        <div className={styles.panel}>
+        <div
+          className={styles.panel}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragOverWf(true);
+          }}
+          onDragLeave={() => setDragOverWf(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragOverWf(false);
+            const file = e.dataTransfer.files?.[0];
+            if (file) void handleWorkflowFileDrop(file);
+          }}
+        >
+          {/* Workflow-in-a-Box selector & drop bar */}
+          <div
+            className={`${styles.workflowBar} ${dragOverWf ? styles.workflowBarActive : ''}`}
+            data-testid="studio-workflow-bar"
+          >
+            <select
+              className={styles.workflowSelect}
+              value={selectedWorkflowId}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setSelectedWorkflowId(nextId);
+                const found = workflows.find((w) => w.id === nextId);
+                if (found) syncSettingsFromWorkflow(found.workflow);
+              }}
+              data-testid="studio-workflow-select"
+            >
+              <option value="default">Built-in Default (ComfyUI Krea 2 / Provider)</option>
+              {workflows.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name} ({w.source.toUpperCase()})
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className={styles.secondary}
+              onClick={() => workflowFileInputRef.current?.click()}
+              title="Drop or select a ComfyUI .json workflow or ComfyUI .png image"
+              data-testid="studio-load-workflow-btn"
+            >
+              <FileJson size={13} /> Drop / Load .json or PNG
+            </button>
+            <button
+              type="button"
+              className={styles.secondary}
+              onClick={() => void handleFetchServerWorkflows()}
+              disabled={fetchingServerWfs}
+              title="List saved workflows from your connected ComfyUI server"
+              data-testid="studio-fetch-comfy-workflows"
+            >
+              <RefreshCw size={13} className={fetchingServerWfs ? styles.spin : ''} />
+              ComfyUI Workflows
+            </button>
+            <button
+              type="button"
+              className={styles.secondary}
+              onClick={() => {
+                if (!showRawJson && activeWorkflow && !rawJsonDraft.trim()) {
+                  setRawJsonDraft(JSON.stringify(activeWorkflow.workflow, null, 2));
+                }
+                setShowRawJson((v) => !v);
+              }}
+              title="View or run raw ComfyUI API workflow JSON"
+              data-testid="studio-raw-json-toggle"
+            >
+              <Code size={13} /> Raw JSON
+            </button>
+            {activeWorkflow && (
+              <button
+                type="button"
+                className={styles.secondary}
+                onClick={() => {
+                  const next = deleteWorkflowPreset(activeWorkflow.id);
+                  setWorkflows(next);
+                  setSelectedWorkflowId('default');
+                }}
+                title="Remove saved workflow"
+              >
+                <Trash2 size={13} />
+              </button>
+            )}
+            <input
+              ref={workflowFileInputRef}
+              type="file"
+              accept=".json,.png,application/json,image/png"
+              hidden
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void handleWorkflowFileDrop(file);
+                e.target.value = '';
+              }}
+            />
+          </div>
+
+          {serverWorkflows.length > 0 && (
+            <div className={styles.serverWorkflowList} data-testid="studio-server-workflows">
+              {serverWorkflows.map((wfFile) => (
+                <button
+                  key={wfFile}
+                  type="button"
+                  className={styles.presetChip}
+                  onClick={() => void handleLoadServerWorkflow(wfFile)}
+                >
+                  {wfFile}
+                </button>
+              ))}
+            </div>
+          )}
+
           <textarea
             className={styles.prompt}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            placeholder="Describe the image you want…"
+            placeholder="Describe the image or video you want… (or drop a ComfyUI .json / .png anywhere here)"
             rows={3}
             data-testid="studio-prompt"
           />
+
           <div className={styles.row}>
             <button
               className={styles.primary}
               onClick={handleGenerate}
-              disabled={busy || !prompt.trim()}
+              disabled={busy || (!prompt.trim() && !activeWorkflow && !showRawJson)}
               data-testid="studio-generate"
             >
               {busy ? <Loader2 size={14} className={styles.spin} /> : <Sparkles size={14} />}
-              {busy ? 'Generating…' : 'Generate'}
+              {busy ? 'Generating…' : detectedBindings?.isVideo ? 'Generate Video' : 'Generate'}
             </button>
             {busy && (
               <button
@@ -445,19 +1001,168 @@ const ImageStudio: React.FC = () => {
                 Cancel
               </button>
             )}
-            <span className={styles.hint}>Local ComfyUI · Krea 2</span>
+            <button
+              type="button"
+              className={styles.secondary}
+              onClick={() => setShowSettings((v) => !v)}
+              data-testid="studio-settings-toggle"
+            >
+              <SlidersHorizontal size={13} />
+              Settings
+              {showSettings ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+            </button>
+            <span className={styles.hint}>
+              {activeWorkflow
+                ? `${activeWorkflow.name} · ${width}×${height}${batchSize > 1 ? ` · ×${batchSize}` : ''}`
+                : 'Local ComfyUI · Krea 2'}
+            </span>
           </div>
 
+          {/* Collapsible Settings dropdown under prompt box */}
+          {showSettings && (
+            <div className={styles.settingsDropdown} data-testid="studio-settings-dropdown">
+              <div className={styles.presetRow}>
+                {RESOLUTION_PRESETS.map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    className={styles.presetChip}
+                    onClick={() => {
+                      setWidth(p.w);
+                      setHeight(p.h);
+                    }}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+              <div className={styles.settingsGrid}>
+                <label className={styles.settingField}>
+                  <span>Width</span>
+                  <input
+                    type="number"
+                    step={64}
+                    min={256}
+                    max={2048}
+                    value={width}
+                    onChange={(e) => setWidth(Number(e.target.value) || 1024)}
+                    data-testid="studio-width"
+                  />
+                </label>
+                <label className={styles.settingField}>
+                  <span>Height</span>
+                  <input
+                    type="number"
+                    step={64}
+                    min={256}
+                    max={2048}
+                    value={height}
+                    onChange={(e) => setHeight(Number(e.target.value) || 1024)}
+                    data-testid="studio-height"
+                  />
+                </label>
+                <label className={styles.settingField}>
+                  <span>Images</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={8}
+                    value={batchSize}
+                    onChange={(e) =>
+                      setBatchSize(Math.max(1, Math.min(8, Number(e.target.value) || 1)))
+                    }
+                    data-testid="studio-batch"
+                  />
+                </label>
+                <label className={styles.settingField}>
+                  <span>Steps</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={steps}
+                    onChange={(e) => setSteps(Math.max(1, Number(e.target.value) || 8))}
+                    data-testid="studio-steps"
+                  />
+                </label>
+                <label className={styles.settingField}>
+                  <span>Frames / Time</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={300}
+                    value={frames}
+                    onChange={(e) => setFrames(Math.max(0, Number(e.target.value) || 0))}
+                    data-testid="studio-frames"
+                  />
+                </label>
+                <label className={styles.settingField}>
+                  <span>CFG</span>
+                  <input
+                    type="number"
+                    step={0.5}
+                    min={0}
+                    max={20}
+                    value={cfgScale}
+                    onChange={(e) => setCfgScale(Number(e.target.value) || 1)}
+                    data-testid="studio-cfg"
+                  />
+                </label>
+                <label className={styles.settingField}>
+                  <span>Seed (-1 rand)</span>
+                  <input
+                    type="number"
+                    value={seed}
+                    onChange={(e) => setSeed(Number(e.target.value))}
+                    data-testid="studio-seed"
+                  />
+                </label>
+              </div>
+              <label className={styles.settingField}>
+                <span>Negative prompt</span>
+                <input
+                  type="text"
+                  value={negativePrompt}
+                  onChange={(e) => setNegativePrompt(e.target.value)}
+                  placeholder="Optional negative prompt…"
+                  data-testid="studio-negative-prompt"
+                />
+              </label>
+            </div>
+          )}
+
+          {showRawJson && (
+            <textarea
+              className={styles.rawJsonBox}
+              value={rawJsonDraft}
+              onChange={(e) => setRawJsonDraft(e.target.value)}
+              placeholder='Paste raw ComfyUI API workflow JSON here (e.g. { "3": { "class_type": "KSampler", "inputs": { ... } } })'
+              data-testid="studio-raw-json"
+            />
+          )}
+
           <div className={styles.gallery}>
-            {images.length === 0 && <div className={styles.empty}>No images yet.</div>}
+            {images.length === 0 && <div className={styles.empty}>No outputs yet.</div>}
             {images.map((img) => (
               <figure key={img.id} className={styles.card}>
-                <img
-                  src={img.src}
-                  alt={img.prompt}
-                  className={styles.thumb}
-                  data-testid="studio-image"
-                />
+                {img.isVideo ? (
+                  <video
+                    src={img.src}
+                    className={styles.thumb}
+                    autoPlay
+                    loop
+                    muted
+                    playsInline
+                    data-testid="studio-video"
+                  />
+                ) : (
+                  <img
+                    src={img.src}
+                    alt={img.prompt}
+                    className={styles.thumb}
+                    data-testid="studio-image"
+                  />
+                )}
                 <figcaption className={styles.meta}>
                   <span className={styles.promptText} title={img.prompt}>
                     {img.prompt || 'Untitled'}
@@ -489,11 +1194,6 @@ const ImageStudio: React.FC = () => {
               </figure>
             ))}
           </div>
-
-          <p className={styles.note}>
-            Video generation and image-to-image editing are not wired yet; this app currently does
-            text-to-image plus the character-card prompt helper.
-          </p>
         </div>
       )}
 

@@ -1,6 +1,104 @@
 name: Image Studio
-description: Generate images locally with ComfyUI, set them as wallpaper, or send them to the Album.
+description: Generate images and videos locally with ComfyUI workflows (drop .json/PNG, fetch from ComfyUI server, or run raw ComfyUI API JSON), set them as wallpaper, or send them to the Album.
 actions:
   - type: REFRESH
-    description: Reload the image gallery from disk.
+    description: Reload the image/video gallery from disk.
     params: []
+  - type: LIST_WORKFLOWS
+    description: List saved workflows in Image Studio and available workflows on the connected ComfyUI server.
+    params: []
+  - type: SELECT_WORKFLOW
+    description: Select a workflow by id, name, server filename, or "default" for the built-in generator.
+    params:
+      - name: workflow_id
+        type: string
+        required: true
+        description: Workflow id, saved name, ComfyUI server filename (e.g. "flux.json"), or "default".
+  - type: SET_PROMPT
+    description: Set the positive prompt (and optional negative prompt) in the Image Studio prompt box.
+    params:
+      - name: prompt
+        type: string
+        required: true
+        description: Positive prompt text.
+      - name: negative_prompt
+        type: string
+        required: false
+        description: Optional negative prompt text.
+  - type: SET_SETTINGS
+    description: Update generation settings (resolution, batch count, steps, video frames, cfg, seed).
+    params:
+      - name: width
+        type: number
+        required: false
+        description: Output width in pixels (e.g. 1024, 1280).
+      - name: height
+        type: number
+        required: false
+        description: Output height in pixels (e.g. 1024, 720).
+      - name: batch_size
+        type: number
+        required: false
+        description: Number of images to generate (1-8).
+      - name: steps
+        type: number
+        required: false
+        description: Sampling steps.
+      - name: frames
+        type: number
+        required: false
+        description: Video frame count / duration for video workflows.
+      - name: cfg
+        type: number
+        required: false
+        description: Classifier-free guidance scale.
+      - name: seed
+        type: number
+        required: false
+        description: Seed (-1 for random).
+  - type: GENERATE
+    description: Trigger generation using the active workflow and settings (optional overrides for prompt and settings).
+    params:
+      - name: prompt
+        type: string
+        required: false
+        description: Optional prompt override.
+      - name: width
+        type: number
+        required: false
+        description: Optional width override.
+      - name: height
+        type: number
+        required: false
+        description: Optional height override.
+      - name: batch_size
+        type: number
+        required: false
+        description: Optional image count override (1-8).
+      - name: steps
+        type: number
+        required: false
+        description: Optional steps override.
+      - name: frames
+        type: number
+        required: false
+        description: Optional video frames override.
+      - name: cfg
+        type: number
+        required: false
+        description: Optional CFG override.
+      - name: seed
+        type: number
+        required: false
+        description: Optional seed override (-1 for random).
+  - type: RUN_RAW_WORKFLOW
+    description: Execute a raw ComfyUI API-format workflow JSON directly on the configured ComfyUI server and save all outputs to Image Studio and Album.
+    params:
+      - name: workflow_json
+        type: string
+        required: true
+        description: Stringified ComfyUI API-format workflow JSON object.
+      - name: prompt
+        type: string
+        required: false
+        description: Optional label/prompt text to patch into detected prompt node and save with the output.

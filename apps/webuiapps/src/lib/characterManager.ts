@@ -99,6 +99,8 @@ export interface CharacterConfig {
   wallpaperPosition?: string;
   /** Allow video wallpapers to play audio (off by default). */
   allow_wallpaper_audio?: boolean;
+  /** Allow this character to save and inject cross-chat memories (true by default). */
+  memories_enabled?: boolean;
   /** Play animated emotion portrait videos as full-bleed background wallpaper (e.g. Aoi). */
   animated_bg_enabled?: boolean;
   /** Optional interactive Live2D Cubism 4 model ID (served from /api/live2d). */

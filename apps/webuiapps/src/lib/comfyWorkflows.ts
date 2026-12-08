@@ -1,0 +1,548 @@
+/**
+ * ComfyUI Workflow-in-a-Box utilities:
+ *  - Extract embedded ComfyUI API workflow JSON from PNG tEXt/iTXt metadata
+ *  - Auto-detect standard inputs (prompt, negative, resolution, batch, steps, cfg, seed, frames)
+ *  - Patch parameters cleanly into any ComfyUI API workflow
+ *  - Discover & load workflows directly from a connected ComfyUI server (/api/userdata)
+ *  - Execute raw ComfyUI API workflows via /api/comfy proxy and collect all image/video outputs
+ */
+
+export interface ComfyApiNode {
+  class_type: string;
+  inputs: Record<string, unknown>;
+  _meta?: { title?: string };
+}
+
+export type ComfyApiWorkflow = Record<string, ComfyApiNode>;
+
+export interface ComfyWorkflowParams {
+  prompt?: string;
+  negativePrompt?: string;
+  width?: number;
+  height?: number;
+  batchSize?: number;
+  steps?: number;
+  cfg?: number;
+  seed?: number;
+  frames?: number;
+}
+
+export interface DetectedWorkflowBindings {
+  positiveNode?: { nodeId: string; key: string; current: string };
+  negativeNode?: { nodeId: string; key: string; current: string };
+  sizeNode?: { nodeId: string; widthKey: string; heightKey: string; width: number; height: number };
+  batchNode?: { nodeId: string; key: string; current: number };
+  framesNode?: { nodeId: string; key: string; current: number };
+  stepsNode?: { nodeId: string; key: string; current: number };
+  cfgNode?: { nodeId: string; key: string; current: number };
+  seedNode?: { nodeId: string; key: string; current: number };
+  isVideo: boolean;
+}
+
+export interface SavedComfyWorkflow {
+  id: string;
+  name: string;
+  source: 'json' | 'png' | 'server' | 'raw';
+  workflow: ComfyApiWorkflow;
+  createdAt: number;
+}
+
+export interface ComfyRunOutput {
+  filename: string;
+  subfolder: string;
+  type: string;
+  mimeType: string;
+  base64: string;
+  isVideo: boolean;
+}
+
+const STORAGE_KEY = 'openroom-comfy-workflows';
+const COMFY_PROXY_PATH = '/api/comfy';
+
+export function isComfyApiWorkflow(obj: unknown): obj is ComfyApiWorkflow {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
+  const record = obj as Record<string, unknown>;
+  // UI graph workflows have top-level "nodes" array and "links" array.
+  if (Array.isArray(record.nodes) && Array.isArray(record.links)) return false;
+  const entries = Object.values(record);
+  if (entries.length === 0) return false;
+  return entries.some(
+    (v) =>
+      !!v &&
+      typeof v === 'object' &&
+      typeof (v as ComfyApiNode).class_type === 'string' &&
+      !!(v as ComfyApiNode).inputs &&
+      typeof (v as ComfyApiNode).inputs === 'object',
+  );
+}
+
+/**
+ * Parse a PNG binary buffer and extract ComfyUI's embedded `prompt` (API workflow)
+ * or `workflow` metadata chunk without external dependencies.
+ */
+export function extractComfyWorkflowFromPng(buffer: ArrayBuffer): {
+  apiWorkflow: ComfyApiWorkflow | null;
+  hasUiGraphOnly: boolean;
+} {
+  const bytes = new Uint8Array(buffer);
+  // Check PNG signature: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    bytes.length < 24 ||
+    bytes[0] !== 0x89 ||
+    bytes[1] !== 0x50 ||
+    bytes[2] !== 0x4e ||
+    bytes[3] !== 0x47
+  ) {
+    return { apiWorkflow: null, hasUiGraphOnly: false };
+  }
+
+  const view = new DataView(buffer);
+  const decoder = new TextDecoder('utf-8', { fatal: false });
+  let offset = 8;
+  let promptJson: string | null = null;
+  let workflowJson: string | null = null;
+
+  while (offset + 8 <= bytes.length) {
+    const length = view.getUint32(offset, false);
+    const type = decoder.decode(bytes.subarray(offset + 4, offset + 8));
+    const dataStart = offset + 8;
+    const dataEnd = dataStart + length;
+    if (dataEnd > bytes.length) break;
+
+    if (type === 'tEXt' || type === 'iTXt') {
+      const chunk = bytes.subarray(dataStart, dataEnd);
+      const nullIdx = chunk.indexOf(0);
+      if (nullIdx > 0) {
+        const keyword = decoder.decode(chunk.subarray(0, nullIdx)).trim().toLowerCase();
+        let text = '';
+        if (type === 'tEXt') {
+          text = decoder.decode(chunk.subarray(nullIdx + 1));
+        } else {
+          // iTXt: keyword \0 compressionFlag(1) compressionMethod(1) langTag \0 translatedKey \0 text
+          const compFlag = chunk[nullIdx + 1];
+          if (compFlag === 0) {
+            let p = nullIdx + 3;
+            const z1 = chunk.indexOf(0, p);
+            if (z1 >= 0) {
+              p = z1 + 1;
+              const z2 = chunk.indexOf(0, p);
+              if (z2 >= 0) {
+                text = decoder.decode(chunk.subarray(z2 + 1));
+              }
+            }
+          }
+        }
+        if (keyword === 'prompt' && text) promptJson = text;
+        if (keyword === 'workflow' && text) workflowJson = text;
+      }
+    }
+
+    if (type === 'IEND') break;
+    offset = dataEnd + 4; // skip CRC
+  }
+
+  if (promptJson) {
+    try {
+      const parsed = JSON.parse(promptJson);
+      if (isComfyApiWorkflow(parsed)) {
+        return { apiWorkflow: parsed, hasUiGraphOnly: false };
+      }
+    } catch {
+      // ignore invalid JSON
+    }
+  }
+
+  if (workflowJson) {
+    try {
+      const parsed = JSON.parse(workflowJson);
+      if (isComfyApiWorkflow(parsed)) {
+        return { apiWorkflow: parsed, hasUiGraphOnly: false };
+      }
+      return { apiWorkflow: null, hasUiGraphOnly: true };
+    } catch {
+      // ignore
+    }
+  }
+
+  return { apiWorkflow: null, hasUiGraphOnly: false };
+}
+
+/**
+ * Inspect any ComfyUI API workflow and auto-detect standard user-facing parameters.
+ */
+export function inspectComfyWorkflow(workflow: ComfyApiWorkflow): DetectedWorkflowBindings {
+  const bindings: DetectedWorkflowBindings = { isVideo: false };
+  const promptCandidates: Array<{ nodeId: string; key: string; text: string; title: string }> = [];
+
+  for (const [nodeId, node] of Object.entries(workflow)) {
+    if (!node || typeof node !== 'object' || !node.inputs) continue;
+    const ct = (node.class_type || '').toLowerCase();
+    const title = (node._meta?.title || '').toLowerCase();
+    const inputs = node.inputs;
+
+    if (
+      ct.includes('video') ||
+      ct.includes('animatedwebp') ||
+      ct.includes('vhs_') ||
+      ct.includes('ltxv') ||
+      ct.includes('hunyuan') ||
+      ct.includes('wan')
+    ) {
+      bindings.isVideo = true;
+    }
+
+    // Prompt text nodes
+    if (
+      ct.includes('cliptextencode') ||
+      ct.includes('textencode') ||
+      ct.includes('prompt') ||
+      ct.includes('stringmultiline')
+    ) {
+      for (const key of ['text', 'prompt', 'string', 'positive']) {
+        if (typeof inputs[key] === 'string') {
+          promptCandidates.push({ nodeId, key, text: inputs[key] as string, title });
+          break;
+        }
+      }
+    }
+
+    // Width / Height (Resolution)
+    if (
+      !bindings.sizeNode &&
+      typeof inputs.width === 'number' &&
+      typeof inputs.height === 'number'
+    ) {
+      bindings.sizeNode = {
+        nodeId,
+        widthKey: 'width',
+        heightKey: 'height',
+        width: inputs.width,
+        height: inputs.height,
+      };
+    }
+
+    // Batch size (Number of images)
+    if (!bindings.batchNode && typeof inputs.batch_size === 'number') {
+      bindings.batchNode = { nodeId, key: 'batch_size', current: inputs.batch_size };
+    }
+
+    // Video frame count / length
+    if (!bindings.framesNode) {
+      for (const fKey of ['length', 'num_frames', 'frame_count', 'frames']) {
+        if (typeof inputs[fKey] === 'number' && (inputs[fKey] as number) > 1) {
+          bindings.framesNode = { nodeId, key: fKey, current: inputs[fKey] as number };
+          bindings.isVideo = true;
+          break;
+        }
+      }
+    }
+
+    // Steps
+    if (!bindings.stepsNode && typeof inputs.steps === 'number') {
+      bindings.stepsNode = { nodeId, key: 'steps', current: inputs.steps };
+    }
+
+    // CFG
+    if (!bindings.cfgNode && typeof inputs.cfg === 'number') {
+      bindings.cfgNode = { nodeId, key: 'cfg', current: inputs.cfg };
+    }
+
+    // Seed
+    if (!bindings.seedNode) {
+      for (const sKey of ['seed', 'noise_seed']) {
+        if (typeof inputs[sKey] === 'number') {
+          bindings.seedNode = { nodeId, key: sKey, current: inputs[sKey] as number };
+          break;
+        }
+      }
+    }
+  }
+
+  // Pick positive vs negative prompt node
+  if (promptCandidates.length > 0) {
+    const explicitNeg = promptCandidates.find(
+      (c) =>
+        c.title.includes('negative') ||
+        c.title.includes('neg') ||
+        /\b(ugly|blurry|bad anatomy|watermark|lowres)\b/i.test(c.text),
+    );
+    const explicitPos = promptCandidates.find(
+      (c) => c !== explicitNeg && (c.title.includes('positive') || c.title.includes('prompt')),
+    );
+    const pos =
+      explicitPos || promptCandidates.find((c) => c !== explicitNeg) || promptCandidates[0];
+    bindings.positiveNode = { nodeId: pos.nodeId, key: pos.key, current: pos.text };
+    const neg = explicitNeg || promptCandidates.find((c) => c !== pos);
+    if (neg && neg !== pos) {
+      bindings.negativeNode = { nodeId: neg.nodeId, key: neg.key, current: neg.text };
+    }
+  }
+
+  return bindings;
+}
+
+/**
+ * Return a deep-cloned ComfyUI API workflow with user parameters applied.
+ */
+export function applyParamsToWorkflow(
+  workflow: ComfyApiWorkflow,
+  params: ComfyWorkflowParams,
+): ComfyApiWorkflow {
+  const cloned: ComfyApiWorkflow = JSON.parse(JSON.stringify(workflow));
+  const b = inspectComfyWorkflow(cloned);
+
+  if (params.prompt !== undefined && b.positiveNode) {
+    cloned[b.positiveNode.nodeId].inputs[b.positiveNode.key] = params.prompt;
+  }
+  if (params.negativePrompt !== undefined && b.negativeNode) {
+    cloned[b.negativeNode.nodeId].inputs[b.negativeNode.key] = params.negativePrompt;
+  }
+  if (b.sizeNode) {
+    if (typeof params.width === 'number' && params.width >= 64) {
+      cloned[b.sizeNode.nodeId].inputs[b.sizeNode.widthKey] = Math.round(params.width);
+    }
+    if (typeof params.height === 'number' && params.height >= 64) {
+      cloned[b.sizeNode.nodeId].inputs[b.sizeNode.heightKey] = Math.round(params.height);
+    }
+  }
+  if (b.batchNode && typeof params.batchSize === 'number' && params.batchSize >= 1) {
+    cloned[b.batchNode.nodeId].inputs[b.batchNode.key] = Math.min(8, Math.round(params.batchSize));
+  }
+  if (b.framesNode && typeof params.frames === 'number' && params.frames >= 1) {
+    cloned[b.framesNode.nodeId].inputs[b.framesNode.key] = Math.round(params.frames);
+  }
+  if (b.stepsNode && typeof params.steps === 'number' && params.steps >= 1) {
+    cloned[b.stepsNode.nodeId].inputs[b.stepsNode.key] = Math.round(params.steps);
+  }
+  if (b.cfgNode && typeof params.cfg === 'number' && params.cfg >= 0) {
+    cloned[b.cfgNode.nodeId].inputs[b.cfgNode.key] = params.cfg;
+  }
+  if (b.seedNode) {
+    const resolvedSeed =
+      typeof params.seed === 'number' && params.seed >= 0
+        ? Math.floor(params.seed)
+        : Math.floor(Math.random() * 1e14);
+    cloned[b.seedNode.nodeId].inputs[b.seedNode.key] = resolvedSeed;
+  }
+
+  return cloned;
+}
+
+export function loadSavedWorkflows(): SavedComfyWorkflow[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveWorkflowPreset(entry: SavedComfyWorkflow): SavedComfyWorkflow[] {
+  const existing = loadSavedWorkflows().filter((w) => w.id !== entry.id);
+  const next = [entry, ...existing].slice(0, 30);
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore quota errors
+  }
+  return next;
+}
+
+export function deleteWorkflowPreset(id: string): SavedComfyWorkflow[] {
+  const next = loadSavedWorkflows().filter((w) => w.id !== id);
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+  return next;
+}
+
+function normalizeBaseUrl(baseUrl: string): string {
+  return (baseUrl || 'http://127.0.0.1:8188').replace(/\/+$/, '');
+}
+
+/**
+ * Query a running ComfyUI server for saved workflow files via /api/userdata?dir=workflows.
+ */
+export async function fetchComfyServerWorkflows(baseUrl: string): Promise<string[]> {
+  const base = normalizeBaseUrl(baseUrl);
+  for (const path of ['/api/userdata?dir=workflows', '/userdata?dir=workflows']) {
+    try {
+      const res = await fetch(COMFY_PROXY_PATH, {
+        method: 'GET',
+        headers: { 'X-Comfy-Target-URL': `${base}${path}` },
+      });
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (Array.isArray(data)) {
+        return data
+          .map((item) => (typeof item === 'string' ? item : String(item?.path || item?.name || '')))
+          .filter((name) => name.toLowerCase().endsWith('.json'));
+      }
+    } catch {
+      // try fallback path
+    }
+  }
+  return [];
+}
+
+/**
+ * Fetch a single workflow JSON file from the ComfyUI server.
+ */
+export async function fetchComfyServerWorkflow(
+  baseUrl: string,
+  workflowFile: string,
+): Promise<unknown> {
+  const base = normalizeBaseUrl(baseUrl);
+  const cleanName = workflowFile.replace(/^workflows\//, '');
+  const encoded = encodeURIComponent(`workflows/${cleanName}`);
+  for (const path of [`/api/userdata/${encoded}`, `/userdata/${encoded}`]) {
+    const res = await fetch(COMFY_PROXY_PATH, {
+      method: 'GET',
+      headers: { 'X-Comfy-Target-URL': `${base}${path}` },
+    });
+    if (res.ok) {
+      return res.json();
+    }
+  }
+  throw new Error(`Could not load workflow "${workflowFile}" from ComfyUI`);
+}
+
+function arrayBufferToBase64(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+/**
+ * Submit a ComfyUI API workflow, poll /history until completion, and fetch all output images/videos.
+ */
+export async function runComfyApiWorkflow(
+  baseUrl: string,
+  workflow: ComfyApiWorkflow,
+  onStatus?: (msg: string) => void,
+  signal?: AbortSignal,
+): Promise<ComfyRunOutput[]> {
+  const base = normalizeBaseUrl(baseUrl);
+  const clientId = `openbloom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+  onStatus?.('Submitting workflow to ComfyUI…');
+  const submitRes = await fetch(COMFY_PROXY_PATH, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Comfy-Target-URL': `${base}/prompt`,
+    },
+    body: JSON.stringify({ prompt: workflow, client_id: clientId }),
+    signal,
+  });
+
+  if (!submitRes.ok) {
+    const errText = await submitRes.text().catch(() => '');
+    throw new Error(`ComfyUI /prompt failed (${submitRes.status}): ${errText.slice(0, 260)}`);
+  }
+
+  const submitted = (await submitRes.json()) as { prompt_id?: string; error?: unknown };
+  const promptId = submitted.prompt_id;
+  if (!promptId) {
+    throw new Error(`ComfyUI rejected workflow: ${JSON.stringify(submitted.error || submitted)}`);
+  }
+
+  onStatus?.('Running in ComfyUI…');
+  const deadline = Date.now() + 10 * 60 * 1000;
+  let entry: {
+    status?: { status_str?: string; messages?: unknown[] };
+    outputs?: Record<
+      string,
+      {
+        images?: Array<{ filename: string; subfolder?: string; type?: string }>;
+        gifs?: Array<{ filename: string; subfolder?: string; type?: string }>;
+        videos?: Array<{ filename: string; subfolder?: string; type?: string }>;
+      }
+    >;
+  } | null = null;
+
+  while (Date.now() < deadline) {
+    if (signal?.aborted) throw new Error('Cancelled');
+    await new Promise((r) => setTimeout(r, 1000));
+    const histRes = await fetch(COMFY_PROXY_PATH, {
+      method: 'GET',
+      headers: { 'X-Comfy-Target-URL': `${base}/history/${encodeURIComponent(promptId)}` },
+      signal,
+    });
+    if (!histRes.ok) continue;
+    const hist = (await histRes.json()) as Record<string, typeof entry>;
+    if (hist && hist[promptId]) {
+      entry = hist[promptId];
+      if (entry?.status?.status_str === 'error') {
+        throw new Error(`ComfyUI execution error: ${JSON.stringify(entry.status.messages || '')}`);
+      }
+      if (entry?.outputs && Object.keys(entry.outputs).length > 0) {
+        break;
+      }
+    }
+  }
+
+  if (!entry?.outputs) {
+    throw new Error('ComfyUI workflow timed out or produced no outputs.');
+  }
+
+  const mediaRefs: Array<{ filename: string; subfolder: string; type: string; isVideo: boolean }> =
+    [];
+  for (const nodeOut of Object.values(entry.outputs)) {
+    for (const img of nodeOut.images || []) {
+      mediaRefs.push({
+        filename: img.filename,
+        subfolder: img.subfolder || '',
+        type: img.type || 'output',
+        isVideo: /\.(mp4|webm|mov|gif)$/i.test(img.filename),
+      });
+    }
+    for (const vid of [...(nodeOut.gifs || []), ...(nodeOut.videos || [])]) {
+      mediaRefs.push({
+        filename: vid.filename,
+        subfolder: vid.subfolder || '',
+        type: vid.type || 'output',
+        isVideo: true,
+      });
+    }
+  }
+
+  if (mediaRefs.length === 0) {
+    throw new Error('ComfyUI finished but returned no output images or videos.');
+  }
+
+  onStatus?.(`Downloading ${mediaRefs.length} output(s)…`);
+  const results: ComfyRunOutput[] = [];
+  for (const ref of mediaRefs) {
+    const qs = new URLSearchParams({
+      filename: ref.filename,
+      subfolder: ref.subfolder,
+      type: ref.type,
+    });
+    const viewRes = await fetch(COMFY_PROXY_PATH, {
+      method: 'GET',
+      headers: { 'X-Comfy-Target-URL': `${base}/view?${qs.toString()}` },
+      signal,
+    });
+    if (!viewRes.ok) continue;
+    const mimeType =
+      viewRes.headers.get('content-type') ||
+      (ref.isVideo ? 'video/mp4' : ref.filename.endsWith('.webp') ? 'image/webp' : 'image/png');
+    const buf = await viewRes.arrayBuffer();
+    results.push({
+      ...ref,
+      mimeType,
+      base64: arrayBufferToBase64(buf),
+    });
+  }
+
+  return results;
+}

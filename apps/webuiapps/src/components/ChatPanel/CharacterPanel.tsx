@@ -86,7 +86,7 @@ const CharacterPanel: React.FC<CharacterPanelProps> = ({
     const next: CharacterCollection = { ...col, activeId: id };
     setCol(next);
     void persist(next);
-    if (!embedded) onClose();
+    onClose();
   };
 
   const handleToggleFavorite = (id: string) => {
@@ -498,6 +498,7 @@ const CharacterEditor: React.FC<{
   const [name, setName] = useState(character.character_name);
   const [tagsText, setTagsText] = useState((character.tags ?? []).join(', '));
   const [appAccess, setAppAccess] = useState(character.character_app_access === true);
+  const [memoriesEnabled, setMemoriesEnabled] = useState(character.memories_enabled !== false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [history, setHistory] = useState<CharacterVersion[]>([]);
@@ -677,6 +678,7 @@ const CharacterEditor: React.FC<{
         ),
       ),
       character_app_access: appAccess,
+      memories_enabled: memoriesEnabled,
       desktop_instructions: desktopInstructions.trim() || undefined,
       greetings: greetingsText
         .split(/\n\s*---\s*\n/)
@@ -750,6 +752,18 @@ const CharacterEditor: React.FC<{
               placeholder="fantasy, romance, adventure"
               data-testid="character-tags"
             />
+          </div>
+
+          <div className={styles.field}>
+            <label className={styles.checkboxRow}>
+              <input
+                type="checkbox"
+                checked={memoriesEnabled}
+                onChange={(e) => setMemoriesEnabled(e.target.checked)}
+                data-testid="character-memories-enabled"
+              />
+              <span>Enable memories (save &amp; recall notes across chats)</span>
+            </label>
           </div>
 
           <div className={styles.field}>

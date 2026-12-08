@@ -154,6 +154,8 @@ function sessionDataPlugin(): Plugin {
                 mov: 'video/quicktime',
                 ogg: 'video/ogg',
                 m4v: 'video/mp4',
+                html: 'text/html; charset=utf-8',
+                htm: 'text/html; charset=utf-8',
               };
               const mime = binaryMimes[ext];
               if (mime) {

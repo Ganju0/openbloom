@@ -99,6 +99,7 @@ import {
   subscribeSandboxApps,
 } from '@/lib/sandboxApps';
 import { validateHtml } from '@/lib/htmlAppTools';
+import { getSessionPath } from '@/lib/sessionPath';
 import styles from './index.module.scss';
 
 function useWindows() {
@@ -158,9 +159,13 @@ function loadBoolStorage(key: string, fallback: boolean): boolean {
   return fallback;
 }
 
-function loadRecentScenes(): RecentSceneItem[] {
+function recentScenesKey(charId: string): string {
+  return `${RECENT_SCENES_STORAGE_KEY}-${charId || 'default'}`;
+}
+
+function loadRecentScenes(charId: string): RecentSceneItem[] {
   try {
-    const raw = localStorage.getItem(RECENT_SCENES_STORAGE_KEY);
+    const raw = localStorage.getItem(recentScenesKey(charId));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed.slice(0, 12) : [];
@@ -232,6 +237,23 @@ function isVideoUrl(url: string): boolean {
   }
 }
 
+function isHtmlUrl(url: string): boolean {
+  const trimmed = (url || '').trim();
+  if (!trimmed) return false;
+  if (/^data:text\/html/i.test(trimmed)) return true;
+  const htmlExt = /\.(html|htm)$/;
+  try {
+    const base = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
+    const parsed = new URL(trimmed, base);
+    if (htmlExt.test(parsed.pathname.toLowerCase())) return true;
+    const pathParam = parsed.searchParams.get('path');
+    if (pathParam && htmlExt.test(pathParam.toLowerCase())) return true;
+    return false;
+  } catch {
+    return /\.(html|htm)(\?|#|$)/i.test(trimmed);
+  }
+}
+
 const Shell: React.FC = () => {
   const [chatOpen, setChatOpen] = useState(true);
   const [mobileChatCollapsed, setMobileChatCollapsed] = useState(() =>
@@ -244,7 +266,9 @@ const Shell: React.FC = () => {
   const recentsButtonRef = useRef<HTMLButtonElement>(null);
   const [showSceneMenu, setShowSceneMenu] = useState(false);
   const [showMediaPane, setShowMediaPane] = useState(false);
-  const [recentScenes, setRecentScenes] = useState<RecentSceneItem[]>(() => loadRecentScenes());
+  const [recentScenes, setRecentScenes] = useState<RecentSceneItem[]>(() =>
+    loadRecentScenes((loadCharacterCollectionSync() ?? DEFAULT_COLLECTION).activeId),
+  );
   const [libraryVideos, setLibraryVideos] = useState<
     Array<{ id: string; fileName?: string; title: string; url: string }>
   >([]);
@@ -431,7 +455,7 @@ const Shell: React.FC = () => {
     setRecentScenes((prev) => {
       const next = prev.filter((item) => item.url !== url);
       try {
-        localStorage.setItem(RECENT_SCENES_STORAGE_KEY, JSON.stringify(next));
+        localStorage.setItem(recentScenesKey(activeCharIdRef.current), JSON.stringify(next));
       } catch {
         // ignore
       }
@@ -495,7 +519,7 @@ const Shell: React.FC = () => {
       };
       const next = [entry, ...prev.filter((item) => item.url !== url)].slice(0, 12);
       try {
-        localStorage.setItem(RECENT_SCENES_STORAGE_KEY, JSON.stringify(next));
+        localStorage.setItem(recentScenesKey(activeCharIdRef.current), JSON.stringify(next));
       } catch {
         // ignore
       }
@@ -743,7 +767,43 @@ const Shell: React.FC = () => {
   );
 
   const htmlImportRef = useRef<HTMLInputElement>(null);
+  const htmlWallpaperInputRef = useRef<HTMLInputElement>(null);
   const [htmlImportError, setHtmlImportError] = useState<string | null>(null);
+  const handleHtmlWallpaperUpload = useCallback(
+    async (file: File) => {
+      const html = await file.text();
+      const invalid = validateHtml(html);
+      if (invalid) {
+        setHtmlImportError(invalid.replace(/^error:\s*/, ''));
+        window.setTimeout(() => setHtmlImportError(null), 4000);
+        return;
+      }
+      const title = file.name.replace(/\.(html|htm)$/i, '').trim() || 'HTML Wallpaper';
+      const slug =
+        title
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 40) || 'scene';
+      const sp = getSessionPath() || `${activeCharIdRef.current || 'sakura'}/default`;
+      const relPath = `${sp}/wallpapers/${slug}-${Date.now()}.html`;
+      const url = `/api/session-data?path=${encodeURIComponent(relPath)}`;
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+          body: html,
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        applySceneWallpaper(url, true, title);
+        setShowSceneMenu(false);
+      } catch (err) {
+        setHtmlImportError(`Failed to save HTML wallpaper: ${String(err)}`);
+        window.setTimeout(() => setHtmlImportError(null), 4000);
+      }
+    },
+    [applySceneWallpaper],
+  );
   const handleHtmlImport = useCallback(async (file: File) => {
     const html = await file.text();
     const invalid = validateHtml(html);
@@ -764,7 +824,8 @@ const Shell: React.FC = () => {
     [desktopApps],
   );
   const isVideoWallpaper = isVideoUrl(wallpaper);
-  const bgWallpaper = isVideoWallpaper ? DEFAULT_WALLPAPER : wallpaper;
+  const isHtmlWallpaper = isHtmlUrl(wallpaper);
+  const bgWallpaper = isVideoWallpaper || isHtmlWallpaper ? DEFAULT_WALLPAPER : wallpaper;
   const allowWallpaperAudio = !!activeCharacter.allow_wallpaper_audio;
   const wallpaperVideoRef = useRef<HTMLVideoElement>(null);
 
@@ -1066,6 +1127,7 @@ const Shell: React.FC = () => {
   // Sync default mute state when switching characters or toggling audio permission
   useEffect(() => {
     setWallpaperMuted(!activeCharacter.allow_wallpaper_audio);
+    setRecentScenes(loadRecentScenes(activeCharacter.id));
   }, [activeCharacter.id, activeCharacter.allow_wallpaper_audio]);
 
   const resolveCharacterDefaultWallpaper = useCallback(
@@ -1155,7 +1217,7 @@ const Shell: React.FC = () => {
       <div
         className={styles.wallpaperLayer}
         style={{
-          backgroundImage: isVideoWallpaper ? undefined : `url(${bgWallpaper})`,
+          backgroundImage: isVideoWallpaper || isHtmlWallpaper ? undefined : `url(${bgWallpaper})`,
           backgroundSize: wallpaperZoom > 1 ? `${wallpaperZoom * 100}% auto` : wallpaperFit,
           backgroundPosition: `${wallpaperX}% ${wallpaperY}%`,
         }}
@@ -1177,6 +1239,19 @@ const Shell: React.FC = () => {
               transform: wallpaperZoom > 1 ? `scale(${wallpaperZoom})` : undefined,
             }}
             data-testid="video-wallpaper"
+          />
+        )}
+        {isHtmlWallpaper && (
+          <iframe
+            key={wallpaper}
+            className={styles.htmlWallpaper}
+            src={wallpaper}
+            sandbox="allow-scripts"
+            title="HTML Wallpaper"
+            style={{
+              transform: wallpaperZoom > 1 ? `scale(${wallpaperZoom})` : undefined,
+            }}
+            data-testid="html-wallpaper"
           />
         )}
       </div>
@@ -1547,6 +1622,26 @@ const Shell: React.FC = () => {
                   {effectiveMuted ? 'Unmute video audio' : 'Mute video audio'}
                 </button>
               )}
+              <button
+                type="button"
+                className={styles.sceneMenuActionBtn}
+                onClick={() => htmlWallpaperInputRef.current?.click()}
+                data-testid="scene-load-html"
+              >
+                <Upload size={14} />
+                Load HTML wallpaper
+              </button>
+              <input
+                ref={htmlWallpaperInputRef}
+                type="file"
+                accept=".html,.htm,text/html"
+                hidden
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void handleHtmlWallpaperUpload(file);
+                  e.target.value = '';
+                }}
+              />
             </div>
             {recentScenes.length > 0 && (
               <>
@@ -1565,7 +1660,7 @@ const Shell: React.FC = () => {
                       >
                         <span>{scene.label}</span>
                         <span className={styles.sceneMenuBadge}>
-                          {scene.isVideo ? 'Video' : 'Image'}
+                          {isHtmlUrl(scene.url) ? 'HTML' : scene.isVideo ? 'Video' : 'Image'}
                         </span>
                       </button>
                       <button

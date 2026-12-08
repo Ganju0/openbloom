@@ -355,7 +355,9 @@ When a visual would communicate better than text — a cafe menu, a diagram, a w
 
 IMPORTANT: You MUST use the respond_to_user tool to send all messages to the user. Do NOT output plain text responses. Include your emotion and 3 suggested replies.${hasImageGen ? '\n\nYou can use generate_image to create images from text prompts. The image is saved to the Album and Image Studio galleries and is not shown inline in chat. Show the returned URL on the canvas or in an HTML app when the user wants to see it. Generating an image does NOT change the wallpaper; call SET_WALLPAPER only when the user explicitly asks to change it.' : ''}`;
 
-  prompt += buildMemoryPrompt(memories);
+  if (character.memories_enabled !== false) {
+    prompt += buildMemoryPrompt(memories);
+  }
 
   return prompt;
 }
@@ -1008,8 +1010,14 @@ const ChatPanel: React.FC<{
   configRef.current = config;
   const seedTokenRef = useRef(0);
 
-  // Debounced save
+  // Debounced save — strictly keyed to the currently loaded (sessionPath, chatId) pair
+  // so switching characters can NEVER flush the previous character's messages into the new character.
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loadedChatKeyRef = useRef<string | null>(null);
+  const activateLoadedChat = useCallback((sp: string, chatId: string) => {
+    loadedChatKeyRef.current = chatId ? `${sp}::${chatId}` : null;
+    setActiveChatId(chatId);
+  }, []);
 
   const sessionPathRef = useRef(sessionPath);
   sessionPathRef.current = sessionPath;
@@ -1018,9 +1026,14 @@ const ChatPanel: React.FC<{
     if (!activeChatId) return;
     if (activeJobIdRef.current) return;
     if (messages.length === 0 && chatHistory.length === 0) return;
+    const targetSessionPath = sessionPath;
+    const targetChatId = activeChatId;
+    const expectedKey = `${targetSessionPath}::${targetChatId}`;
+    if (loadedChatKeyRef.current !== expectedKey) return;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
-      saveChatSnapshot(sessionPathRef.current, activeChatId, {
+      if (loadedChatKeyRef.current !== expectedKey) return;
+      saveChatSnapshot(targetSessionPath, targetChatId, {
         version: 1,
         savedAt: Date.now(),
         messages: messagesRef.current as DisplayMessage[],
@@ -1028,7 +1041,7 @@ const ChatPanel: React.FC<{
         suggestedReplies: suggestedRepliesRef.current,
         swipe: swipeState ?? undefined,
       }).then((entry) => {
-        if (entry) {
+        if (entry && sessionPathRef.current === targetSessionPath) {
           setChatIndex((prev) => [entry, ...prev.filter((e) => e.id !== entry.id)]);
         }
       });
@@ -1036,7 +1049,7 @@ const ChatPanel: React.FC<{
     return () => {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     };
-  }, [messages, chatHistory, suggestedReplies, activeChatId, swipeState]);
+  }, [sessionPath, messages, chatHistory, suggestedReplies, activeChatId, swipeState]);
 
   const generateOpeningReplies = useCallback(async (greeting: string, token: number) => {
     const cfg = configRef.current;
@@ -1105,7 +1118,22 @@ const ChatPanel: React.FC<{
   // Load the chat index + active chat when the session (character × mod) changes.
   useEffect(() => {
     let cancelled = false;
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    streamDetachRef.current?.abort();
+    activeJobIdRef.current = null;
+    setLoading(false);
+    setStreamingText('');
+    setStreamingReasoning('');
+    setActiveToolStatus(null);
+    loadedChatKeyRef.current = null;
     setActiveChatId('');
+    setMessages([]);
+    setChatHistory([]);
+    setSuggestedReplies([]);
+    setMemories([]);
     setChatIndex([]);
     setSwipeState(null);
     setCanvas(null);
@@ -1127,7 +1155,6 @@ const ChatPanel: React.FC<{
         seedPrologue();
         return;
       }
-      setActiveChatId(id);
       try {
         localStorage.setItem(activeChatKey(sessionPath), id);
       } catch {
@@ -1137,6 +1164,7 @@ const ChatPanel: React.FC<{
       if (cancelled) return;
       if (!data || (data.messages.length === 0 && data.chatHistory.length === 0)) {
         seedPrologue();
+        activateLoadedChat(sessionPath, id);
         return;
       }
 
@@ -1154,6 +1182,7 @@ const ChatPanel: React.FC<{
         data.chatHistory[0].content !== greetingLines[0]
       ) {
         seedPrologue();
+        activateLoadedChat(sessionPath, id);
         return;
       }
 
@@ -1163,6 +1192,7 @@ const ChatPanel: React.FC<{
       setSuggestedReplies(data.suggestedReplies ?? []);
       setSwipeState(data.swipe ?? null);
       setCurrentEmotion(undefined);
+      activateLoadedChat(sessionPath, id);
 
       const activeJob = await fetchActiveJob({ kind: 'chat', sessionPath, chatId: id });
       if (!cancelled && activeJob && activeJob.status === 'running') {
@@ -1183,12 +1213,21 @@ const ChatPanel: React.FC<{
         }
       }
     })();
-    // Load memories for SP injection
-    loadMemories(sessionPath).then(setMemories);
+    // Load memories for SP injection (guarded against stale character switch)
+    loadMemories(sessionPath).then((loaded) => {
+      if (!cancelled) setMemories(loaded);
+    });
     return () => {
       cancelled = true;
     };
-  }, [sessionPath, modCollection, seedPrologue, character, generateOpeningReplies]);
+  }, [
+    sessionPath,
+    modCollection,
+    seedPrologue,
+    character,
+    generateOpeningReplies,
+    activateLoadedChat,
+  ]);
 
   // Load configs from file (async override).
   // Empty deps [] is intentional: configs (character collection, mod collection,
@@ -1251,11 +1290,12 @@ const ChatPanel: React.FC<{
     // Clear local state
     localStorage.removeItem(`openroom_chat_${sp.replace(/\//g, '_')}`);
     localStorage.removeItem(activeChatKey(sp));
-    setActiveChatId('');
+    activateLoadedChat(sp, '');
     setChatIndex([]);
     setMessages([]);
     setChatHistory([]);
     setSuggestedReplies([]);
+    setMemories([]);
     setMemories([]);
     setCurrentEmotion(undefined);
 
@@ -1288,7 +1328,7 @@ const ChatPanel: React.FC<{
     const chatIndexAfter = await ensureChatIndex(sp);
     setChatIndex(chatIndexAfter);
     if (chatIndexAfter[0]) {
-      setActiveChatId(chatIndexAfter[0].id);
+      activateLoadedChat(sp, chatIndexAfter[0].id);
       try {
         localStorage.setItem(activeChatKey(sp), chatIndexAfter[0].id);
       } catch {
@@ -1418,6 +1458,7 @@ const ChatPanel: React.FC<{
 
   const persistCurrentChat = useCallback(async () => {
     if (!activeChatId) return;
+    if (loadedChatKeyRef.current !== `${sessionPath}::${activeChatId}`) return;
     const entry = await saveChatSnapshot(sessionPath, activeChatId, currentSnapshot());
     if (entry) setChatIndex((prev) => [entry, ...prev.filter((e) => e.id !== entry.id)]);
   }, [activeChatId, sessionPath, currentSnapshot]);
@@ -1459,7 +1500,6 @@ const ChatPanel: React.FC<{
   const openChat = useCallback(
     async (id: string) => {
       const data = await loadChatSnapshot(sessionPath, id);
-      setActiveChatId(id);
       try {
         localStorage.setItem(activeChatKey(sessionPath), id);
       } catch {
@@ -1467,15 +1507,17 @@ const ChatPanel: React.FC<{
       }
       if (!data || (data.messages.length === 0 && data.chatHistory.length === 0)) {
         seedPrologue();
+        activateLoadedChat(sessionPath, id);
         return;
       }
       applySnapshot(data);
+      activateLoadedChat(sessionPath, id);
       const activeJob = await fetchActiveJob({ kind: 'chat', sessionPath, chatId: id });
       if (activeJob && activeJob.status === 'running') {
         void attachToChatJobRef.current?.(activeJob.id, { chatId: id });
       }
     },
-    [sessionPath, seedPrologue, applySnapshot],
+    [sessionPath, seedPrologue, applySnapshot, activateLoadedChat],
   );
 
   const handleNewChat = useCallback(async () => {
@@ -1485,7 +1527,7 @@ const ChatPanel: React.FC<{
     const id = newChatId();
     await saveChatSnapshot(sessionPath, id, data, 'New Chat');
     applySnapshot(data);
-    setActiveChatId(id);
+    activateLoadedChat(sessionPath, id);
     try {
       localStorage.setItem(activeChatKey(sessionPath), id);
     } catch {
@@ -1504,6 +1546,7 @@ const ChatPanel: React.FC<{
     buildSeedChat,
     sessionPath,
     applySnapshot,
+    activateLoadedChat,
     character,
     modCollection,
     generateOpeningReplies,
@@ -1544,7 +1587,7 @@ const ChatPanel: React.FC<{
       const index = await loadChatIndex(sessionPath);
       setChatIndex(index);
       if (entry.id !== activeChatId) return;
-      setActiveChatId('');
+      activateLoadedChat(sessionPath, '');
       if (index[0]) {
         await openChat(index[0].id);
         return;
@@ -1553,7 +1596,7 @@ const ChatPanel: React.FC<{
       const id = newChatId();
       await saveChatSnapshot(sessionPath, id, data, 'New Chat');
       applySnapshot(data);
-      setActiveChatId(id);
+      activateLoadedChat(sessionPath, id);
       try {
         localStorage.setItem(activeChatKey(sessionPath), id);
       } catch {
@@ -1561,7 +1604,15 @@ const ChatPanel: React.FC<{
       }
       setChatIndex(await loadChatIndex(sessionPath));
     },
-    [loading, sessionPath, activeChatId, openChat, buildSeedChat, applySnapshot],
+    [
+      loading,
+      sessionPath,
+      activeChatId,
+      openChat,
+      buildSeedChat,
+      applySnapshot,
+      activateLoadedChat,
+    ],
   );
 
   const handleExportChatEntry = useCallback(
@@ -1614,7 +1665,7 @@ const ChatPanel: React.FC<{
         const title = String(parsed?.title || file.name.replace(/\.json$/i, '') || 'Imported Chat');
         await saveChatSnapshot(sessionPath, id, snapshot, title);
         applySnapshot(snapshot);
-        setActiveChatId(id);
+        activateLoadedChat(sessionPath, id);
         try {
           localStorage.setItem(activeChatKey(sessionPath), id);
         } catch {
@@ -2276,20 +2327,21 @@ const ChatPanel: React.FC<{
     const onSelectChat = (e: Event) => {
       const chatId = (e as CustomEvent<{ chatId?: string }>).detail?.chatId;
       if (!chatId) return;
-      void loadChatSnapshot(sessionPathRef.current, chatId).then((snap) => {
-        if (!snap) return;
-        setActiveChatId(chatId);
+      const sp = sessionPathRef.current;
+      void loadChatSnapshot(sp, chatId).then((snap) => {
+        if (!snap || sessionPathRef.current !== sp) return;
+        applySnapshot(snap);
+        activateLoadedChat(sp, chatId);
         try {
-          localStorage.setItem(activeChatKey(sessionPathRef.current), chatId);
+          localStorage.setItem(activeChatKey(sp), chatId);
         } catch {
           // ignore
         }
-        applySnapshot(snap);
       });
     };
     window.addEventListener('openroom-select-chat', onSelectChat);
     return () => window.removeEventListener('openroom-select-chat', onSelectChat);
-  }, [applySnapshot]);
+  }, [applySnapshot, activateLoadedChat]);
 
   // Helper to toggle a model in/out of Multi-Model Compare
   const toggleCompareTarget = useCallback(
@@ -2687,13 +2739,13 @@ const ChatPanel: React.FC<{
       if (entry) {
         setChatIndex((prev) => [entry, ...prev.filter((e) => e.id !== entry.id)]);
       }
-      setActiveChatId(branchId);
+      applySnapshot(snapshot);
+      activateLoadedChat(sessionPath, branchId);
       try {
         localStorage.setItem(activeChatKey(sessionPath), branchId);
       } catch {
         // storage unavailable
       }
-      applySnapshot(snapshot);
       setOpenBubbleMenuId(null);
     },
     [
@@ -2997,9 +3049,12 @@ const ChatPanel: React.FC<{
         return;
       }
       if (effect.kind === 'set_wallpaper' && effect.wallpaperUrl) {
+        const isHtmlWp = /\.(html|htm)(\?|#|$)/i.test(decodeURIComponent(effect.wallpaperUrl));
         turnReplayActionsRef.current.push({
           kind: 'wallpaper',
-          label: `Play video: ${effect.title || 'Background Video'}`,
+          label: isHtmlWp
+            ? `HTML wallpaper: ${effect.title || 'HTML Scene'}`
+            : `Play video: ${effect.title || 'Background Video'}`,
           wallpaperUrl: effect.wallpaperUrl,
           loop: effect.loop !== false,
         });
@@ -3381,7 +3436,7 @@ const ChatPanel: React.FC<{
       getListAppsToolDefinition(),
       getAppActionToolDefinition(),
       ...getFileToolDefinitions(),
-      ...getMemoryToolDefinitions(),
+      ...(character.memories_enabled !== false ? getMemoryToolDefinitions() : []),
       ...(hasImageGen ? getImageGenToolDefinitions() : []),
       ...(hasComfy ? getH3EditToolDefinitions() : []),
       ...getHtmlAppToolDefinitions(),
@@ -4067,38 +4122,80 @@ ${postHistory}`,
               </div>
             </div>
           ) : (
-            <div
-              className={`${styles.header} ${styles.desktopHeader}`}
-              onPointerDown={handleDesktopHeaderDragStart}
-              onDoubleClick={() => {
-                if (desktopFloat) {
-                  setDesktopFloat(null);
-                  setDesktopWidth(null);
-                }
-              }}
-              title="Drag to move chat; drag to right edge or double-click to dock"
-              data-testid="chat-header"
-            >
-              <div className={styles.headerLeft}>
-                <span className={styles.desktopCharName} data-testid="chat-header-character">
-                  {character.character_name}
-                </span>
+            <>
+              <div
+                className={`${styles.header} ${styles.desktopHeader}`}
+                onPointerDown={handleDesktopHeaderDragStart}
+                onDoubleClick={() => {
+                  if (desktopFloat) {
+                    setDesktopFloat(null);
+                    setDesktopWidth(null);
+                  }
+                }}
+                title="Drag to move chat; drag to right edge or double-click to dock"
+                data-testid="chat-header"
+              >
+                <div className={styles.headerLeft}>
+                  <button
+                    type="button"
+                    className={styles.desktopMenuBtn}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setShowComposerMenu((v) => !v);
+                    }}
+                    title="Chat menu"
+                    aria-label="Chat menu"
+                    data-testid="desktop-chat-menu-btn"
+                  >
+                    <Menu size={15} />
+                  </button>
+                  <span className={styles.desktopCharName} data-testid="chat-header-character">
+                    {character.character_name}
+                  </span>
+                  <span
+                    className={styles.desktopActiveModelBadge}
+                    title={`Active model: ${activeModelLabel}`}
+                    data-testid="chat-active-model"
+                  >
+                    {activeModelLabel}
+                  </span>
+                </div>
                 <span
-                  className={styles.desktopActiveModelBadge}
-                  title={`Active model: ${activeModelLabel}`}
-                  data-testid="chat-active-model"
+                  className={styles.promptStats}
+                  title="Approximate prompt size (characters / 4)"
+                  data-testid="chat-token-count"
                 >
-                  {activeModelLabel}
+                  ~{approxTokenCount.toLocaleString()} tok
                 </span>
               </div>
-              <span
-                className={styles.promptStats}
-                title="Approximate prompt size (characters / 4)"
-                data-testid="chat-token-count"
-              >
-                ~{approxTokenCount.toLocaleString()} tok
-              </span>
-            </div>
+              <div className={styles.desktopChatTabs} data-testid="desktop-chat-tabs">
+                {chatIndex.slice(0, 8).map((entry) => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    className={`${styles.desktopChatTab} ${
+                      entry.id === activeChatId ? styles.desktopChatTabActive : ''
+                    }`}
+                    onClick={() => void handleSwitchChat(entry.id)}
+                    title={entry.title}
+                    data-testid={`desktop-chat-tab-${entry.id}`}
+                  >
+                    <span>{entry.title}</span>
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className={styles.desktopChatTabNew}
+                  onClick={() => void handleNewChat()}
+                  title="New chat"
+                  aria-label="New chat"
+                  data-testid="desktop-chat-tab-new"
+                >
+                  <Plus size={12} />
+                </button>
+              </div>
+            </>
           )}
 
           {/* Story Mode stage strip — placed cleanly under the top bar so it never overlaps the model switcher */}
@@ -4878,22 +4975,24 @@ ${postHistory}`,
                 e.target.value = '';
               }}
             />
-            <div className={styles.composerMenuWrap}>
-              <button
-                ref={composerMenuBtnRef}
-                type="button"
-                className={styles.composerSideBtn}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleToggleComposerMenu();
-                }}
-                title="Chat menu"
-                aria-label="Chat menu"
-                data-testid="composer-menu-btn"
-              >
-                <Menu size={isMobile ? 15 : 17} />
-              </button>
-            </div>
+            {isMobile && (
+              <div className={styles.composerMenuWrap}>
+                <button
+                  ref={composerMenuBtnRef}
+                  type="button"
+                  className={styles.composerSideBtn}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleToggleComposerMenu();
+                  }}
+                  title="Chat menu"
+                  aria-label="Chat menu"
+                  data-testid="composer-menu-btn"
+                >
+                  <Menu size={15} />
+                </button>
+              </div>
+            )}
             <textarea
               ref={chatInputRef}
               className={styles.input}
@@ -4965,11 +5064,23 @@ ${postHistory}`,
           data-chat-modal="true"
         >
           <div
-            className={styles.composerPopoverFixed}
+            className={isMobile ? styles.composerPopoverFixed : styles.desktopChatSidebar}
             style={
-              composerMenuPos
-                ? { left: `${composerMenuPos.left}px`, bottom: `${composerMenuPos.bottom}px` }
-                : { left: '12px', bottom: '124px' }
+              isMobile
+                ? composerMenuPos
+                  ? { left: `${composerMenuPos.left}px`, bottom: `${composerMenuPos.bottom}px` }
+                  : { left: '12px', bottom: '124px' }
+                : (() => {
+                    const rect = panelRef.current?.getBoundingClientRect();
+                    if (!rect) return { right: '372px', top: '12px' };
+                    const rightPx = Math.max(12, Math.round(window.innerWidth - rect.left + 8));
+                    const topPx = Math.max(8, Math.round(rect.top + 4));
+                    return {
+                      right: `${rightPx}px`,
+                      top: `${topPx}px`,
+                      maxHeight: `${Math.max(240, Math.round(rect.height - 16))}px`,
+                    };
+                  })()
             }
             onClick={(e) => e.stopPropagation()}
             data-testid="composer-menu-popover"

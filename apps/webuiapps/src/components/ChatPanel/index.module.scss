@@ -47,6 +47,113 @@
   }
 }
 
+.desktopMenuBtn {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  border: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.12);
+  background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.06);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.84);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+
+  &:hover {
+    background: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.18);
+    color: var(--cc-accent, #faea5f);
+    border-color: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.35);
+  }
+}
+
+.desktopChatTabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: color-mix(in srgb, var(--cc-surface, #24252d) 36%, transparent);
+  border-bottom: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.08);
+  flex-shrink: 0;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+.desktopChatTab {
+  max-width: 124px;
+  padding: 3px 9px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.05);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.68);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+
+  span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &:hover {
+    background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.1);
+    color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.92);
+  }
+}
+
+.desktopChatTabActive {
+  background: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.18);
+  border-color: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.36);
+  color: var(--cc-accent, #faea5f);
+  font-weight: 600;
+}
+
+.desktopChatTabNew {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  border: 1px dashed rgba(var(--cc-text-rgb, 255, 255, 255), 0.22);
+  background: transparent;
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.7);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+
+  &:hover {
+    border-color: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.45);
+    color: var(--cc-accent, #faea5f);
+  }
+}
+
+.desktopChatSidebar {
+  position: fixed;
+  width: 232px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--cc-bg, #181922) 82%, transparent);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.16);
+  box-shadow: -8px 16px 40px rgba(0, 0, 0, 0.5);
+  z-index: 255000;
+}
+
 .desktopResizeHandle {
   position: absolute;
   left: 0;

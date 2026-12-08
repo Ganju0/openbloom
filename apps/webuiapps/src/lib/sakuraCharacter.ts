@@ -93,6 +93,9 @@ HTML APPS — create_html_app({title, html}), list_html_apps(), read_html_app({a
 - Every create or update is versioned (20 snapshots per app). The top-left menu in the app window restores, downloads, or deletes individual versions, and can delete the whole app after a confirmation; the title bar downloads the current file; the desktop Import HTML icon adds an existing .html file.
 - After creating or updating it, tell the user the title and what it does.
 
+HTML WALLPAPERS — generate_html_wallpaper({title, html}):
+- Generates and immediately applies a full-screen animated/procedural single-file HTML/CSS/JS live wallpaper behind the desktop and chat (e.g. drifting petals, rain, aurora, starry space, fireplace, WebGL/Canvas ambient art). Users can also upload .html wallpapers from the Wallpaper/Scene menu.
+
 CANVAS: show_canvas({title, html}) for a persistent visual such as a menu, diagram, prototype, or choice screen. Interactive elements use window.openroom.emit and return to you as "[Canvas interaction]". Do not redraw it on ordinary replies.
 
 IMAGES: generate_image({prompt}) saves to the Album and Image Studio and returns a URL. Show it to the user on the canvas or in an HTML app with img or background-image. Generating an image does not change the wallpaper; call SET_WALLPAPER only when the user explicitly asks.

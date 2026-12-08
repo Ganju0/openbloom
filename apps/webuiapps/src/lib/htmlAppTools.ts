@@ -5,13 +5,26 @@
 
 import { createSandboxApp, getSandboxApp, getSandboxApps, updateSandboxApp } from './sandboxApps';
 import { openWindow, renameWindow } from './windowManager';
+import { dispatchAgentAction } from './vibeContainerMock';
+import { getSessionPath } from './sessionPath';
 
 const CREATE_TOOL = 'create_html_app';
 const LIST_TOOL = 'list_html_apps';
 const READ_TOOL = 'read_html_app';
 const UPDATE_TOOL = 'update_html_app';
-const HTML_TOOL_NAMES = new Set([CREATE_TOOL, LIST_TOOL, READ_TOOL, UPDATE_TOOL]);
+const WALLPAPER_TOOL = 'generate_html_wallpaper';
+const HTML_TOOL_NAMES = new Set([CREATE_TOOL, LIST_TOOL, READ_TOOL, UPDATE_TOOL, WALLPAPER_TOOL]);
 const MAX_HTML = 300_000;
+
+function slugifyTitle(title: string): string {
+  return (
+    title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40) || 'scene'
+  );
+}
 
 export function validateHtml(html: string): string | null {
   if (!html.trim()) return 'error: html is empty';
@@ -101,6 +114,29 @@ export function getHtmlAppToolDefinitions(): Array<{
         },
       },
     },
+    {
+      type: 'function',
+      function: {
+        name: WALLPAPER_TOOL,
+        description:
+          'Generate and immediately apply a full-screen animated or procedural single-file HTML/CSS/JS live wallpaper behind the desktop and chat (for example: drifting cherry blossoms, rainy neon window, aurora sky, starry space, cozy fireplace, cyberpunk city, or WebGL/Canvas ambient art). Provide one complete self-contained HTML document (inline CSS/JS, CDN scripts allowed, max 300 KB). Ensure html/body use margin:0; width:100vw; height:100vh; overflow:hidden; guard canvas dimensions (> 0) and animation loops with try/catch. Pointer events are disabled on wallpapers so keep it purely visual/ambient.',
+        parameters: {
+          type: 'object',
+          properties: {
+            title: {
+              type: 'string',
+              description: 'Short descriptive name for the wallpaper scene',
+            },
+            html: {
+              type: 'string',
+              description:
+                'Complete self-contained HTML document for the live background wallpaper.',
+            },
+          },
+          required: ['title', 'html'],
+        },
+      },
+    },
   ];
 }
 
@@ -113,6 +149,35 @@ export async function executeHtmlAppTool(
   params: Record<string, string>,
   characterId?: string,
 ): Promise<string> {
+  if (toolName === WALLPAPER_TOOL) {
+    const title = (params.title || '').trim() || 'HTML Wallpaper';
+    const html = params.html || '';
+    const invalid = validateHtml(html);
+    if (invalid) return invalid;
+    const fileName = `${slugifyTitle(title)}-${Date.now()}.html`;
+    const sp = getSessionPath() || `${characterId || 'sakura'}/default`;
+    const relPath = `${sp}/wallpapers/${fileName}`;
+    const url = `/api/session-data?path=${encodeURIComponent(relPath)}`;
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        body: html,
+      });
+      if (!res.ok) {
+        return `error: failed to save HTML wallpaper (${res.status})`;
+      }
+      await dispatchAgentAction({
+        app_id: 1,
+        action_type: 'SET_WALLPAPER',
+        params: { wallpaper_url: url, loop: 'true', title },
+      });
+      return `success: generated and applied HTML wallpaper "${title}" (${url})`;
+    } catch (err) {
+      return `error: failed to save HTML wallpaper: ${String(err)}`;
+    }
+  }
+
   if (toolName === CREATE_TOOL) {
     const title = (params.title || '').trim() || 'HTML App';
     const html = params.html || '';

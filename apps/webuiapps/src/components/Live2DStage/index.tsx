@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Sparkles, X, RefreshCw } from 'lucide-react';
+import { Sparkles, X, RefreshCw, Eye, EyeOff } from 'lucide-react';
 import {
   ensureLive2DRuntime,
   fetchLive2DModels,
@@ -57,6 +57,24 @@ const Live2DStage: React.FC<Live2DStageProps> = ({
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showControls, setShowControls] = useState(false);
+  const [characterHidden, setCharacterHidden] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('openroom-live2d-hidden') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleCharacterHidden = useCallback(() => {
+    setCharacterHidden((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('openroom-live2d-hidden', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
   const [reactionToast, setReactionToast] = useState<{
     id: number;
     text: string;
@@ -389,7 +407,12 @@ const Live2DStage: React.FC<Live2DStageProps> = ({
 
   return (
     <>
-      <div className={styles.stageWrap} data-testid="live2d-stage" data-status={status}>
+      <div
+        className={styles.stageWrap}
+        style={characterHidden ? { display: 'none' } : undefined}
+        data-testid="live2d-stage"
+        data-status={status}
+      >
         <canvas ref={canvasRef} className={styles.canvas} data-testid="live2d-canvas" />
         {reactionToast && (
           <div
@@ -413,7 +436,13 @@ const Live2DStage: React.FC<Live2DStageProps> = ({
         >
           <Sparkles size={13} />
           <span>
-            {status === 'loading' ? 'Live2D…' : status === 'error' ? 'Live2D !' : 'Live2D'}
+            {status === 'loading'
+              ? 'Live2D…'
+              : status === 'error'
+                ? 'Live2D !'
+                : characterHidden
+                  ? 'Live2D (Hidden)'
+                  : 'Live2D'}
           </span>
         </button>
 
@@ -482,6 +511,15 @@ const Live2DStage: React.FC<Live2DStageProps> = ({
                 </div>
               </div>
             )}
+            <button
+              type="button"
+              className={styles.resetBtn}
+              onClick={toggleCharacterHidden}
+              data-testid="live2d-toggle-visibility"
+            >
+              {characterHidden ? <Eye size={12} /> : <EyeOff size={12} />}{' '}
+              {characterHidden ? 'Show Character' : 'Hide Character'}
+            </button>
             <button
               type="button"
               className={styles.resetBtn}

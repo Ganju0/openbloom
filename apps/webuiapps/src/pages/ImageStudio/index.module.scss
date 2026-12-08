@@ -231,3 +231,136 @@
     transform: rotate(360deg);
   }
 }
+
+.secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--cc-bg-2, #161b22);
+  color: var(--cc-text, #e6edf3);
+  border: 1px solid var(--cc-border, #263041);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 12px;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    border-color: var(--cc-accent, #f472b6);
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+}
+
+.workflowBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--cc-bg-2, #12171f);
+  border: 1px solid var(--cc-border, #263041);
+}
+
+.workflowBarActive {
+  border-color: var(--cc-accent, #f472b6);
+  background: rgba(var(--cc-accent-rgb, 244, 114, 182), 0.08);
+}
+
+.workflowSelect {
+  flex: 1 1 170px;
+  min-width: 140px;
+  background: var(--cc-bg, #0b0f14);
+  color: var(--cc-text, #e6edf3);
+  border: 1px solid var(--cc-border, #263041);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 12px;
+  outline: none;
+}
+
+.settingsDropdown {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--cc-bg-2, #12171f);
+  border: 1px solid var(--cc-border, #263041);
+}
+
+.presetRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.presetChip {
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--cc-border, #263041);
+  background: var(--cc-bg, #0b0f14);
+  color: var(--cc-text-muted, #9aa4b2);
+  font-size: 11px;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--cc-text, #fff);
+    border-color: var(--cc-accent, #f472b6);
+  }
+}
+
+.settingsGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  gap: 8px;
+}
+
+.settingField {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--cc-text-muted, #9aa4b2);
+
+  input {
+    width: 100%;
+    box-sizing: border-box;
+    background: var(--cc-bg, #0b0f14);
+    color: var(--cc-text, #e6edf3);
+    border: 1px solid var(--cc-border, #263041);
+    border-radius: 5px;
+    padding: 5px 7px;
+    font-size: 12px;
+    outline: none;
+
+    &:focus {
+      border-color: var(--cc-accent, #f472b6);
+    }
+  }
+}
+
+.rawJsonBox {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 150px;
+  resize: vertical;
+  background: var(--cc-bg, #0b0f14);
+  color: var(--cc-text, #e6edf3);
+  border: 1px solid var(--cc-border, #263041);
+  border-radius: 6px;
+  padding: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.serverWorkflowList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-top: 4px;
+}

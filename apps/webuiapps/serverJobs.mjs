@@ -1066,6 +1066,7 @@ const HTML_TOOLS = new Set([
   'list_html_apps',
   'read_html_app',
   'update_html_app',
+  'generate_html_wallpaper',
 ]);
 const FILE_TOOLS = new Set(['file_read', 'file_write', 'file_list', 'file_delete']);
 const CLIENT_ONLY_TOOLS = new Set(['app_action', 'list_apps', 'finish_target']);
@@ -1098,7 +1099,33 @@ function recordHtmlAppVersionServer(userDataDir, app, source) {
   writeJsonFileAtomic(histFile, history);
 }
 
-function executeHtmlAppToolServer(toolName, params, { userDataDir, characterId }) {
+function executeHtmlAppToolServer(toolName, params, { userDataDir, characterId, sessionPath }) {
+  if (toolName === 'generate_html_wallpaper') {
+    const title = String(params.title || '').trim() || 'HTML Wallpaper';
+    const html = String(params.html || '');
+    const invalid = validateHtml(html);
+    if (invalid) return { result: invalid };
+    const slug =
+      title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 40) || 'scene';
+    const fileName = `${slug}-${Date.now()}.html`;
+    const safeSession = String(sessionPath || `${characterId || 'sakura'}/default`)
+      .replace(/[^a-zA-Z0-9_\-./]/g, '_')
+      .replace(/\.\./g, '');
+    const relPath = `${safeSession}/wallpapers/${fileName}`;
+    const targetPath = join(userDataDir, 'sessions', relPath);
+    mkdirSync(dirname(targetPath), { recursive: true });
+    writeFileSync(targetPath, html, 'utf-8');
+    const wallpaperUrl = `/api/session-data?path=${encodeURIComponent(relPath)}`;
+    return {
+      result: `success: generated and applied HTML wallpaper "${title}" (${wallpaperUrl})`,
+      sideEffect: { kind: 'set_wallpaper', wallpaperUrl, title, loop: true },
+    };
+  }
+
   const appsFile = join(userDataDir, 'html-apps.json');
   const raw = readJsonFile(appsFile, []);
   const apps = Array.isArray(raw) ? raw : [];
@@ -1664,7 +1691,11 @@ async function runChatTurnJob(job, payload, user) {
       try {
         if (HTML_TOOLS.has(name)) {
           executedToolLabels.push(name);
-          const out = executeHtmlAppToolServer(name, params, { userDataDir, characterId });
+          const out = executeHtmlAppToolServer(name, params, {
+            userDataDir,
+            characterId,
+            sessionPath,
+          });
           toolOutput = out.result;
           pushSideEffect(out.sideEffect);
         } else if (FILE_TOOLS.has(name)) {
