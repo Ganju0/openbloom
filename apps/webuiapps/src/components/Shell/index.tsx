@@ -52,6 +52,7 @@ import {
 import ChatPanel from '../ChatPanel';
 import AppWindow from '../AppWindow';
 import Live2DStage from '../Live2DStage';
+import KeyedVideoStage from '../KeyedVideoStage';
 import {
   getWindows,
   subscribe,
@@ -1163,23 +1164,42 @@ const Shell: React.FC = () => {
     setRecentScenes(loadRecentScenes(activeCharacter.id));
   }, [activeCharacter.id, activeCharacter.allow_wallpaper_audio]);
 
+  const resolveEmotionMedia = useCallback(
+    (char: CharacterConfig, emotionKey = 'default'): string => {
+      const videos = char.character_meta_info?.emotion_videos;
+      const images = char.character_meta_info?.emotion_images;
+      const vList =
+        videos?.[emotionKey] ||
+        videos?.idle ||
+        videos?.default ||
+        (videos ? Object.values(videos)[0] : undefined);
+      if (Array.isArray(vList) && vList.length > 0 && vList[0]) {
+        return vList[0];
+      }
+      const imgHit =
+        images?.[emotionKey] ||
+        images?.idle ||
+        images?.default ||
+        (images ? Object.values(images)[0] : undefined);
+      return imgHit || '';
+    },
+    [],
+  );
+
   const resolveCharacterDefaultWallpaper = useCallback(
     (char: CharacterConfig, emotionKey = 'default'): string => {
-      if (char.animated_bg_enabled) {
-        const videos = char.character_meta_info?.emotion_videos;
-        const list =
-          videos?.[emotionKey] ||
-          videos?.default ||
-          (videos ? Object.values(videos)[0] : undefined);
-        if (Array.isArray(list) && list.length > 0 && list[0]) {
-          return list[0];
-        }
+      const stageMode =
+        char.stage_mode ??
+        (char.live2d_model_id ? 'live2d' : char.animated_bg_enabled ? 'fullscreen_video' : 'none');
+      if (stageMode === 'fullscreen_video') {
+        const media = resolveEmotionMedia(char, emotionKey);
+        if (media) return media;
       }
       if (isMobile && char.mobile_wallpaper?.trim()) return char.mobile_wallpaper.trim();
       if (!isMobile && char.desktop_wallpaper?.trim()) return char.desktop_wallpaper.trim();
       return char.wallpaper || DEFAULT_WALLPAPER;
     },
-    [isMobile],
+    [isMobile, resolveEmotionMedia],
   );
 
   // Apply the active character's theme + orientation-aware wallpaper, and follow character changes.
@@ -1289,22 +1309,36 @@ const Shell: React.FC = () => {
         )}
       </div>
 
-      {/* Interactive Live2D Character Stage (above wallpaper, below windows & chat) */}
-      {activeCharacter.live2d_model_id && (
-        <Live2DStage
-          key={activeCharacter.live2d_model_id}
-          modelId={activeCharacter.live2d_model_id}
+      {/* Unified Interactive Character Stage (Live2D OR Chroma-Keyed Reaction Video, above wallpaper) */}
+      {(activeCharacter.stage_mode === 'live2d' ||
+        (!activeCharacter.stage_mode && !!activeCharacter.live2d_model_id)) &&
+        activeCharacter.live2d_model_id && (
+          <Live2DStage
+            key={activeCharacter.live2d_model_id}
+            modelId={activeCharacter.live2d_model_id}
+            scale={activeCharacter.live2d_scale ?? 1}
+            offsetX={activeCharacter.live2d_offset_x ?? 0}
+            offsetY={activeCharacter.live2d_offset_y ?? 0}
+            emotion={activeEmotion}
+            isMobile={isMobile}
+            immersion={false}
+            chatOpen={chatOpen && (!isMobile || !mobileChatCollapsed)}
+            openWindowCount={windows.filter((w) => !w.minimized).length}
+            onSelectModel={(nextModelId) =>
+              updateActiveCharacterAppearance({ live2d_model_id: nextModelId })
+            }
+          />
+        )}
+      {activeCharacter.stage_mode === 'keyed_video' && (
+        <KeyedVideoStage
+          characterId={activeCharacter.id}
+          src={resolveEmotionMedia(activeCharacter, activeEmotion)}
           scale={activeCharacter.live2d_scale ?? 1}
           offsetX={activeCharacter.live2d_offset_x ?? 0}
           offsetY={activeCharacter.live2d_offset_y ?? 0}
-          emotion={activeEmotion}
+          chromaKey={activeCharacter.chroma_key}
           isMobile={isMobile}
-          immersion={false}
-          chatOpen={chatOpen && (!isMobile || !mobileChatCollapsed)}
-          openWindowCount={windows.filter((w) => !w.minimized).length}
-          onSelectModel={(nextModelId) =>
-            updateActiveCharacterAppearance({ live2d_model_id: nextModelId })
-          }
+          onUpdateChromaKey={(next) => updateActiveCharacterAppearance({ chroma_key: next })}
         />
       )}
 

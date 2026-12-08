@@ -17,6 +17,7 @@ import { extractPaletteFromImage } from '@/lib/palette';
 import { fetchLive2DModels, type Live2DModelInfo } from '@/lib/live2dManager';
 import { getDesktopApps, isAppHiddenByDefault } from '@/lib/appRegistry';
 import MediaPickerModal from '@/components/MediaPickerModal';
+import { DEFAULT_CHROMA_KEY, type ChromaKeySettings } from '@/components/KeyedVideoStage';
 import PersonasTab from './PersonasTab';
 import styles from './panel.module.scss';
 
@@ -574,6 +575,21 @@ const CharacterEditor: React.FC<{
   const [animatedBgEnabled, setAnimatedBgEnabled] = useState(
     Boolean(character.animated_bg_enabled),
   );
+  const [stageMode, setStageMode] = useState<
+    'none' | 'live2d' | 'keyed_video' | 'fullscreen_video'
+  >(
+    () =>
+      character.stage_mode ??
+      (character.live2d_model_id
+        ? 'live2d'
+        : character.animated_bg_enabled
+          ? 'fullscreen_video'
+          : 'none'),
+  );
+  const [chromaKey, setChromaKey] = useState<ChromaKeySettings>(() => ({
+    ...DEFAULT_CHROMA_KEY,
+    ...character.chroma_key,
+  }));
   const [live2dModelId, setLive2dModelId] = useState(character.live2d_model_id || '');
   const [live2dScale, setLive2dScale] = useState(character.live2d_scale ?? 1);
   const [live2dOffsetX, setLive2dOffsetX] = useState(character.live2d_offset_x ?? 0);
@@ -781,7 +797,9 @@ const CharacterEditor: React.FC<{
       wallpaperFit,
       wallpaperPosition,
       allow_wallpaper_audio: allowWallpaperAudio,
-      animated_bg_enabled: animatedBgEnabled,
+      stage_mode: stageMode,
+      chroma_key: stageMode === 'keyed_video' ? chromaKey : character.chroma_key,
+      animated_bg_enabled: stageMode === 'fullscreen_video' || animatedBgEnabled,
       live2d_model_id: live2dModelId || undefined,
       live2d_scale: live2dModelId ? live2dScale : undefined,
       live2d_offset_x: live2dModelId ? live2dOffsetX : undefined,
@@ -1346,6 +1364,91 @@ const CharacterEditor: React.FC<{
                     }}
                   />
                 </div>
+              </div>
+
+              <div className={styles.field}>
+                <label className={styles.label}>Character Stage Mode</label>
+                <select
+                  className={styles.input}
+                  value={stageMode}
+                  onChange={(e) => {
+                    const next = e.target.value as
+                      | 'none'
+                      | 'live2d'
+                      | 'keyed_video'
+                      | 'fullscreen_video';
+                    setStageMode(next);
+                    setAnimatedBgEnabled(next === 'fullscreen_video');
+                  }}
+                  data-testid="character-stage-mode"
+                >
+                  <option value="none">None (wallpaper + portrait only)</option>
+                  <option value="live2d">Live2D Interactive Model (over wallpaper)</option>
+                  <option value="keyed_video">
+                    Keyed Animated Character (chroma-keyed video over wallpaper)
+                  </option>
+                  <option value="fullscreen_video">
+                    Full-Scene Animated Wallpaper (emotion clips as wallpaper)
+                  </option>
+                </select>
+                {stageMode === 'keyed_video' && (
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: '1fr 1fr',
+                      gap: 8,
+                      marginTop: 8,
+                    }}
+                  >
+                    <label className={styles.label}>
+                      Key Color ({chromaKey.color})
+                      <input
+                        type="color"
+                        value={chromaKey.color}
+                        onChange={(e) => setChromaKey({ ...chromaKey, color: e.target.value })}
+                      />
+                    </label>
+                    <label className={styles.label}>
+                      Similarity ({chromaKey.similarity.toFixed(2)})
+                      <input
+                        type="range"
+                        min={0.05}
+                        max={0.75}
+                        step={0.01}
+                        value={chromaKey.similarity}
+                        onChange={(e) =>
+                          setChromaKey({ ...chromaKey, similarity: Number(e.target.value) })
+                        }
+                      />
+                    </label>
+                    <label className={styles.label}>
+                      Edge Smoothness ({chromaKey.smoothness.toFixed(2)})
+                      <input
+                        type="range"
+                        min={0.01}
+                        max={0.35}
+                        step={0.01}
+                        value={chromaKey.smoothness}
+                        onChange={(e) =>
+                          setChromaKey({ ...chromaKey, smoothness: Number(e.target.value) })
+                        }
+                      />
+                    </label>
+                    <label className={styles.label}>
+                      Spill Removal ({Math.round(chromaKey.spill * 100)}%)
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={chromaKey.spill}
+                        onChange={(e) =>
+                          setChromaKey({ ...chromaKey, spill: Number(e.target.value) })
+                        }
+                      />
+                    </label>
+                  </div>
+                )}
               </div>
 
               <div className={styles.field}>

@@ -111,6 +111,15 @@ export interface CharacterConfig {
   allow_wallpaper_audio?: boolean;
   /** Allow this character to save and inject cross-chat memories (true by default). */
   memories_enabled?: boolean;
+  /** Unified character stage mode: none, Live2D, chroma-keyed foreground video, or full-scene reaction wallpaper. */
+  stage_mode?: 'none' | 'live2d' | 'keyed_video' | 'fullscreen_video';
+  /** Chroma-key settings when stage_mode === 'keyed_video'. */
+  chroma_key?: {
+    color: string;
+    similarity: number;
+    smoothness: number;
+    spill: number;
+  };
   /** Play animated emotion portrait videos as full-bleed background wallpaper (e.g. Aoi). */
   animated_bg_enabled?: boolean;
   /** Optional interactive Live2D Cubism 4 model ID (served from /api/live2d). */
