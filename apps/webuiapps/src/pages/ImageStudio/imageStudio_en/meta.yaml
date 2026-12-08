@@ -14,6 +14,9 @@ actions:
         type: string
         required: true
         description: Workflow id, saved name, or ComfyUI server filename (e.g. "image_krea2_turbo_t2i.json").
+  - type: INSPECT_WORKFLOW
+    description: Inspect the currently active ComfyUI workflow's full converted API JSON, detected parameter bindings, current settings, and last error/status for debugging or before editing raw JSON.
+    params: []
   - type: SET_PROMPT
     description: Set the positive prompt (and optional negative prompt) in the Image Studio prompt box.
     params:

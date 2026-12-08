@@ -311,24 +311,84 @@ export function convertUiGraphToApiWorkflow(
       }
 
       let wIdx = 0;
-      for (const [inputName, spec] of schemaEntries) {
-        const typeSpec = Array.isArray(spec) ? spec[0] : undefined;
-        const isWidgetType =
-          Array.isArray(typeSpec) ||
-          typeSpec === 'INT' ||
-          typeSpec === 'FLOAT' ||
-          typeSpec === 'STRING' ||
-          typeSpec === 'BOOLEAN' ||
-          typeSpec === 'COMBO';
+      const consumeSchemaEntries = (entries: Array<[string, unknown[]]>, keyPrefix = ''): void => {
+        for (const [rawName, spec] of entries) {
+          const inputName = keyPrefix ? `${keyPrefix}.${rawName}` : rawName;
+          const typeSpec = Array.isArray(spec) ? spec[0] : undefined;
+          const metaSpec =
+            Array.isArray(spec) && spec[1] && typeof spec[1] === 'object'
+              ? (spec[1] as Record<string, unknown>)
+              : null;
 
-        if (!isWidgetType) continue;
+          if (typeSpec === 'COMFY_DYNAMICCOMBO_V3') {
+            let selectedVal: unknown;
+            if (!linkedInputNames.has(inputName) && wIdx < widgetVals.length) {
+              selectedVal = widgetVals[wIdx];
+              inputs[inputName] = selectedVal;
+              wIdx++;
+            } else if (linkedInputNames.has(inputName)) {
+              const hasWidgetSlot = (node.inputs || []).some(
+                (i) => i.name === inputName && i.widget,
+              );
+              if (hasWidgetSlot && wIdx < widgetVals.length) {
+                selectedVal = widgetVals[wIdx];
+                wIdx++;
+              }
+            }
+            const opts = Array.isArray(metaSpec?.options)
+              ? (metaSpec.options as Array<{
+                  key?: unknown;
+                  inputs?: {
+                    required?: Record<string, unknown[]>;
+                    optional?: Record<string, unknown[]>;
+                  };
+                }>)
+              : [];
+            const matchedOpt = opts.find((o) => o?.key === selectedVal) || opts[0];
+            if (matchedOpt?.inputs) {
+              const subEntries: Array<[string, unknown[]]> = [];
+              if (matchedOpt.inputs.required) {
+                subEntries.push(...Object.entries(matchedOpt.inputs.required));
+              }
+              if (matchedOpt.inputs.optional) {
+                subEntries.push(...Object.entries(matchedOpt.inputs.optional));
+              }
+              consumeSchemaEntries(subEntries, inputName);
+            }
+            continue;
+          }
 
-        if (linkedInputNames.has(inputName)) {
-          const hasWidgetSlot = (node.inputs || []).some((i) => i.name === inputName && i.widget);
-          if (hasWidgetSlot && wIdx < widgetVals.length) {
+          const isWidgetType =
+            Array.isArray(typeSpec) ||
+            typeSpec === 'INT' ||
+            typeSpec === 'FLOAT' ||
+            typeSpec === 'STRING' ||
+            typeSpec === 'BOOLEAN' ||
+            typeSpec === 'COMBO';
+
+          if (!isWidgetType) continue;
+
+          if (linkedInputNames.has(inputName)) {
+            const hasWidgetSlot = (node.inputs || []).some((i) => i.name === inputName && i.widget);
+            if (hasWidgetSlot && wIdx < widgetVals.length) {
+              wIdx++;
+              if (
+                (rawName === 'seed' || rawName === 'noise_seed') &&
+                wIdx < widgetVals.length &&
+                typeof widgetVals[wIdx] === 'string' &&
+                SEED_CONTROL_VALUES.has(String(widgetVals[wIdx]))
+              ) {
+                wIdx++;
+              }
+            }
+            continue;
+          }
+
+          if (wIdx < widgetVals.length) {
+            inputs[inputName] = widgetVals[wIdx];
             wIdx++;
             if (
-              (inputName === 'seed' || inputName === 'noise_seed') &&
+              (rawName === 'seed' || rawName === 'noise_seed') &&
               wIdx < widgetVals.length &&
               typeof widgetVals[wIdx] === 'string' &&
               SEED_CONTROL_VALUES.has(String(widgetVals[wIdx]))
@@ -336,22 +396,10 @@ export function convertUiGraphToApiWorkflow(
               wIdx++;
             }
           }
-          continue;
         }
+      };
 
-        if (wIdx < widgetVals.length) {
-          inputs[inputName] = widgetVals[wIdx];
-          wIdx++;
-          if (
-            (inputName === 'seed' || inputName === 'noise_seed') &&
-            wIdx < widgetVals.length &&
-            typeof widgetVals[wIdx] === 'string' &&
-            SEED_CONTROL_VALUES.has(String(widgetVals[wIdx]))
-          ) {
-            wIdx++;
-          }
-        }
-      }
+      consumeSchemaEntries(schemaEntries);
 
       const fullId = idPrefix ? `${idPrefix}:${node.id}` : String(node.id);
       api[fullId] = {
@@ -784,7 +832,54 @@ export async function runComfyApiWorkflow(
 
   if (!submitRes.ok) {
     const errText = await submitRes.text().catch(() => '');
-    throw new Error(`ComfyUI /prompt failed (${submitRes.status}): ${errText.slice(0, 260)}`);
+    let formatted = errText.slice(0, 1600);
+    try {
+      const parsed = JSON.parse(errText) as {
+        error?: { type?: string; message?: string; details?: string };
+        node_errors?: Record<
+          string,
+          {
+            class_type?: string;
+            errors?: Array<{
+              type?: string;
+              message?: string;
+              details?: string;
+              extra_info?: Record<string, unknown>;
+            }>;
+          }
+        >;
+      };
+      const lines: string[] = [];
+      if (parsed.error?.message) {
+        lines.push(
+          `${parsed.error.message}${parsed.error.details ? ` (${parsed.error.details})` : ''}`,
+        );
+      }
+      if (parsed.node_errors && typeof parsed.node_errors === 'object') {
+        for (const [nodeId, info] of Object.entries(parsed.node_errors)) {
+          const sentNode = workflow[nodeId];
+          const cls = info.class_type || sentNode?.class_type || 'unknown';
+          const errs = (info.errors || [])
+            .map((e) => {
+              const field = e.extra_info?.input_name ? ` [${e.extra_info.input_name}]` : '';
+              const got =
+                e.extra_info?.received_value !== undefined
+                  ? ` (got ${JSON.stringify(e.extra_info.received_value)})`
+                  : '';
+              return `${e.type || 'error'}${field}: ${e.message || ''}${e.details ? ` — ${e.details}` : ''}${got}`;
+            })
+            .join('; ');
+          const sentSummary = sentNode
+            ? ` | sent_inputs=${JSON.stringify(sentNode.inputs).slice(0, 400)}`
+            : '';
+          lines.push(`node ${nodeId} (${cls}): ${errs}${sentSummary}`);
+        }
+      }
+      if (lines.length > 0) formatted = lines.join('\n');
+    } catch {
+      // keep raw text fallback
+    }
+    throw new Error(`ComfyUI /prompt failed (${submitRes.status}):\n${formatted}`);
   }
 
   const submitted = (await submitRes.json()) as { prompt_id?: string; error?: unknown };

@@ -644,19 +644,60 @@ const ImageStudio: React.FC = () => {
         if (match) {
           setSelectedWorkflowId(match.id);
           syncSettingsFromWorkflow(match.workflow);
-          return `success: selected workflow "${match.name}"`;
+          const bindings = inspectComfyWorkflow(match.workflow);
+          return JSON.stringify({
+            status: 'success',
+            selected: match.name,
+            nodeCount: Object.keys(match.workflow).length,
+            nodeTypes: Object.entries(match.workflow).map(([id, n]) => `${id}:${n.class_type}`),
+            detectedBindings: bindings,
+          });
         }
         const cfg = await resolveImageCfg();
         const baseUrl = cfg.baseUrl || 'http://127.0.0.1:8188';
         try {
           const obj = await fetchComfyServerWorkflow(baseUrl, target);
           const imported = await importWorkflowObject(target, obj, 'server');
-          return imported
-            ? `success: loaded and selected ComfyUI workflow "${imported.name}"`
-            : 'error: could not parse or convert workflow';
+          if (!imported) return 'error: could not parse or convert workflow';
+          const bindings = inspectComfyWorkflow(imported.workflow);
+          return JSON.stringify({
+            status: 'success',
+            selected: imported.name,
+            nodeCount: Object.keys(imported.workflow).length,
+            nodeTypes: Object.entries(imported.workflow).map(([id, n]) => `${id}:${n.class_type}`),
+            detectedBindings: bindings,
+          });
         } catch (e) {
           return `error: ${e instanceof Error ? e.message : String(e)}`;
         }
+      }
+      if (action.action_type === 'INSPECT_WORKFLOW') {
+        const wf = activeWorkflow;
+        return JSON.stringify({
+          activeWorkflow: wf
+            ? {
+                id: wf.id,
+                name: wf.name,
+                source: wf.source,
+                nodeCount: Object.keys(wf.workflow).length,
+                workflow: wf.workflow,
+              }
+            : null,
+          detectedBindings: wf ? inspectComfyWorkflow(wf.workflow) : null,
+          settings: {
+            prompt,
+            negativePrompt,
+            width,
+            height,
+            batchSize,
+            steps,
+            frames,
+            cfg: cfgScale,
+            seed,
+          },
+          lastError: error,
+          lastStatus: status,
+        });
       }
       if (action.action_type === 'SET_PROMPT') {
         if (typeof p.prompt === 'string') setPrompt(p.prompt);
@@ -780,6 +821,16 @@ const ImageStudio: React.FC = () => {
       importWorkflowObject,
       runWorkflowNow,
       prompt,
+      negativePrompt,
+      width,
+      height,
+      batchSize,
+      steps,
+      frames,
+      cfgScale,
+      seed,
+      error,
+      status,
       activeWorkflow,
       attachToImageJob,
     ],

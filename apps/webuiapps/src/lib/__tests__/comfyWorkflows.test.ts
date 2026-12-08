@@ -203,4 +203,63 @@ describe('comfyWorkflows', () => {
     expect(api['29'].inputs.images).toEqual(['30:6', 0]);
     expect(api['29'].inputs.filename_prefix).toBe('Krea2_turbo');
   });
+
+  it('handles COMFY_DYNAMICCOMBO_V3 widgets without misaligning subsequent INT inputs', () => {
+    const uiGraph = {
+      nodes: [
+        {
+          id: 1,
+          type: 'Krea2ImageNode',
+          mode: 0,
+          inputs: [],
+          widgets_values: [
+            'neon whale',
+            'Krea 2 Medium',
+            '16:9',
+            '1K',
+            'medium',
+            123456,
+            'randomize',
+          ],
+        },
+      ],
+      links: [],
+    };
+    const objInfo = {
+      Krea2ImageNode: {
+        input: {
+          required: {
+            prompt: ['STRING'],
+            model: [
+              'COMFY_DYNAMICCOMBO_V3',
+              {
+                options: [
+                  {
+                    key: 'Krea 2 Medium',
+                    inputs: {
+                      required: {
+                        aspect_ratio: ['COMBO'],
+                        resolution: ['COMBO'],
+                        creativity: ['COMBO'],
+                      },
+                    },
+                  },
+                ],
+              },
+            ],
+            seed: ['INT'],
+          },
+        },
+      },
+    };
+    const api = convertUiGraphToApiWorkflow(uiGraph, objInfo);
+    expect(api['1'].inputs).toEqual({
+      prompt: 'neon whale',
+      model: 'Krea 2 Medium',
+      'model.aspect_ratio': '16:9',
+      'model.resolution': '1K',
+      'model.creativity': 'medium',
+      seed: 123456,
+    });
+  });
 });
