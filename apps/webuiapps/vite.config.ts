@@ -1676,6 +1676,114 @@ function ytdlpPlugin(): Plugin {
   };
 }
 
+function htmlVaultPlugin(): Plugin {
+  return {
+    name: 'openroom-html-vault',
+    configureServer(server) {
+      server.middlewares.use('/api/html-vault', (req, res) => {
+        const user = (req as AuthedReq).openroomUser ?? null;
+        const sessionsDir = getUserSessionsDir(user);
+
+        if (req.method === 'DELETE') {
+          const url = new URL(req.url || '/', 'http://localhost');
+          const relRaw = url.searchParams.get('path') || '';
+          try {
+            const safeRel = sanitizeRelPath(relRaw);
+            if (!safeRel || !safeRel.toLowerCase().endsWith('.html')) {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: 'Invalid HTML wallpaper path' }));
+              return;
+            }
+            const full = join(sessionsDir, safeRel);
+            if (fs.existsSync(full)) fs.unlinkSync(full);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true }));
+          } catch (err) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+          }
+          return;
+        }
+
+        if (req.method !== 'GET') {
+          res.writeHead(405, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Method not allowed' }));
+          return;
+        }
+
+        const items: Array<{
+          id: string;
+          kind: 'wallpaper';
+          title: string;
+          characterId: string;
+          relPath: string;
+          url: string;
+          updatedAt: number;
+          size: number;
+        }> = [];
+
+        const walkWallpapers = (dir: string, relPrefix: string) => {
+          if (!fs.existsSync(dir)) return;
+          let entries: fs.Dirent[];
+          try {
+            entries = fs.readdirSync(dir, { withFileTypes: true });
+          } catch {
+            return;
+          }
+          for (const entry of entries) {
+            const nextRel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+            const full = join(dir, entry.name);
+            if (entry.isDirectory()) {
+              if (entry.name === 'wallpapers') {
+                let htmlFiles: fs.Dirent[] = [];
+                try {
+                  htmlFiles = fs.readdirSync(full, { withFileTypes: true });
+                } catch {
+                  continue;
+                }
+                for (const hf of htmlFiles) {
+                  if (!hf.isFile() || !/\.html?$/i.test(hf.name)) continue;
+                  const fRel = `${nextRel}/${hf.name}`;
+                  const fFull = join(full, hf.name);
+                  try {
+                    const st = fs.statSync(fFull);
+                    const charSeg = relPrefix.split('/')[0] || 'shared';
+                    const title = hf.name
+                      .replace(/\.html?$/i, '')
+                      .replace(/-\d{10,}$/, '')
+                      .replace(/[-_]+/g, ' ')
+                      .trim();
+                    items.push({
+                      id: `wp:${fRel}`,
+                      kind: 'wallpaper',
+                      title: title || hf.name,
+                      characterId: charSeg,
+                      relPath: fRel,
+                      url: `/api/session-data?path=${encodeURIComponent(fRel)}`,
+                      updatedAt: Math.round(st.mtimeMs),
+                      size: st.size,
+                    });
+                  } catch {
+                    // skip unreadable file
+                  }
+                }
+              } else if (relPrefix.split('/').length < 3) {
+                walkWallpapers(full, nextRel);
+              }
+            }
+          }
+        };
+
+        walkWallpapers(sessionsDir, '');
+        items.sort((a, b) => b.updatedAt - a.updatedAt);
+
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ items }));
+      });
+    },
+  };
+}
+
 function serverJobsPlugin(): Plugin {
   return {
     name: 'openroom-server-jobs',
@@ -1728,6 +1836,7 @@ const config = ({ mode }: ConfigEnv): UserConfigExport => {
     jsonFilePlugin('personas', '/api/personas', 'personas.json'),
     jsonFilePlugin('lorebooks', '/api/lorebooks', 'lorebooks.json'),
     live2dPlugin(),
+    htmlVaultPlugin(),
   ];
   const plugins: PluginOption[] = [
     authPlugin(),

@@ -251,11 +251,21 @@ const APP_STATIC_REGISTRY: AppStaticDef[] = [
     appId: 17,
     appName: 'animationstudio',
     route: '/animationstudio',
-    displayName: 'Animation Studio',
+    displayName: 'Reaction Studio',
     sourceDir: 'AnimationStudio',
     icon: 'Video',
     color: '#e96723',
     defaultSize: { width: 1000, height: 720 },
+  },
+  {
+    appId: 27,
+    appName: 'htmlvault',
+    route: '/htmlvault',
+    displayName: 'HTML Vault',
+    sourceDir: 'HtmlVault',
+    icon: 'Archive',
+    color: '#c084fc',
+    defaultSize: { width: 1020, height: 700 },
   },
 ];
 

@@ -48,6 +48,7 @@ import {
   Cpu,
   GitBranch,
   BookMarked,
+  Archive,
   type LucideIcon,
 } from 'lucide-react';
 import ChatPanel from '../ChatPanel';
@@ -133,6 +134,7 @@ const ICON_MAP: Record<string, LucideIcon> = {
   Settings,
   GitBranch,
   BookMarked,
+  Archive,
 };
 
 const SETTINGS_APP_ID = 18;
