@@ -284,7 +284,7 @@ export const DEFAULT_COLLECTION: CharacterCollection = {
   defaultsVersion: 9,
 };
 
-const DEFAULTS_VERSION = 11;
+const DEFAULTS_VERSION = 12;
 
 /**
  * Add bundled defaults that were introduced after a collection was created and
@@ -390,6 +390,14 @@ export function migrateDefaultCharacters(collection: CharacterCollection): Chara
         desktop_instructions: DEFAULT_DEEPSEEK_WHALE.desktop_instructions,
       };
     }
+  }
+
+  // v12: set Sakura's default wallpaper to the GPU-optimized Sakura Phosphor CRT HTML wallpaper.
+  if (version < 12 && items.sakura && items.sakura !== DEFAULT_SAKURA) {
+    items.sakura = {
+      ...items.sakura,
+      wallpaper: DEFAULT_SAKURA.wallpaper,
+    };
   }
 
   // Sakura is the default whenever the current selection is a bundled default.

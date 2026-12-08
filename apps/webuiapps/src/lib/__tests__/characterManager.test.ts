@@ -23,7 +23,7 @@ describe('bundled default characters', () => {
       defaultsVersion: 7,
     });
 
-    expect(migrated.defaultsVersion).toBe(11);
+    expect(migrated.defaultsVersion).toBe(12);
     expect(migrated.items[DEFAULT_SAKURA.id]).toBe(DEFAULT_SAKURA);
     expect(migrated.items[DEFAULT_DEEPSEEK_WHALE.id]).toBe(DEFAULT_DEEPSEEK_WHALE);
     expect(migrated.activeId).toBe(DEFAULT_SAKURA.id);

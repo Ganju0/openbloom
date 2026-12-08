@@ -118,7 +118,7 @@ MEMORY: save_memory({content, category}) for durable user facts and preferences.
   mod_id: null,
   theme: 'custom-sakura',
   themePalette: SAKURA,
-  wallpaper: asset('sakura-wallpaper.jpg'),
+  wallpaper: asset('sakura-phosphor.html'),
   wallpaperFit: 'cover',
   wallpaperPosition: 'center',
   character_meta_info: {
