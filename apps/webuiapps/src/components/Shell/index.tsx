@@ -1156,7 +1156,10 @@ const Shell: React.FC = () => {
         if (cancelled || !raw) return;
         const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
         const url = (data as { selected_wallpaper?: string } | null)?.selected_wallpaper;
-        if (typeof url === 'string' && url) setWallpaper(url);
+        if (typeof url === 'string' && url) {
+          // Upgrade legacy unoptimized Sakura Phosphor session wallpaper to the bundled GPU-friendly version
+          setWallpaper(/sakura-phosphor-crt-blossom/i.test(url) ? '/sakura-phosphor.html' : url);
+        }
       })
       .catch(() => {
         // no persisted wallpaper

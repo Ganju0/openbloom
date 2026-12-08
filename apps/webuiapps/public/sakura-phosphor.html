@@ -1,386 +1,411 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sakura Phosphor — CRT Blossom</title>
-<style>
-  html, body {
-    margin: 0;
-    width: 100vw;
-    height: 100vh;
-    overflow: hidden;
-    background: #0b0410;
-  }
-  #scene {
-    position: fixed;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    display: block;
-  }
-  .ov { position: fixed; inset: 0; pointer-events: none; }
-  /* CRT scanlines (no mix-blend-mode readback for ultra-low GPU) */
-  .scan {
-    background: repeating-linear-gradient(
-      to bottom,
-      rgba(255,210,235,0.03) 0px,
-      rgba(255,210,235,0.03) 1px,
-      rgba(0,0,0,0.13) 2px,
-      rgba(0,0,0,0.13) 3px
-    );
-  }
-  /* rolling refresh band */
-  .band {
-    position: fixed;
-    left: 0; right: 0;
-    height: 26vh;
-    background: linear-gradient(
-      to bottom,
-      rgba(255,180,215,0) 0%,
-      rgba(255,180,215,0.04) 42%,
-      rgba(255,225,240,0.09) 50%,
-      rgba(255,180,215,0.04) 58%,
-      rgba(255,180,215,0) 100%
-    );
-    will-change: transform;
-    animation: roll 9s linear infinite;
-    pointer-events: none;
-  }
-  @keyframes roll {
-    0%   { transform: translate3d(0, -30vh, 0); }
-    100% { transform: translate3d(0, 112vh, 0); }
-  }
-  /* vignette */
-  .vig {
-    background: radial-gradient(
-      ellipse at 50% 45%,
-      rgba(0,0,0,0) 38%,
-      rgba(10,4,16,0.50) 76%,
-      rgba(5,2,9,0.92) 100%
-    );
-  }
-</style>
-</head>
-<body>
-<canvas id="scene"></canvas>
-<div class="ov scan"></div>
-<div class="band"></div>
-<div class="ov vig"></div>
-<script>
-(function () {
-  'use strict';
-
-  var cv = document.getElementById('scene');
-  var ctx = cv.getContext('2d', { alpha: false });
-
-  var staticCv = document.createElement('canvas');
-  var sctx = staticCv.getContext('2d');
-
-  var W = 0, H = 0;
-  var petals = [];
-  var motes = [];
-  var petalSprites = [];
-  var moteSprite = null;
-  var t0 = 0;
-  var lastFrame = 0;
-  var FRAME_MS = 1000 / 30; // smooth 30fps cap for low-wattage GPUs
-
-  var PETAL_COLORS = ['#ffb7d5', '#ff9ecb', '#ffd6e6', '#ff8fc0', '#ffc9de'];
-
-  function rand(a, b) { return a + Math.random() * (b - a); }
-
-  /* ---------- pre-baked glowing sprites (zero shadowBlur per frame!) ---------- */
-
-  function buildSprites() {
-    petalSprites = PETAL_COLORS.map(function (color) {
-      var c = document.createElement('canvas');
-      c.width = 48;
-      c.height = 36;
-      var g = c.getContext('2d');
-      g.translate(24, 18);
-      g.shadowColor = 'rgba(255,130,190,0.85)';
-      g.shadowBlur = 10;
-      g.fillStyle = color;
-      g.beginPath();
-      g.ellipse(0, 0, 10, 5.5, 0, 0, Math.PI * 2);
-      g.fill();
-      return c;
-    });
-
-    var mc = document.createElement('canvas');
-    mc.width = 24;
-    mc.height = 24;
-    var mg = mc.getContext('2d');
-    var grad = mg.createRadialGradient(12, 12, 0, 12, 12, 11);
-    grad.addColorStop(0, 'rgba(255,220,240,1)');
-    grad.addColorStop(0.35, 'rgba(255,165,215,0.65)');
-    grad.addColorStop(1, 'rgba(255,150,205,0)');
-    mg.fillStyle = grad;
-    mg.beginPath();
-    mg.arc(12, 12, 11, 0, Math.PI * 2);
-    mg.fill();
-    moteSprite = mc;
-  }
-
-  /* ---------- static layer: sky, moon, grid, branches (drawn ONCE on resize) ---------- */
-
-  function blossom(g, x, y, r) {
-    g.save();
-    g.translate(x, y);
-    g.rotate(rand(0, Math.PI * 2));
-    g.shadowColor = 'rgba(255,120,180,0.85)';
-    g.shadowBlur = 14;
-    for (var i = 0; i < 5; i++) {
-      var a = (i / 5) * Math.PI * 2;
-      g.beginPath();
-      g.ellipse(Math.cos(a) * r * 0.72, Math.sin(a) * r * 0.72, r * 0.66, r * 0.46, a, 0, Math.PI * 2);
-      g.fillStyle = 'rgba(255,190,220,0.55)';
-      g.fill();
-    }
-    g.beginPath();
-    g.arc(0, 0, r * 0.34, 0, Math.PI * 2);
-    g.fillStyle = 'rgba(255,240,246,0.85)';
-    g.fill();
-    g.restore();
-  }
-
-  function branch(g, x, y, angle, len, width, depth) {
-    if (depth <= 0 || len < 5) return;
-    var x2 = x + Math.cos(angle) * len;
-    var y2 = y + Math.sin(angle) * len;
-    var nx = Math.cos(angle + Math.PI / 2) * len * 0.16;
-    var ny = Math.sin(angle + Math.PI / 2) * len * 0.16;
-
-    g.beginPath();
-    g.moveTo(x, y);
-    g.quadraticCurveTo((x + x2) / 2 + nx, (y + y2) / 2 + ny, x2, y2);
-    g.lineWidth = Math.max(0.6, width);
-    g.strokeStyle = 'rgba(255,150,200,' + (0.22 + depth * 0.06).toFixed(3) + ')';
-    g.shadowColor = 'rgba(255,105,175,0.6)';
-    g.shadowBlur = 12;
-    g.stroke();
-
-    if (depth <= 2) {
-      blossom(g, x2, y2, rand(2.5, 5.5));
-      if (Math.random() > 0.55) blossom(g, x2, y2, rand(1.6, 3));
-    }
-
-    var n = depth > 3 ? 3 : 2;
-    for (var i = 0; i < n; i++) {
-      branch(
-        g, x2, y2,
-        angle + rand(-0.62, 0.62),
-        len * rand(0.6, 0.8),
-        width * 0.66,
-        depth - 1
-      );
-    }
-  }
-
-  function buildStatic() {
-    if (W <= 0 || H <= 0) return;
-    staticCv.width = W;
-    staticCv.height = H;
-    var g = sctx;
-    g.clearRect(0, 0, W, H);
-
-    // deep plum-black sky
-    var bg = g.createLinearGradient(0, 0, 0, H);
-    bg.addColorStop(0, '#150718');
-    bg.addColorStop(0.42, '#1c0a1f');
-    bg.addColorStop(1, '#0a030f');
-    g.fillStyle = bg;
-    g.fillRect(0, 0, W, H);
-
-    // faint phosphor grid
-    g.strokeStyle = 'rgba(255,120,180,0.05)';
-    g.lineWidth = 1;
-    var step = 52;
-    g.beginPath();
-    for (var x = 0; x < W; x += step) {
-      g.moveTo(x, 0); g.lineTo(x, H);
-    }
-    for (var y = 0; y < H; y += step) {
-      g.moveTo(0, y); g.lineTo(W, y);
-    }
-    g.stroke();
-
-    // moon with pink phosphor halo
-    var mx = W * 0.73, my = H * 0.23, mr = Math.min(W, H) * 0.085;
-    var halo = g.createRadialGradient(mx, my, 0, mx, my, mr * 4);
-    halo.addColorStop(0, 'rgba(255,205,230,0.30)');
-    halo.addColorStop(0.38, 'rgba(255,150,200,0.10)');
-    halo.addColorStop(1, 'rgba(255,120,180,0)');
-    g.fillStyle = halo;
-    g.beginPath(); g.arc(mx, my, mr * 4, 0, Math.PI * 2); g.fill();
-
-    g.beginPath(); g.arc(mx, my, mr, 0, Math.PI * 2);
-    g.fillStyle = 'rgba(255,228,240,0.88)';
-    g.shadowColor = 'rgba(255,160,205,0.9)';
-    g.shadowBlur = 40;
-    g.fill();
-    g.shadowBlur = 0;
-
-    // branches, one each corner
-    branch(g, -20, H + 20, -Math.PI / 3.1, Math.min(W, H) * 0.26, 9, 5);
-    branch(g, W + 20, H + 30, -Math.PI + Math.PI / 3.1, Math.min(W, H) * 0.22, 7, 5);
-    branch(g, W * 0.18, -30, Math.PI / 2.4, Math.min(W, H) * 0.16, 5, 4);
-    g.shadowBlur = 0;
-  }
-
-  /* ---------- live layer (zero shadowBlur!) ---------- */
-
-  function makePetal(initial) {
-    return {
-      x: rand(-40, W + 40),
-      y: initial ? rand(-40, H) : rand(-90, -10),
-      s: rand(0.26, 0.72),
-      vy: rand(0.7, 2.2),
-      vx: rand(-0.8, 0.9),
-      rot: rand(0, Math.PI * 2),
-      vrot: rand(-0.045, 0.045),
-      phase: rand(0, Math.PI * 2),
-      sway: rand(0.45, 1.5),
-      a: rand(0.38, 0.95),
-      ci: (Math.random() * PETAL_COLORS.length) | 0
-    };
-  }
-
-  function buildParticles() {
-    petals = [];
-    var count = Math.round(Math.min(85, Math.max(32, (W * H) / 20000)));
-    for (var i = 0; i < count; i++) petals.push(makePetal(true));
-
-    motes = [];
-    var mCount = Math.round(Math.min(40, Math.max(14, (W * H) / 42000)));
-    for (var j = 0; j < mCount; j++) {
-      motes.push({
-        x: rand(0, W), y: rand(0, H),
-        s: rand(0.35, 1.0),
-        vy: rand(0.24, 0.85),
-        vx: rand(-0.25, 0.25),
-        a: rand(0.18, 0.55),
-        ph: rand(0, Math.PI * 2)
-      });
-    }
-  }
-
-  function strokeWhalePaths(g, t) {
-    g.beginPath();
-    g.moveTo(-58, 0);
-    g.bezierCurveTo(-42, -24, 18, -28, 50, -6);
-    g.bezierCurveTo(58, -2, 62, 4, 54, 8);
-    g.bezierCurveTo(28, 22, -18, 24, -44, 10);
-    g.bezierCurveTo(-54, 5, -60, 2, -58, 0);
-    g.closePath();
-    g.moveTo(-58, 0);
-    g.quadraticCurveTo(-76, -10 + t, -92, -17 + t);
-    g.quadraticCurveTo(-80, -2, -88, 11 + t);
-    g.quadraticCurveTo(-70, 6, -58, 0);
-    g.moveTo(-6, 12);
-    g.quadraticCurveTo(-2, 26, -20, 30);
-    g.stroke();
-  }
-
-  function drawWhale(g, x, y, s, flip, alpha, color, time) {
-    var t = Math.sin(time * 0.9) * 5;
-    g.save();
-    g.translate(x, y);
-    g.scale(flip ? -s : s, s);
-
-    // cheap glow halo stroke (no shadowBlur!)
-    g.globalAlpha = alpha * 0.28;
-    g.strokeStyle = color;
-    g.lineWidth = 5;
-    strokeWhalePaths(g, t);
-
-    // crisp core stroke
-    g.globalAlpha = alpha;
-    g.lineWidth = 1.4;
-    strokeWhalePaths(g, t);
-
-    g.beginPath();
-    g.arc(34, -2, 1.8, 0, Math.PI * 2);
-    g.fillStyle = color;
-    g.fill();
-    g.restore();
-  }
-
-  function resize() {
-    W = Math.max(1, Math.round(window.innerWidth || document.documentElement.clientWidth || 1));
-    H = Math.max(1, Math.round(window.innerHeight || document.documentElement.clientHeight || 1));
-    cv.width = W;
-    cv.height = H;
-    buildStatic();
-    buildParticles();
-  }
-
-  function frame(now) {
-    requestAnimationFrame(frame);
-    if (document.hidden || W <= 0 || H <= 0) return;
-    if (now - lastFrame < FRAME_MS) return;
-    lastFrame = now;
-    if (!t0) t0 = now;
-    var time = (now - t0) / 1000;
-
-    // static backdrop
-    ctx.globalAlpha = 1;
-    ctx.drawImage(staticCv, 0, 0);
-
-    // faint whales drifting far behind the blossoms
-    var wy1 = H * 0.62 + Math.sin(time * 0.35) * 14;
-    var wx1 = ((time * 9) % (W + 520)) - 260;
-    drawWhale(ctx, wx1, wy1, 0.75, false, 0.16, 'rgba(140,230,225,0.9)', time);
-
-    var wx2 = W - (((time * 6.5 + 380) % (W + 620)) - 310);
-    var wy2 = H * 0.36 + Math.cos(time * 0.28) * 12;
-    drawWhale(ctx, wx2, wy2, 0.55, true, 0.11, 'rgba(190,200,255,0.9)', time + 1.7);
-
-    // rising phosphor motes (pre-baked sprite)
-    for (var i = 0; i < motes.length; i++) {
-      var m = motes[i];
-      m.y -= m.vy;
-      m.x += m.vx + Math.sin(time * 1.2 + m.ph) * 0.35;
-      if (m.y < -16) { m.y = H + 16; m.x = rand(0, W); }
-      if (m.x < -16) m.x = W + 16;
-      if (m.x > W + 16) m.x = -16;
-      var ms = 14 * m.s;
-      ctx.globalAlpha = m.a;
-      ctx.drawImage(moteSprite, m.x - ms * 0.5, m.y - ms * 0.5, ms, ms);
-    }
-
-    // sakura petals (pre-baked glowing sprites)
-    for (var k = 0; k < petals.length; k++) {
-      var p = petals[k];
-      p.y += p.vy;
-      p.x += p.vx + Math.sin(time * 0.9 + p.phase) * p.sway;
-      p.rot += p.vrot;
-      if (p.y > H + 24 || p.x < -70 || p.x > W + 70) {
-        petals[k] = makePetal(false);
-        continue;
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sakura Phosphor — CRT Blossom</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        width: 100vw;
+        height: 100vh;
+        overflow: hidden;
+        background: #0b0410;
       }
-      var sp = petalSprites[p.ci];
-      var pw = 48 * p.s;
-      var ph = 36 * p.s;
-      ctx.save();
-      ctx.globalAlpha = p.a;
-      ctx.translate(p.x, p.y);
-      ctx.rotate(p.rot);
-      ctx.drawImage(sp, -pw * 0.5, -ph * 0.5, pw, ph);
-      ctx.restore();
-    }
-    ctx.globalAlpha = 1;
-  }
+      #scene {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      .ov {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+      }
+      /* CRT scanlines (no mix-blend-mode readback for ultra-low GPU) */
+      .scan {
+        background: repeating-linear-gradient(
+          to bottom,
+          rgba(255, 210, 235, 0.03) 0px,
+          rgba(255, 210, 235, 0.03) 1px,
+          rgba(0, 0, 0, 0.13) 2px,
+          rgba(0, 0, 0, 0.13) 3px
+        );
+      }
+      /* vignette */
+      .vig {
+        background: radial-gradient(
+          ellipse at 50% 45%,
+          rgba(0, 0, 0, 0) 38%,
+          rgba(10, 4, 16, 0.5) 76%,
+          rgba(5, 2, 9, 0.92) 100%
+        );
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="scene"></canvas>
+    <div class="ov scan"></div>
+    <div class="ov vig"></div>
+    <script>
+      (function () {
+        'use strict';
 
-  window.addEventListener('resize', function () {
-    try { resize(); } catch (e) {}
-  });
+        var cv = document.getElementById('scene');
+        var ctx = cv.getContext('2d', { alpha: false });
 
-  buildSprites();
-  resize();
-  requestAnimationFrame(frame);
-})();
-</script>
-</body>
+        var staticCv = document.createElement('canvas');
+        var sctx = staticCv.getContext('2d');
+
+        var W = 0,
+          H = 0;
+        var petals = [];
+        var motes = [];
+        var petalSprites = [];
+        var moteSprite = null;
+        var t0 = 0;
+        var lastFrame = 0;
+        var FRAME_MS = 1000 / 20; // 20fps cap so glass backdrop-filter doesn't re-blur at 60fps
+
+        var PETAL_COLORS = ['#ffb7d5', '#ff9ecb', '#ffd6e6', '#ff8fc0', '#ffc9de'];
+
+        function rand(a, b) {
+          return a + Math.random() * (b - a);
+        }
+
+        /* ---------- pre-baked glowing sprites (zero shadowBlur per frame!) ---------- */
+
+        function buildSprites() {
+          petalSprites = PETAL_COLORS.map(function (color) {
+            var c = document.createElement('canvas');
+            c.width = 48;
+            c.height = 36;
+            var g = c.getContext('2d');
+            g.translate(24, 18);
+            g.shadowColor = 'rgba(255,130,190,0.85)';
+            g.shadowBlur = 10;
+            g.fillStyle = color;
+            g.beginPath();
+            g.ellipse(0, 0, 10, 5.5, 0, 0, Math.PI * 2);
+            g.fill();
+            return c;
+          });
+
+          var mc = document.createElement('canvas');
+          mc.width = 24;
+          mc.height = 24;
+          var mg = mc.getContext('2d');
+          var grad = mg.createRadialGradient(12, 12, 0, 12, 12, 11);
+          grad.addColorStop(0, 'rgba(255,220,240,1)');
+          grad.addColorStop(0.35, 'rgba(255,165,215,0.65)');
+          grad.addColorStop(1, 'rgba(255,150,205,0)');
+          mg.fillStyle = grad;
+          mg.beginPath();
+          mg.arc(12, 12, 11, 0, Math.PI * 2);
+          mg.fill();
+          moteSprite = mc;
+        }
+
+        /* ---------- static layer: sky, moon, grid, branches (drawn ONCE on resize) ---------- */
+
+        function blossom(g, x, y, r) {
+          g.save();
+          g.translate(x, y);
+          g.rotate(rand(0, Math.PI * 2));
+          g.shadowColor = 'rgba(255,120,180,0.85)';
+          g.shadowBlur = 14;
+          for (var i = 0; i < 5; i++) {
+            var a = (i / 5) * Math.PI * 2;
+            g.beginPath();
+            g.ellipse(
+              Math.cos(a) * r * 0.72,
+              Math.sin(a) * r * 0.72,
+              r * 0.66,
+              r * 0.46,
+              a,
+              0,
+              Math.PI * 2,
+            );
+            g.fillStyle = 'rgba(255,190,220,0.55)';
+            g.fill();
+          }
+          g.beginPath();
+          g.arc(0, 0, r * 0.34, 0, Math.PI * 2);
+          g.fillStyle = 'rgba(255,240,246,0.85)';
+          g.fill();
+          g.restore();
+        }
+
+        function branch(g, x, y, angle, len, width, depth) {
+          if (depth <= 0 || len < 5) return;
+          var x2 = x + Math.cos(angle) * len;
+          var y2 = y + Math.sin(angle) * len;
+          var nx = Math.cos(angle + Math.PI / 2) * len * 0.16;
+          var ny = Math.sin(angle + Math.PI / 2) * len * 0.16;
+
+          g.beginPath();
+          g.moveTo(x, y);
+          g.quadraticCurveTo((x + x2) / 2 + nx, (y + y2) / 2 + ny, x2, y2);
+          g.lineWidth = Math.max(0.6, width);
+          g.strokeStyle = 'rgba(255,150,200,' + (0.22 + depth * 0.06).toFixed(3) + ')';
+          g.shadowColor = 'rgba(255,105,175,0.6)';
+          g.shadowBlur = 12;
+          g.stroke();
+
+          if (depth <= 2) {
+            blossom(g, x2, y2, rand(2.5, 5.5));
+            if (Math.random() > 0.55) blossom(g, x2, y2, rand(1.6, 3));
+          }
+
+          var n = depth > 3 ? 3 : 2;
+          for (var i = 0; i < n; i++) {
+            branch(
+              g,
+              x2,
+              y2,
+              angle + rand(-0.62, 0.62),
+              len * rand(0.6, 0.8),
+              width * 0.66,
+              depth - 1,
+            );
+          }
+        }
+
+        function buildStatic() {
+          if (W <= 0 || H <= 0) return;
+          staticCv.width = W;
+          staticCv.height = H;
+          var g = sctx;
+          g.clearRect(0, 0, W, H);
+
+          // deep plum-black sky
+          var bg = g.createLinearGradient(0, 0, 0, H);
+          bg.addColorStop(0, '#150718');
+          bg.addColorStop(0.42, '#1c0a1f');
+          bg.addColorStop(1, '#0a030f');
+          g.fillStyle = bg;
+          g.fillRect(0, 0, W, H);
+
+          // faint phosphor grid
+          g.strokeStyle = 'rgba(255,120,180,0.05)';
+          g.lineWidth = 1;
+          var step = 52;
+          g.beginPath();
+          for (var x = 0; x < W; x += step) {
+            g.moveTo(x, 0);
+            g.lineTo(x, H);
+          }
+          for (var y = 0; y < H; y += step) {
+            g.moveTo(0, y);
+            g.lineTo(W, y);
+          }
+          g.stroke();
+
+          // moon with pink phosphor halo
+          var mx = W * 0.73,
+            my = H * 0.23,
+            mr = Math.min(W, H) * 0.085;
+          var halo = g.createRadialGradient(mx, my, 0, mx, my, mr * 4);
+          halo.addColorStop(0, 'rgba(255,205,230,0.30)');
+          halo.addColorStop(0.38, 'rgba(255,150,200,0.10)');
+          halo.addColorStop(1, 'rgba(255,120,180,0)');
+          g.fillStyle = halo;
+          g.beginPath();
+          g.arc(mx, my, mr * 4, 0, Math.PI * 2);
+          g.fill();
+
+          g.beginPath();
+          g.arc(mx, my, mr, 0, Math.PI * 2);
+          g.fillStyle = 'rgba(255,228,240,0.88)';
+          g.shadowColor = 'rgba(255,160,205,0.9)';
+          g.shadowBlur = 40;
+          g.fill();
+          g.shadowBlur = 0;
+
+          // branches, one each corner
+          branch(g, -20, H + 20, -Math.PI / 3.1, Math.min(W, H) * 0.26, 9, 5);
+          branch(g, W + 20, H + 30, -Math.PI + Math.PI / 3.1, Math.min(W, H) * 0.22, 7, 5);
+          branch(g, W * 0.18, -30, Math.PI / 2.4, Math.min(W, H) * 0.16, 5, 4);
+          g.shadowBlur = 0;
+        }
+
+        /* ---------- live layer (zero shadowBlur!) ---------- */
+
+        function makePetal(initial) {
+          return {
+            x: rand(-40, W + 40),
+            y: initial ? rand(-40, H) : rand(-90, -10),
+            s: rand(0.26, 0.72),
+            vy: rand(0.7, 2.2),
+            vx: rand(-0.8, 0.9),
+            rot: rand(0, Math.PI * 2),
+            vrot: rand(-0.045, 0.045),
+            phase: rand(0, Math.PI * 2),
+            sway: rand(0.45, 1.5),
+            a: rand(0.38, 0.95),
+            ci: (Math.random() * PETAL_COLORS.length) | 0,
+          };
+        }
+
+        function buildParticles() {
+          petals = [];
+          var count = Math.round(Math.min(85, Math.max(32, (W * H) / 20000)));
+          for (var i = 0; i < count; i++) petals.push(makePetal(true));
+
+          motes = [];
+          var mCount = Math.round(Math.min(40, Math.max(14, (W * H) / 42000)));
+          for (var j = 0; j < mCount; j++) {
+            motes.push({
+              x: rand(0, W),
+              y: rand(0, H),
+              s: rand(0.35, 1.0),
+              vy: rand(0.24, 0.85),
+              vx: rand(-0.25, 0.25),
+              a: rand(0.18, 0.55),
+              ph: rand(0, Math.PI * 2),
+            });
+          }
+        }
+
+        function strokeWhalePaths(g, t) {
+          g.beginPath();
+          g.moveTo(-58, 0);
+          g.bezierCurveTo(-42, -24, 18, -28, 50, -6);
+          g.bezierCurveTo(58, -2, 62, 4, 54, 8);
+          g.bezierCurveTo(28, 22, -18, 24, -44, 10);
+          g.bezierCurveTo(-54, 5, -60, 2, -58, 0);
+          g.closePath();
+          g.moveTo(-58, 0);
+          g.quadraticCurveTo(-76, -10 + t, -92, -17 + t);
+          g.quadraticCurveTo(-80, -2, -88, 11 + t);
+          g.quadraticCurveTo(-70, 6, -58, 0);
+          g.moveTo(-6, 12);
+          g.quadraticCurveTo(-2, 26, -20, 30);
+          g.stroke();
+        }
+
+        function drawWhale(g, x, y, s, flip, alpha, color, time) {
+          var t = Math.sin(time * 0.9) * 5;
+          g.save();
+          g.translate(x, y);
+          g.scale(flip ? -s : s, s);
+
+          // cheap glow halo stroke (no shadowBlur!)
+          g.globalAlpha = alpha * 0.28;
+          g.strokeStyle = color;
+          g.lineWidth = 5;
+          strokeWhalePaths(g, t);
+
+          // crisp core stroke
+          g.globalAlpha = alpha;
+          g.lineWidth = 1.4;
+          strokeWhalePaths(g, t);
+
+          g.beginPath();
+          g.arc(34, -2, 1.8, 0, Math.PI * 2);
+          g.fillStyle = color;
+          g.fill();
+          g.restore();
+        }
+
+        function resize() {
+          W = Math.max(
+            1,
+            Math.round(window.innerWidth || document.documentElement.clientWidth || 1),
+          );
+          H = Math.max(
+            1,
+            Math.round(window.innerHeight || document.documentElement.clientHeight || 1),
+          );
+          cv.width = W;
+          cv.height = H;
+          buildStatic();
+          buildParticles();
+        }
+
+        function frame(now) {
+          requestAnimationFrame(frame);
+          if (document.hidden || W <= 0 || H <= 0) return;
+          if (now - lastFrame < FRAME_MS) return;
+          lastFrame = now;
+          if (!t0) t0 = now;
+          var time = (now - t0) / 1000;
+
+          // static backdrop
+          ctx.globalAlpha = 1;
+          ctx.drawImage(staticCv, 0, 0);
+
+          // subtle rolling CRT refresh band drawn in-canvas (no 60fps CSS animation)
+          var bandH = H * 0.24;
+          var bandY = ((time / 9) % 1) * (H + bandH * 2) - bandH;
+          var bandGrad = ctx.createLinearGradient(0, bandY, 0, bandY + bandH);
+          bandGrad.addColorStop(0, 'rgba(255,180,215,0)');
+          bandGrad.addColorStop(0.5, 'rgba(255,220,240,0.065)');
+          bandGrad.addColorStop(1, 'rgba(255,180,215,0)');
+          ctx.fillStyle = bandGrad;
+          ctx.fillRect(0, bandY, W, bandH);
+
+          // faint whales drifting far behind the blossoms
+          var wy1 = H * 0.62 + Math.sin(time * 0.35) * 14;
+          var wx1 = ((time * 9) % (W + 520)) - 260;
+          drawWhale(ctx, wx1, wy1, 0.75, false, 0.16, 'rgba(140,230,225,0.9)', time);
+
+          var wx2 = W - (((time * 6.5 + 380) % (W + 620)) - 310);
+          var wy2 = H * 0.36 + Math.cos(time * 0.28) * 12;
+          drawWhale(ctx, wx2, wy2, 0.55, true, 0.11, 'rgba(190,200,255,0.9)', time + 1.7);
+
+          // rising phosphor motes (pre-baked sprite)
+          for (var i = 0; i < motes.length; i++) {
+            var m = motes[i];
+            m.y -= m.vy;
+            m.x += m.vx + Math.sin(time * 1.2 + m.ph) * 0.35;
+            if (m.y < -16) {
+              m.y = H + 16;
+              m.x = rand(0, W);
+            }
+            if (m.x < -16) m.x = W + 16;
+            if (m.x > W + 16) m.x = -16;
+            var ms = 14 * m.s;
+            ctx.globalAlpha = m.a;
+            ctx.drawImage(moteSprite, m.x - ms * 0.5, m.y - ms * 0.5, ms, ms);
+          }
+
+          // sakura petals (pre-baked glowing sprites)
+          for (var k = 0; k < petals.length; k++) {
+            var p = petals[k];
+            p.y += p.vy;
+            p.x += p.vx + Math.sin(time * 0.9 + p.phase) * p.sway;
+            p.rot += p.vrot;
+            if (p.y > H + 24 || p.x < -70 || p.x > W + 70) {
+              petals[k] = makePetal(false);
+              continue;
+            }
+            var sp = petalSprites[p.ci];
+            var pw = 48 * p.s;
+            var ph = 36 * p.s;
+            ctx.save();
+            ctx.globalAlpha = p.a;
+            ctx.translate(p.x, p.y);
+            ctx.rotate(p.rot);
+            ctx.drawImage(sp, -pw * 0.5, -ph * 0.5, pw, ph);
+            ctx.restore();
+          }
+          ctx.globalAlpha = 1;
+        }
+
+        window.addEventListener('resize', function () {
+          try {
+            resize();
+          } catch (e) {}
+        });
+
+        buildSprites();
+        resize();
+        requestAnimationFrame(frame);
+      })();
+    </script>
+  </body>
 </html>
