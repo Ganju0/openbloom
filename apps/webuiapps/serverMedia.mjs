@@ -7,7 +7,7 @@
  * or browser closes and persist straight into the user's session storage.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkUserStorageQuota, getUserSessionsDir, sanitizeRelPath } from './dataStore.mjs';
@@ -149,7 +149,7 @@ async function comfyFetch(baseUrl, path, init = {}) {
   return res;
 }
 
-async function resolveImageBytes(imageUrl, user, signal) {
+export async function resolveImageBytes(imageUrl, user, signal) {
   const raw = String(imageUrl || '').trim();
   if (!raw) throw new Error('Missing source image URL');
 
@@ -162,33 +162,28 @@ async function resolveImageBytes(imageUrl, user, signal) {
     };
   }
 
+  const extToMime = (filePath) => {
+    const ext = filePath.split('.').pop()?.toLowerCase() || 'png';
+    if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
+    if (ext === 'webp') return 'image/webp';
+    if (ext === 'gif') return 'image/gif';
+    if (ext === 'mp4' || ext === 'webm' || ext === 'mov') return `video/${ext}`;
+    return 'image/png';
+  };
+
   if (raw.startsWith('/api/session-data')) {
     const parsed = new URL(raw, 'http://localhost');
     const relPath = sanitizeRelPath(parsed.searchParams.get('path') || '');
     const filePath = join(getUserSessionsDir(user), relPath);
     if (!existsSync(filePath)) throw new Error(`Session image not found: ${relPath}`);
-    const ext = filePath.split('.').pop()?.toLowerCase() || 'png';
-    const mimeType =
-      ext === 'jpg' || ext === 'jpeg'
-        ? 'image/jpeg'
-        : ext === 'webp'
-          ? 'image/webp'
-          : 'image/png';
-    return { buffer: readFileSync(filePath), mimeType };
+    return { buffer: readFileSync(filePath), mimeType: extToMime(filePath) };
   }
 
   if (raw.startsWith('/')) {
     const clean = raw.split('?')[0].replace(/^\/+/, '').replace(/\.\./g, '');
     const filePath = join(PUBLIC_DIR, clean);
     if (existsSync(filePath)) {
-      const ext = filePath.split('.').pop()?.toLowerCase() || 'png';
-      const mimeType =
-        ext === 'jpg' || ext === 'jpeg'
-          ? 'image/jpeg'
-          : ext === 'webp'
-            ? 'image/webp'
-            : 'image/png';
-      return { buffer: readFileSync(filePath), mimeType };
+      return { buffer: readFileSync(filePath), mimeType: extToMime(filePath) };
     }
   }
 
@@ -201,6 +196,53 @@ async function resolveImageBytes(imageUrl, user, signal) {
   }
 
   throw new Error(`Unsupported source image URL: ${raw.slice(0, 80)}`);
+}
+
+/**
+ * List images/videos stored in the current character session's Album and Image Studio galleries.
+ */
+export function listAlbumImagesServer({ user, sessionPath, limit = 30 }) {
+  const baseSessionsDir = getUserSessionsDir(user);
+  const safeSession = sessionPath ? sanitizeRelPath(sessionPath) : '';
+  const sessionRoot = safeSession ? join(baseSessionsDir, safeSession) : baseSessionsDir;
+
+  const byId = new Map();
+  const dirs = [
+    join(sessionRoot, 'apps', 'imagestudio', 'images'),
+    join(sessionRoot, 'apps', 'album', 'images'),
+  ];
+
+  for (const dir of dirs) {
+    if (!existsSync(dir)) continue;
+    let files = [];
+    try {
+      files = readdirSync(dir).filter((f) => f.endsWith('.json'));
+    } catch {
+      continue;
+    }
+    for (const file of files) {
+      try {
+        const parsed = JSON.parse(readFileSync(join(dir, file), 'utf8'));
+        if (!parsed || typeof parsed !== 'object' || !parsed.src) continue;
+        const id = String(parsed.id || file.replace(/\.json$/i, ''));
+        const existing = byId.get(id);
+        byId.set(id, {
+          id,
+          src: parsed.src,
+          prompt: parsed.prompt || existing?.prompt || '',
+          createdAt: Number(parsed.createdAt || existing?.createdAt || 0),
+          ...(parsed.isVideo || existing?.isVideo ? { isVideo: true } : {}),
+        });
+      } catch {
+        // skip unreadable entry
+      }
+    }
+  }
+
+  const maxItems = Math.max(1, Math.min(100, Number(limit) || 30));
+  return Array.from(byId.values())
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, maxItems);
 }
 
 async function uploadImageToComfy(baseUrl, imageUrl, user, signal) {

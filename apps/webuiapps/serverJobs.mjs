@@ -40,6 +40,8 @@ import {
   editImageH3Server,
   generateImageServer,
   generateVideoH3Server,
+  listAlbumImagesServer,
+  resolveImageBytes,
   saveGeneratedImageToSession,
   saveGeneratedVideoToSession,
 } from './serverMedia.mjs';
@@ -1652,6 +1654,7 @@ async function runChatTurnJob(job, payload, user) {
 
     // Partition client-only tools in this batch so we can bridge them cleanly if needed
     const clientCalls = [];
+    const pendingVisionImages = [];
     const toolResultStart = currentMessages.length;
 
     for (const tc of response.toolCalls) {
@@ -1731,7 +1734,7 @@ async function runChatTurnJob(job, payload, user) {
             });
             emitEvent(job, 'image_state', { status: 'done', prompt, id: imageId, src: saved.src });
             pushSideEffect({ kind: 'gallery_updated', entry: saved });
-            toolOutput = `success: image generated, url=${saved.src}`;
+            toolOutput = `success: image generated, url=${saved.src} (call view_image with this url to visually inspect it)`;
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
             emitEvent(job, 'image_state', { status: 'error', prompt, id: imageId, error: msg });
@@ -1771,7 +1774,7 @@ async function runChatTurnJob(job, payload, user) {
                 src: saved.src,
               });
               pushSideEffect({ kind: 'gallery_updated', entry: saved });
-              toolOutput = `success: image edited, url=${saved.src}`;
+              toolOutput = `success: image edited, url=${saved.src} (call view_image with this url to visually inspect it)`;
             } catch (err) {
               const msg = err instanceof Error ? err.message : String(err);
               emitEvent(job, 'image_state', { status: 'error', prompt, id: imageId, error: msg });
@@ -1871,6 +1874,42 @@ async function runChatTurnJob(job, payload, user) {
               toolOutput = `error: ${msg}`;
             }
           }
+        } else if (name === 'list_album_images') {
+          executedToolLabels.push('list_album_images');
+          const limit = Number(params.limit) || 20;
+          const items = listAlbumImagesServer({ user, sessionPath, limit });
+          toolOutput =
+            items.length === 0
+              ? 'Album is empty (no saved images yet).'
+              : JSON.stringify(items, null, 2);
+        } else if (name === 'view_image') {
+          executedToolLabels.push('view_image');
+          let targetUrl = String(params.image_url || params.url || params.id || '').trim();
+          if (!targetUrl) {
+            toolOutput = 'error: image_url is required';
+          } else {
+            // Allow passing an Album image id directly
+            if (
+              !targetUrl.startsWith('/') &&
+              !targetUrl.startsWith('data:') &&
+              !/^https?:\/\//i.test(targetUrl)
+            ) {
+              const items = listAlbumImagesServer({ user, sessionPath, limit: 100 });
+              const found = items.find((item) => item.id === targetUrl);
+              if (found?.src) targetUrl = found.src;
+            }
+            const { buffer, mimeType } = await resolveImageBytes(targetUrl, user, signal);
+            if (!mimeType.startsWith('image/')) {
+              toolOutput = `error: cannot visually inspect non-image media (${mimeType})`;
+            } else if (buffer.length > 12 * 1024 * 1024) {
+              toolOutput = `error: image is too large to attach (${(buffer.length / (1024 * 1024)).toFixed(1)} MB > 12 MB limit)`;
+            } else {
+              const dataUrl = `data:${mimeType};base64,${buffer.toString('base64')}`;
+              pendingVisionImages.push({ label: targetUrl, dataUrl });
+              const kb = Math.max(1, Math.round(buffer.length / 1024));
+              toolOutput = `success: loaded image (${mimeType}, ${kb} KB) into your vision context — inspect the attached image below.`;
+            }
+          }
         }
       } catch (err) {
         toolOutput = `error: ${err instanceof Error ? err.message : String(err)}`;
@@ -1905,6 +1944,19 @@ async function runChatTurnJob(job, payload, user) {
     const appendedTools = currentMessages.slice(toolResultStart).filter((m) => m.role === 'tool');
     if (appendedTools.length > 0) {
       lastToolResult = appendedTools[appendedTools.length - 1].content;
+    }
+
+    if (pendingVisionImages.length > 0 && !signal.aborted) {
+      for (const img of pendingVisionImages) {
+        currentMessages = [
+          ...currentMessages,
+          {
+            role: 'user',
+            content: `[Vision inspection of ${img.label}]`,
+            imageUrl: img.dataUrl,
+          },
+        ];
+      }
     }
 
     if (signal.aborted) break;

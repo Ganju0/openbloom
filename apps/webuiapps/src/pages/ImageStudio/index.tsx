@@ -705,19 +705,51 @@ const ImageStudio: React.FC = () => {
         return 'success';
       }
       if (action.action_type === 'SET_SETTINGS') {
-        if (p.width !== undefined && Number.isFinite(Number(p.width))) setWidth(Number(p.width));
-        if (p.height !== undefined && Number.isFinite(Number(p.height)))
-          setHeight(Number(p.height));
-        if (p.batch_size !== undefined && Number.isFinite(Number(p.batch_size))) {
-          setBatchSize(Math.max(1, Math.min(8, Number(p.batch_size))));
+        const applied: Record<string, number> = {};
+        const ignored: string[] = [];
+        const bindings = activeWorkflow ? inspectComfyWorkflow(activeWorkflow.workflow) : null;
+        if (p.width !== undefined && Number.isFinite(Number(p.width))) {
+          setWidth(Number(p.width));
+          if (!bindings || bindings.sizeNode) applied.width = Number(p.width);
+          else ignored.push('width (active workflow has no detected width/height node)');
         }
-        if (p.steps !== undefined && Number.isFinite(Number(p.steps))) setSteps(Number(p.steps));
-        if (p.frames !== undefined && Number.isFinite(Number(p.frames)))
+        if (p.height !== undefined && Number.isFinite(Number(p.height))) {
+          setHeight(Number(p.height));
+          if (!bindings || bindings.sizeNode) applied.height = Number(p.height);
+          else ignored.push('height (active workflow has no detected width/height node)');
+        }
+        if (p.batch_size !== undefined && Number.isFinite(Number(p.batch_size))) {
+          const val = Math.max(1, Math.min(8, Number(p.batch_size)));
+          setBatchSize(val);
+          if (!bindings || bindings.batchNode) applied.batch_size = val;
+          else ignored.push('batch_size (active workflow has no detected batch_size node)');
+        }
+        if (p.steps !== undefined && Number.isFinite(Number(p.steps))) {
+          setSteps(Number(p.steps));
+          if (!bindings || bindings.stepsNode) applied.steps = Number(p.steps);
+          else ignored.push('steps (active workflow has no detected steps node)');
+        }
+        if (p.frames !== undefined && Number.isFinite(Number(p.frames))) {
           setFrames(Number(p.frames));
-        if (p.cfg !== undefined && Number.isFinite(Number(p.cfg))) setCfgScale(Number(p.cfg));
-        if (p.seed !== undefined && Number.isFinite(Number(p.seed))) setSeed(Number(p.seed));
+          if (!bindings || bindings.framesNode) applied.frames = Number(p.frames);
+          else ignored.push('frames (active workflow has no detected video frames node)');
+        }
+        if (p.cfg !== undefined && Number.isFinite(Number(p.cfg))) {
+          setCfgScale(Number(p.cfg));
+          if (!bindings || bindings.cfgNode) applied.cfg = Number(p.cfg);
+          else ignored.push('cfg (active workflow has no detected cfg node)');
+        }
+        if (p.seed !== undefined && Number.isFinite(Number(p.seed))) {
+          setSeed(Number(p.seed));
+          if (!bindings || bindings.seedNode) applied.seed = Number(p.seed);
+          else ignored.push('seed (active workflow has no detected seed node)');
+        }
         setShowSettings(true);
-        return 'success';
+        return JSON.stringify({
+          status: ignored.length > 0 ? 'partial' : 'success',
+          applied,
+          ...(ignored.length > 0 ? { ignored } : {}),
+        });
       }
       if (action.action_type === 'RUN_RAW_WORKFLOW') {
         const raw = String(p.workflow_json || '').trim();
@@ -731,7 +763,7 @@ const ImageStudio: React.FC = () => {
           const saved = await runWorkflowNow(parsed, {
             prompt: typeof p.prompt === 'string' ? p.prompt : undefined,
           });
-          return `success: generated ${saved.length} output(s): ${saved.map((s) => s.src).join(', ')}`;
+          return `success: generated ${saved.length} output(s): ${saved.map((s) => s.src).join(', ')} (call view_image on an image url to visually inspect it)`;
         } catch (e) {
           return `error: ${e instanceof Error ? e.message : String(e)}`;
         }
@@ -775,7 +807,7 @@ const ImageStudio: React.FC = () => {
               cfg: p.cfg !== undefined ? Number(p.cfg) : undefined,
               seed: p.seed !== undefined ? Number(p.seed) : undefined,
             });
-            return `success: generated ${saved.length} output(s): ${saved.map((s) => s.src).join(', ')}`;
+            return `success: generated ${saved.length} output(s): ${saved.map((s) => s.src).join(', ')} (call view_image on an image url to visually inspect it)`;
           } catch (e) {
             return `error: ${e instanceof Error ? e.message : String(e)}`;
           }

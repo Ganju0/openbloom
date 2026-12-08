@@ -915,7 +915,18 @@ export async function runComfyApiWorkflow(
     if (hist && hist[promptId]) {
       entry = hist[promptId];
       if (entry?.status?.status_str === 'error') {
-        throw new Error(`ComfyUI execution error: ${JSON.stringify(entry.status.messages || '')}`);
+        const rawMsg = JSON.stringify(entry.status.messages || '');
+        const vramMatch = /VRAM grow failed:\s*(\d+)\s*bytes/i.exec(rawMsg);
+        if (vramMatch || /OutOfMemoryError|CUDA out of memory/i.test(rawMsg)) {
+          const mbShort = vramMatch ? Math.round(Number(vramMatch[1]) / (1024 * 1024)) : null;
+          const hint = mbShort
+            ? `GPU VRAM exhausted (~${mbShort} MB short).`
+            : 'GPU VRAM exhausted (CUDA out of memory).';
+          throw new Error(
+            `${hint} Try unloading/switching the LLM model, lowering resolution, or using an int8 workflow. Raw error: ${rawMsg.slice(0, 600)}`,
+          );
+        }
+        throw new Error(`ComfyUI execution error: ${rawMsg.slice(0, 1000)}`);
       }
       if (entry?.outputs && Object.keys(entry.outputs).length > 0) {
         break;

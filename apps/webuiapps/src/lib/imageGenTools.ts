@@ -78,6 +78,59 @@ export function getImageGenToolDefinitions(): Array<{
   ];
 }
 
+export function getVisionToolDefinitions(): Array<{
+  type: 'function';
+  function: {
+    name: string;
+    description: string;
+    parameters: {
+      type: 'object';
+      properties: Record<string, unknown>;
+      required: string[];
+    };
+  };
+}> {
+  return [
+    {
+      type: 'function',
+      function: {
+        name: 'list_album_images',
+        description:
+          'List images and videos saved in the current character’s Album and Image Studio gallery (newest first), returning id, prompt, src URL, and timestamp. Use this to browse the Album, then call view_image to visually inspect any image.',
+        parameters: {
+          type: 'object',
+          properties: {
+            limit: {
+              type: 'number',
+              description: 'Maximum number of recent items to return (default 20, max 100).',
+            },
+          },
+          required: [],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'view_image',
+        description:
+          'Load an image into your vision context so you can actually see and describe/evaluate it. Accepts an image URL (e.g. /api/session-data?path=... from Image Studio, generate_image, edit_image, or list_album_images) or an image id from list_album_images.',
+        parameters: {
+          type: 'object',
+          properties: {
+            image_url: {
+              type: 'string',
+              description:
+                'Image URL (/api/session-data?path=..., /..., data:...) or Album image id.',
+            },
+          },
+          required: ['image_url'],
+        },
+      },
+    },
+  ];
+}
+
 export function isImageGenTool(toolName: string): boolean {
   return toolName === TOOL_NAME;
 }

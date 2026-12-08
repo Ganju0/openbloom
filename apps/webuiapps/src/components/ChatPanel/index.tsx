@@ -73,7 +73,7 @@ import {
   type MemoryEntry,
 } from '@/lib/memoryManager';
 import { logger } from '@/lib/logger';
-import { getImageGenToolDefinitions } from '@/lib/imageGenTools';
+import { getImageGenToolDefinitions, getVisionToolDefinitions } from '@/lib/imageGenTools';
 import { getHtmlAppToolDefinitions } from '@/lib/htmlAppTools';
 import { getCanvasToolDefinitions, type CanvasPayload } from '@/lib/canvasTools';
 import { SANDBOX_BRIDGE } from '@/lib/sandboxBridge';
@@ -3446,6 +3446,7 @@ const ChatPanel: React.FC<{
       ...getFileToolDefinitions(),
       ...(character.memories_enabled !== false ? getMemoryToolDefinitions() : []),
       ...(hasImageGen ? getImageGenToolDefinitions() : []),
+      ...getVisionToolDefinitions(),
       ...(hasComfy ? getH3EditToolDefinitions() : []),
       ...getHtmlAppToolDefinitions(),
       ...getCanvasToolDefinitions(),
