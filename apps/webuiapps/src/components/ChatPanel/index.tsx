@@ -3545,8 +3545,9 @@ const ChatPanel: React.FC<{
     const allowUiScreenshot = char.allow_ui_screenshot ?? !isCharMode;
     const allowImageGen = (char.allow_image_gen ?? true) && hasImageGen;
 
+    const USER_FILES_TOOLS = new Set(['write_user_file', 'list_user_files', 'read_user_file']);
     const fileTools = getFileToolDefinitions().filter(
-      (t) => allowFileWrites || t.function.name !== 'write_user_file',
+      (t) => allowFileWrites || !USER_FILES_TOOLS.has(t.function.name),
     );
     const visionTools = getVisionToolDefinitions().filter(
       (t) => allowUiScreenshot || t.function.name !== 'capture_ui_screenshot',

@@ -180,7 +180,7 @@ export function getFileToolDefinitions(): Array<{
       function: {
         name: 'write_user_file',
         description:
-          'Write or overwrite a text/markdown/JSON/code file directly in the user’s Files app folder (accessible in the Files app and downloadable). Example path: "reports/bug-report.md" or "notes.txt".',
+          'Write or overwrite a text/markdown/JSON/code file directly in the user’s Files app folder (accessible in the Files app and downloadable). Use list_user_files / read_user_file to inspect or verify files in the Files app (separate from the per-character file_list/file_read workspace). Example path: "reports/bug-report.md" or "notes.txt".',
         parameters: {
           type: 'object',
           properties: {
@@ -194,6 +194,43 @@ export function getFileToolDefinitions(): Array<{
             },
           },
           required: ['path', 'content'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'list_user_files',
+        description:
+          'List files and folders inside the user’s Files app folder (the same directory where write_user_file writes). Returns file names, types, sizes, and download URLs.',
+        parameters: {
+          type: 'object',
+          properties: {
+            directory: {
+              type: 'string',
+              description:
+                'Optional subdirectory inside the Files folder (omit or "" for the root Files folder).',
+            },
+          },
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'read_user_file',
+        description:
+          'Read a UTF-8 text/markdown/JSON/code file from the user’s Files app folder (the same directory where write_user_file writes).',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: {
+              type: 'string',
+              description:
+                'Relative file path inside the Files folder (e.g. "character-card-wallpaper-guide.md").',
+            },
+          },
+          required: ['path'],
         },
       },
     },

@@ -1,0 +1,9 @@
+app_name: files
+app_display_name: Files
+version: 1.0.0
+description: >
+  User's shared Files app folder. Use the top-level tools `list_user_files`,
+  `read_user_file`, and `write_user_file` to browse, read, and write text/markdown/JSON
+  files directly in the Files app (separate from the per-character `file_list`/`file_read`
+  session workspace).
+actions: []

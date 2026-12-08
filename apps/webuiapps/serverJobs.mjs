@@ -1969,6 +1969,73 @@ async function runChatTurnJob(job, payload, user) {
               }
             }
           }
+        } else if (name === 'list_user_files') {
+          executedToolLabels.push('list_user_files');
+          const relDir = String(params.directory || params.path || '')
+            .replace(/\\/g, '/')
+            .replace(/^\/+/, '')
+            .replace(/\/+$/, '')
+            .trim();
+          const filesRoot = getUserFilesDir(user);
+          mkdirSync(filesRoot, { recursive: true });
+          const targetDir = relDir ? resolve(filesRoot, relDir) : filesRoot;
+          const relCheck = relative(filesRoot, targetDir);
+          if (relCheck.startsWith('..') || isAbsolute(relCheck)) {
+            toolOutput = 'error: directory must stay inside the Files folder';
+          } else if (!existsSync(targetDir) || !statSync(targetDir).isDirectory()) {
+            toolOutput = `error: directory not found: ${relDir || '/'}`;
+          } else {
+            const entries = readdirSync(targetDir, { withFileTypes: true })
+              .filter((e) => !e.name.startsWith('.'))
+              .map((e) => {
+                const full = join(targetDir, e.name);
+                const relPath = relative(filesRoot, full).replace(/\\/g, '/');
+                const st = statSync(full);
+                return {
+                  name: e.name,
+                  type: e.isDirectory() ? 'dir' : 'file',
+                  path: relPath,
+                  size: e.isDirectory() ? 0 : st.size,
+                  ...(e.isDirectory()
+                    ? {}
+                    : { downloadUrl: `/api/files/download?path=${encodeURIComponent(relPath)}` }),
+                };
+              })
+              .sort((a, b) =>
+                a.type !== b.type ? (a.type === 'dir' ? -1 : 1) : a.name.localeCompare(b.name),
+              );
+            toolOutput = JSON.stringify({ directory: relDir || '/', entries }, null, 2);
+          }
+        } else if (name === 'read_user_file') {
+          executedToolLabels.push('read_user_file');
+          const relRaw = String(params.path || params.file_path || '')
+            .replace(/\\/g, '/')
+            .replace(/^\/+/, '')
+            .trim();
+          if (!relRaw) {
+            toolOutput = 'error: path is required';
+          } else {
+            const filesRoot = getUserFilesDir(user);
+            const target = resolve(filesRoot, relRaw);
+            const relCheck = relative(filesRoot, target);
+            if (!relCheck || relCheck.startsWith('..') || isAbsolute(relCheck)) {
+              toolOutput = 'error: path must stay inside the Files folder';
+            } else if (!existsSync(target) || !statSync(target).isFile()) {
+              toolOutput = `error: file not found in Files folder: ${relRaw}`;
+            } else {
+              const st = statSync(target);
+              if (st.size > 200 * 1024) {
+                toolOutput = `error: file is too large to read as text (${Math.round(st.size / 1024)} KB > 200 KB limit)`;
+              } else {
+                const buf = readFileSync(target);
+                if (buf.subarray(0, 1024).includes(0)) {
+                  toolOutput = `error: ${relRaw} appears to be a binary file (use view_image for images)`;
+                } else {
+                  toolOutput = buf.toString('utf8');
+                }
+              }
+            }
+          }
         }
       } catch (err) {
         toolOutput = `error: ${err instanceof Error ? err.message : String(err)}`;
