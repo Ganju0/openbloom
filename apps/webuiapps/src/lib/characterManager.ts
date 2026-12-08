@@ -50,6 +50,16 @@ export interface CharacterConfig {
   greetings?: string[];
   /** Freeform labels imported from the card or added by the user. */
   tags?: string[];
+  /** High-level role preset: 'character' applies safe RP defaults; 'assistant' enables full OS capabilities. */
+  role_mode?: 'character' | 'assistant';
+  /** Allow creating/editing HTML apps and HTML live wallpapers. */
+  allow_html_apps?: boolean;
+  /** Allow writing text files directly into the user's Files folder. */
+  allow_file_writes?: boolean;
+  /** Allow capturing live UI screenshots into vision context. */
+  allow_ui_screenshot?: boolean;
+  /** Allow generating/editing images via Image Studio / generate_image. */
+  allow_image_gen?: boolean;
   /** Let the active character see and edit character cards while this app is open. */
   character_app_access?: boolean;
   /** Soft-deleted: hidden from the list until restored or the trash is emptied. */

@@ -359,10 +359,10 @@ const Live2DStage: React.FC<Live2DStageProps> = ({
 
     const onPointerMove = (e: PointerEvent) => {
       gazeTargetRef.current = { x: e.clientX, y: e.clientY };
-      if (!dragState) return;
+      if (!dragState || !moveMode) return;
       const dx = e.clientX - dragState.startX;
       const dy = e.clientY - dragState.startY;
-      if (!dragState.moved && Math.hypot(dx, dy) >= 6) {
+      if (!dragState.moved && Math.hypot(dx, dy) >= 4) {
         dragState.moved = true;
       }
       if (dragState.moved) {
@@ -607,7 +607,7 @@ const Live2DStage: React.FC<Live2DStageProps> = ({
               </div>
             )}
             <div className={styles.section}>
-              <div className={styles.sectionLabel}>Position (drag character or slide)</div>
+              <div className={styles.sectionLabel}>Position</div>
               <div className={styles.posSliders}>
                 <label className={styles.posRow}>
                   <span>X {Math.round(userOffset.x)}%</span>
@@ -645,7 +645,7 @@ const Live2DStage: React.FC<Live2DStageProps> = ({
                   onClick={() => setMoveMode((v) => !v)}
                   data-testid="live2d-move-mode"
                 >
-                  <Move size={11} /> {moveMode ? 'Dragging Anywhere' : 'Drag Anywhere'}
+                  <Move size={11} /> {moveMode ? 'Drag Character: On' : 'Drag Character: Off'}
                 </button>
                 {(userOffset.x !== 0 || userOffset.y !== 0) && (
                   <button

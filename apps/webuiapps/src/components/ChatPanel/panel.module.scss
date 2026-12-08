@@ -930,3 +930,113 @@
   font-size: 11px;
   cursor: pointer;
 }
+
+.editorTabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 16px 0;
+  border-bottom: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.1);
+  flex-shrink: 0;
+}
+
+.editorTab {
+  padding: 7px 12px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.62);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+
+  &:hover {
+    color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.92);
+  }
+}
+
+.editorTabActive {
+  color: var(--cc-accent, #faea5f);
+  border-bottom-color: var(--cc-accent, #faea5f);
+}
+
+.rolePresetRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.rolePresetBtn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.14);
+  background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.04);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.85);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+
+  strong {
+    font-size: 13px;
+  }
+
+  span {
+    font-size: 11px;
+    color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.6);
+    line-height: 1.35;
+  }
+
+  &:hover {
+    background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.08);
+  }
+}
+
+.rolePresetActive {
+  border-color: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.65);
+  background: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.12);
+
+  strong {
+    color: var(--cc-accent, #faea5f);
+  }
+}
+
+.appsHeaderRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.appsQuickActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.appsChecklist {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.appCheckCard {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.1);
+  background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.04);
+  font-size: 12.5px;
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.88);
+  cursor: pointer;
+
+  &:hover {
+    background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.08);
+  }
+}

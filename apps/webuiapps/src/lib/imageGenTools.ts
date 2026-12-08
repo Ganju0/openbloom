@@ -128,6 +128,19 @@ export function getVisionToolDefinitions(): Array<{
         },
       },
     },
+    {
+      type: 'function',
+      function: {
+        name: 'capture_ui_screenshot',
+        description:
+          'Capture a live screenshot of the current OpenBloom desktop/app UI and attach it to your vision context so you can visually inspect layout, open windows, bugs, or themes.',
+        parameters: {
+          type: 'object',
+          properties: {},
+          required: [],
+        },
+      },
+    },
   ];
 }
 

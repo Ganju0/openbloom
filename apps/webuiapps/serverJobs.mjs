@@ -24,10 +24,12 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { appendFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import {
+  checkUserStorageQuota,
   getRootDataDir,
   getUserDataDir,
+  getUserFilesDir,
   getUserJobsDir,
   getUserKey,
   getUserSessionsDir,
@@ -1071,7 +1073,12 @@ const HTML_TOOLS = new Set([
   'generate_html_wallpaper',
 ]);
 const FILE_TOOLS = new Set(['file_read', 'file_write', 'file_list', 'file_delete']);
-const CLIENT_ONLY_TOOLS = new Set(['app_action', 'list_apps', 'finish_target']);
+const CLIENT_ONLY_TOOLS = new Set([
+  'app_action',
+  'list_apps',
+  'finish_target',
+  'capture_ui_screenshot',
+]);
 
 function validateHtml(html) {
   if (!String(html || '').trim()) return 'error: html is empty';
@@ -1910,6 +1917,40 @@ async function runChatTurnJob(job, payload, user) {
               toolOutput = `success: loaded image (${mimeType}, ${kb} KB) into your vision context — inspect the attached image below.`;
             }
           }
+        } else if (name === 'write_user_file') {
+          executedToolLabels.push('write_user_file');
+          const relRaw = String(params.path || params.file_path || '')
+            .replace(/\\/g, '/')
+            .replace(/^\/+/, '')
+            .trim();
+          const content = String(params.content ?? '');
+          if (!relRaw) {
+            toolOutput = 'error: path is required';
+          } else {
+            const bytes = Buffer.byteLength(content, 'utf8');
+            const quota = checkUserStorageQuota(user, bytes);
+            if (!quota.allowed) {
+              toolOutput = `error: ${quota.error || 'Storage quota exceeded'}`;
+            } else {
+              const filesRoot = getUserFilesDir(user);
+              mkdirSync(filesRoot, { recursive: true });
+              const target = resolve(filesRoot, relRaw);
+              const relCheck = relative(filesRoot, target);
+              if (!relCheck || relCheck.startsWith('..') || isAbsolute(relCheck)) {
+                toolOutput = 'error: path must stay inside the Files folder';
+              } else {
+                mkdirSync(dirname(target), { recursive: true });
+                writeFileSync(target, content, 'utf8');
+                const normPath = relCheck.replace(/\\/g, '/');
+                toolOutput = JSON.stringify({
+                  status: 'success',
+                  path: normPath,
+                  size: bytes,
+                  downloadUrl: `/api/files/download?path=${encodeURIComponent(normPath)}`,
+                });
+              }
+            }
+          }
         }
       } catch (err) {
         toolOutput = `error: ${err instanceof Error ? err.message : String(err)}`;
@@ -1929,14 +1970,32 @@ async function runChatTurnJob(job, payload, user) {
       }
       const results = await waitForClientToolResults(job, clientCalls, signal);
       for (const item of results) {
+        let contentStr = String(item.content ?? '');
+        try {
+          const parsed = JSON.parse(contentStr);
+          if (
+            parsed &&
+            typeof parsed === 'object' &&
+            typeof parsed.__visionImageUrl === 'string' &&
+            parsed.__visionImageUrl.startsWith('data:image/')
+          ) {
+            pendingVisionImages.push({
+              label: parsed.label || 'UI Screenshot',
+              dataUrl: parsed.__visionImageUrl,
+            });
+            contentStr = String(parsed.message || 'Captured UI screenshot.');
+          }
+        } catch {
+          // normal non-JSON tool result
+        }
         currentMessages = [
           ...currentMessages,
-          { role: 'tool', content: String(item.content ?? ''), tool_call_id: item.tool_call_id },
+          { role: 'tool', content: contentStr, tool_call_id: item.tool_call_id },
         ];
         emitEvent(job, 'tool_result', {
           name: clientCalls.find((c) => c.id === item.tool_call_id)?.function.name || 'client_tool',
           id: item.tool_call_id,
-          result: String(item.content ?? '').slice(0, 500),
+          result: contentStr.slice(0, 500),
         });
       }
     }

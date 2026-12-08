@@ -175,6 +175,28 @@ export function getFileToolDefinitions(): Array<{
         },
       },
     },
+    {
+      type: 'function',
+      function: {
+        name: 'write_user_file',
+        description:
+          'Write or overwrite a text/markdown/JSON/code file directly in the user’s Files app folder (accessible in the Files app and downloadable). Example path: "reports/bug-report.md" or "notes.txt".',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: {
+              type: 'string',
+              description: 'Relative file path inside the Files folder (e.g. "bug-report.txt").',
+            },
+            content: {
+              type: 'string',
+              description: 'UTF-8 text content to write to the file.',
+            },
+          },
+          required: ['path', 'content'],
+        },
+      },
+    },
   ];
 }
 

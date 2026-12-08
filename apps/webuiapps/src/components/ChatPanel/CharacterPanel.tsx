@@ -15,6 +15,7 @@ import { DEFAULT_THEME_ID, getThemeList, type ThemePalette } from '@/lib/themes'
 import { DEFAULT_WALLPAPER } from '@/lib/appearance';
 import { extractPaletteFromImage } from '@/lib/palette';
 import { fetchLive2DModels, type Live2DModelInfo } from '@/lib/live2dManager';
+import { getDesktopApps, isAppHiddenByDefault } from '@/lib/appRegistry';
 import PersonasTab from './PersonasTab';
 import styles from './panel.module.scss';
 
@@ -495,10 +496,28 @@ const CharacterEditor: React.FC<{
   onClose: () => void;
   embedded?: boolean;
 }> = ({ character, onSave, onClose, embedded = false }) => {
+  const [editorTab, setEditorTab] = useState<'prompts' | 'visuals' | 'permissions' | 'apps'>(
+    'prompts',
+  );
   const [name, setName] = useState(character.character_name);
   const [tagsText, setTagsText] = useState((character.tags ?? []).join(', '));
+  const [roleMode, setRoleMode] = useState<'character' | 'assistant'>(
+    character.role_mode ?? 'assistant',
+  );
   const [appAccess, setAppAccess] = useState(character.character_app_access === true);
   const [memoriesEnabled, setMemoriesEnabled] = useState(character.memories_enabled !== false);
+  const [allowHtmlApps, setAllowHtmlApps] = useState(
+    character.allow_html_apps ?? character.role_mode !== 'character',
+  );
+  const [allowFileWrites, setAllowFileWrites] = useState(
+    character.allow_file_writes ?? character.role_mode !== 'character',
+  );
+  const [allowUiScreenshot, setAllowUiScreenshot] = useState(
+    character.allow_ui_screenshot ?? character.role_mode !== 'character',
+  );
+  const [allowImageGen, setAllowImageGen] = useState(character.allow_image_gen !== false);
+  const [disabledApps, setDisabledApps] = useState<string[]>(character.disabled_apps ?? []);
+  const [enabledApps, setEnabledApps] = useState<string[]>(character.enabled_apps ?? []);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [history, setHistory] = useState<CharacterVersion[]>([]);
@@ -653,6 +672,46 @@ const CharacterEditor: React.FC<{
     }
   };
 
+  const applyRolePreset = (mode: 'character' | 'assistant') => {
+    setRoleMode(mode);
+    if (mode === 'character') {
+      setAppAccess(false);
+      setAllowHtmlApps(false);
+      setAllowFileWrites(false);
+      setAllowUiScreenshot(false);
+      setAllowImageGen(true);
+      setAllowWallpaperAudio(false);
+    } else {
+      setAppAccess(true);
+      setMemoriesEnabled(true);
+      setAllowHtmlApps(true);
+      setAllowFileWrites(true);
+      setAllowUiScreenshot(true);
+      setAllowImageGen(true);
+    }
+  };
+
+  const isAppChecked = (appId: number): boolean => {
+    const id = String(appId);
+    if (disabledApps.includes(id)) return false;
+    if (isAppHiddenByDefault(id)) return enabledApps.includes(id);
+    return true;
+  };
+
+  const toggleAppVisibility = (appId: number) => {
+    const id = String(appId);
+    const currentlyVisible = isAppChecked(appId);
+    if (currentlyVisible) {
+      setDisabledApps((prev) => (prev.includes(id) ? prev : [...prev, id]));
+      setEnabledApps((prev) => prev.filter((x) => x !== id));
+    } else {
+      setDisabledApps((prev) => prev.filter((x) => x !== id));
+      if (isAppHiddenByDefault(id)) {
+        setEnabledApps((prev) => (prev.includes(id) ? prev : [...prev, id]));
+      }
+    }
+  };
+
   const handleSave = () => {
     const cleanImages: Record<string, string> = {};
     for (const [k, v] of Object.entries(emotionImages)) {
@@ -677,8 +736,15 @@ const CharacterEditor: React.FC<{
             .filter(Boolean),
         ),
       ),
+      role_mode: roleMode,
+      allow_html_apps: allowHtmlApps,
+      allow_file_writes: allowFileWrites,
+      allow_ui_screenshot: allowUiScreenshot,
+      allow_image_gen: allowImageGen,
       character_app_access: appAccess,
       memories_enabled: memoriesEnabled,
+      disabled_apps: disabledApps,
+      enabled_apps: enabledApps,
       desktop_instructions: desktopInstructions.trim() || undefined,
       greetings: greetingsText
         .split(/\n\s*---\s*\n/)
@@ -726,436 +792,603 @@ const CharacterEditor: React.FC<{
           )}
         </div>
 
+        <div className={styles.editorTabs} role="tablist" data-testid="character-editor-tabs">
+          {(
+            [
+              { id: 'prompts', label: 'Prompts' },
+              { id: 'visuals', label: 'Visuals' },
+              { id: 'permissions', label: 'Permissions' },
+              { id: 'apps', label: 'Visible Apps' },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={editorTab === t.id}
+              className={`${styles.editorTab} ${editorTab === t.id ? styles.editorTabActive : ''}`}
+              onClick={() => setEditorTab(t.id)}
+              data-testid={`character-tab-${t.id}`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
         <div className={styles.panelBody}>
-          {imageUrl && (
-            <div className={styles.avatarPreview}>
-              <img src={imageUrl} alt={name} className={styles.avatarImg} />
+          {editorTab === 'prompts' && (
+            <>
+              <div className={styles.field}>
+                <label className={styles.label}>Name</label>
+                <input
+                  className={styles.input}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Character name"
+                />
+              </div>
+
+              <div className={styles.field}>
+                <label className={styles.label}>Tags</label>
+                <input
+                  className={styles.input}
+                  value={tagsText}
+                  onChange={(e) => setTagsText(e.target.value)}
+                  placeholder="fantasy, romance, adventure"
+                  data-testid="character-tags"
+                />
+              </div>
+
+              <div className={styles.field}>
+                <label className={styles.label}>Persona Description</label>
+                <textarea
+                  className={styles.textarea}
+                  value={desc}
+                  onChange={(e) => setDesc(e.target.value)}
+                  rows={6}
+                  placeholder="Describe the character's personality, background, speaking style..."
+                />
+              </div>
+
+              <div className={styles.field}>
+                <label className={styles.label}>Desktop &amp; Canvas Instructions</label>
+                <textarea
+                  className={styles.textarea}
+                  value={desktopInstructions}
+                  onChange={(e) => setDesktopInstructions(e.target.value)}
+                  rows={4}
+                  placeholder="How should this character use apps, tools, and the HTML canvas? e.g. show the cafe menu as a chalkboard."
+                />
+              </div>
+
+              <div className={styles.field}>
+                <label className={styles.label}>
+                  Starting Messages (separate alternatives with a line containing ---)
+                </label>
+                <textarea
+                  className={styles.textarea}
+                  value={greetingsText}
+                  onChange={(e) => setGreetingsText(e.target.value)}
+                  rows={5}
+                  placeholder="First message from the character card; alternates separated by ---"
+                  data-testid="character-greetings"
+                />
+              </div>
+            </>
+          )}
+
+          {editorTab === 'permissions' && (
+            <>
+              <div className={styles.field}>
+                <label className={styles.label}>Role Preset</label>
+                <div className={styles.rolePresetRow} data-testid="character-role-presets">
+                  <button
+                    type="button"
+                    className={`${styles.rolePresetBtn} ${
+                      roleMode === 'character' ? styles.rolePresetActive : ''
+                    }`}
+                    onClick={() => applyRolePreset('character')}
+                    data-testid="role-preset-character"
+                  >
+                    <strong>Character</strong>
+                    <span>Safe RP defaults (no file writes, HTML apps, or UI screenshots)</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.rolePresetBtn} ${
+                      roleMode === 'assistant' ? styles.rolePresetActive : ''
+                    }`}
+                    onClick={() => applyRolePreset('assistant')}
+                    data-testid="role-preset-assistant"
+                  >
+                    <strong>Assistant</strong>
+                    <span>Full capabilities (HTML apps, Files, screenshots, character edits)</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className={styles.field}>
+                <label className={styles.checkboxRow}>
+                  <input
+                    type="checkbox"
+                    checked={memoriesEnabled}
+                    onChange={(e) => setMemoriesEnabled(e.target.checked)}
+                    data-testid="character-memories-enabled"
+                  />
+                  <span>Enable memories (save &amp; recall notes across chats)</span>
+                </label>
+              </div>
+
+              <div className={styles.field}>
+                <label className={styles.checkboxRow}>
+                  <input
+                    type="checkbox"
+                    checked={allowHtmlApps}
+                    onChange={(e) => setAllowHtmlApps(e.target.checked)}
+                    data-testid="character-allow-html-apps"
+                  />
+                  <span>Create &amp; edit HTML apps and live HTML wallpapers</span>
+                </label>
+              </div>
+
+              <div className={styles.field}>
+                <label className={styles.checkboxRow}>
+                  <input
+                    type="checkbox"
+                    checked={allowFileWrites}
+                    onChange={(e) => setAllowFileWrites(e.target.checked)}
+                    data-testid="character-allow-file-writes"
+                  />
+                  <span>Write text files to the Files app folder</span>
+                </label>
+              </div>
+
+              <div className={styles.field}>
+                <label className={styles.checkboxRow}>
+                  <input
+                    type="checkbox"
+                    checked={allowUiScreenshot}
+                    onChange={(e) => setAllowUiScreenshot(e.target.checked)}
+                    data-testid="character-allow-ui-screenshot"
+                  />
+                  <span>Capture live UI screenshots for vision inspection</span>
+                </label>
+              </div>
+
+              <div className={styles.field}>
+                <label className={styles.checkboxRow}>
+                  <input
+                    type="checkbox"
+                    checked={allowImageGen}
+                    onChange={(e) => setAllowImageGen(e.target.checked)}
+                    data-testid="character-allow-image-gen"
+                  />
+                  <span>Generate &amp; edit images</span>
+                </label>
+              </div>
+
+              <div className={styles.field}>
+                <label className={styles.checkboxRow}>
+                  <input
+                    type="checkbox"
+                    checked={appAccess}
+                    onChange={(e) => setAppAccess(e.target.checked)}
+                    data-testid="character-app-access"
+                  />
+                  <span>Let this character see and edit the Characters app</span>
+                </label>
+                <p className={styles.hint}>
+                  AI edits are staged in the editor; nothing is saved until you press Save. Every
+                  save is versioned.
+                </p>
+              </div>
+
+              <div className={styles.field}>
+                <label className={styles.checkboxRow}>
+                  <input
+                    type="checkbox"
+                    checked={allowWallpaperAudio}
+                    onChange={(e) => setAllowWallpaperAudio(e.target.checked)}
+                    data-testid="allow-wallpaper-audio"
+                  />
+                  <span>Allowed to play background wallpaper audio</span>
+                </label>
+              </div>
+            </>
+          )}
+
+          {editorTab === 'apps' && (
+            <div className={styles.field}>
+              <div className={styles.appsHeaderRow}>
+                <label className={styles.label}>Visible Desktop Apps</label>
+                <div className={styles.appsQuickActions}>
+                  <button
+                    type="button"
+                    className={styles.resetLink}
+                    onClick={() => {
+                      setDisabledApps([]);
+                      setEnabledApps(getDesktopApps().map((a) => String(a.appId)));
+                    }}
+                  >
+                    Show all
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.resetLink}
+                    onClick={() => {
+                      setDisabledApps([]);
+                      setEnabledApps([]);
+                    }}
+                  >
+                    Reset defaults
+                  </button>
+                </div>
+              </div>
+              <p className={styles.hint} style={{ marginBottom: 10 }}>
+                Choose which apps appear on the desktop and in the launcher for this character.
+              </p>
+              <div className={styles.appsChecklist} data-testid="character-visible-apps">
+                {getDesktopApps().map((app) => {
+                  const checked = isAppChecked(app.appId);
+                  return (
+                    <label key={app.appId} className={styles.appCheckCard}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleAppVisibility(app.appId)}
+                        data-testid={`character-app-toggle-${app.appId}`}
+                      />
+                      <span>{app.displayName}</span>
+                    </label>
+                  );
+                })}
+              </div>
             </div>
           )}
 
-          <div className={styles.field}>
-            <label className={styles.label}>Name</label>
-            <input
-              className={styles.input}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Character name"
-            />
-          </div>
-
-          <div className={styles.field}>
-            <label className={styles.label}>Tags</label>
-            <input
-              className={styles.input}
-              value={tagsText}
-              onChange={(e) => setTagsText(e.target.value)}
-              placeholder="fantasy, romance, adventure"
-              data-testid="character-tags"
-            />
-          </div>
-
-          <div className={styles.field}>
-            <label className={styles.checkboxRow}>
-              <input
-                type="checkbox"
-                checked={memoriesEnabled}
-                onChange={(e) => setMemoriesEnabled(e.target.checked)}
-                data-testid="character-memories-enabled"
-              />
-              <span>Enable memories (save &amp; recall notes across chats)</span>
-            </label>
-          </div>
-
-          <div className={styles.field}>
-            <label className={styles.checkboxRow}>
-              <input
-                type="checkbox"
-                checked={appAccess}
-                onChange={(e) => setAppAccess(e.target.checked)}
-                data-testid="character-app-access"
-              />
-              <span>Let this character see and edit the Characters app</span>
-            </label>
-            <p className={styles.hint}>
-              Off by default. AI edits are staged in the editor; nothing is saved until you press
-              Save. Every save is versioned.
-            </p>
-          </div>
-
-          <div className={styles.field}>
-            <label className={styles.label}>Persona Description</label>
-            <textarea
-              className={styles.textarea}
-              value={desc}
-              onChange={(e) => setDesc(e.target.value)}
-              rows={6}
-              placeholder="Describe the character's personality, background, speaking style..."
-            />
-          </div>
-
-          <div className={styles.field}>
-            <label className={styles.label}>Desktop & Canvas Instructions</label>
-            <textarea
-              className={styles.textarea}
-              value={desktopInstructions}
-              onChange={(e) => setDesktopInstructions(e.target.value)}
-              rows={4}
-              placeholder="How should this character use apps, tools, and the HTML canvas? e.g. show the cafe menu as a chalkboard."
-            />
-          </div>
-
-          <div className={styles.field}>
-            <label className={styles.label}>Avatar Presentation</label>
-            <select
-              className={styles.input}
-              value={avatarMode}
-              onChange={(e) => setAvatarMode(e.target.value as 'card' | 'animated')}
-              data-testid="character-avatar-mode"
-            >
-              <option value="card">Card only (no avatar animation)</option>
-              <option value="animated">Animate with emotion clips</option>
-            </select>
-          </div>
-
-          <div className={styles.field}>
-            <label className={styles.label}>
-              Starting Messages (separate alternatives with a line containing ---)
-            </label>
-            <textarea
-              className={styles.textarea}
-              value={greetingsText}
-              onChange={(e) => setGreetingsText(e.target.value)}
-              rows={5}
-              placeholder="First message from the character card; alternates separated by ---"
-              data-testid="character-greetings"
-            />
-          </div>
-
-          <div className={styles.field}>
-            <label className={styles.label}>Default Avatar (base image)</label>
-            <div className={styles.uploadRow}>
-              <input
-                className={styles.input}
-                value={imageUrl}
-                onChange={(e) => setImageUrl(e.target.value)}
-                placeholder="https://..."
-              />
-              <button
-                className={styles.addBtn}
-                onClick={() => avatarInputRef.current?.click()}
-                disabled={imageUploading !== null}
-              >
-                <Upload size={14} /> {imageUploading === 'avatar' ? 'Uploading…' : 'Upload'}
-              </button>
-              <input
-                ref={avatarInputRef}
-                data-testid="character-avatar-upload"
-                type="file"
-                accept="image/*"
-                hidden
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) void handleUploadImage(file, 'avatar');
-                  e.target.value = '';
-                }}
-              />
-            </div>
-            <p className={styles.hint}>
-              Upload saves the image on the host, or paste any image URL.
-            </p>
-            {imageUploadError && <p className={styles.uploadError}>{imageUploadError}</p>}
-          </div>
-
-          <div className={styles.field}>
-            <label className={styles.label}>Chat Theme</label>
-            <select
-              className={styles.input}
-              value={theme}
-              onChange={(e) => {
-                setTheme(e.target.value);
-                if (e.target.value !== `custom-${character.id}`) setCustomPalette(null);
-              }}
-              data-testid="character-theme"
-            >
-              {customPalette && (
-                <option value={`custom-${character.id}`}>Generated from card</option>
+          {editorTab === 'visuals' && (
+            <>
+              {imageUrl && (
+                <div className={styles.avatarPreview}>
+                  <img src={imageUrl} alt={name} className={styles.avatarImg} />
+                </div>
               )}
-              {getThemeList().map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-            <button
-              className={styles.resetLink}
-              onClick={handleGeneratePalette}
-              disabled={paletteBusy}
-              data-testid="generate-palette"
-            >
-              {paletteBusy ? 'Reading image…' : 'Generate from avatar'}
-            </button>
-            {paletteError && (
-              <span style={{ color: 'var(--cc-danger, #f38ba8)', fontSize: 11 }}>
-                {paletteError}
-              </span>
-            )}
-          </div>
 
-          <div className={styles.field}>
-            <label className={styles.label}>Scene Wallpaper</label>
-            <div className={styles.uploadRow}>
-              <input
-                className={styles.input}
-                value={wallpaper}
-                onChange={(e) => setWallpaper(e.target.value)}
-                placeholder="https://... (blank = default)"
-              />
-              <button
-                className={styles.addBtn}
-                onClick={() => wallpaperInputRef.current?.click()}
-                disabled={imageUploading !== null}
-              >
-                <Upload size={14} /> {imageUploading === 'wallpaper' ? 'Uploading…' : 'Upload'}
-              </button>
-              <input
-                ref={wallpaperInputRef}
-                data-testid="character-wallpaper-upload"
-                type="file"
-                accept="image/*,video/*"
-                hidden
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) void handleUploadImage(file, 'wallpaper');
-                  e.target.value = '';
-                }}
-              />
-            </div>
-            <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
-              <select
-                className={styles.input}
-                value={wallpaperFit}
-                onChange={(e) => setWallpaperFit(e.target.value as 'cover' | 'contain')}
-                title="Wallpaper fit"
-              >
-                <option value="cover">Cover</option>
-                <option value="contain">Contain</option>
-              </select>
-              <select
-                className={styles.input}
-                value={wallpaperPosition}
-                onChange={(e) => setWallpaperPosition(e.target.value)}
-                title="Wallpaper position"
-              >
-                <option value="center">Center</option>
-                <option value="top">Top</option>
-                <option value="bottom">Bottom</option>
-                <option value="left">Left</option>
-                <option value="right">Right</option>
-              </select>
-            </div>
-            <label className={styles.checkboxRow} style={{ marginTop: 8 }}>
-              <input
-                type="checkbox"
-                checked={allowWallpaperAudio}
-                onChange={(e) => setAllowWallpaperAudio(e.target.checked)}
-                data-testid="allow-wallpaper-audio"
-              />
-              <span>Allowed to play background audio</span>
-            </label>
-            <label className={styles.checkboxRow} style={{ marginTop: 6 }}>
-              <input
-                type="checkbox"
-                checked={animatedBgEnabled}
-                onChange={(e) => setAnimatedBgEnabled(e.target.checked)}
-                data-testid="animated-bg-enabled"
-              />
-              <span>Use animated portrait clips as background wallpaper</span>
-            </label>
-          </div>
-
-          <div className={styles.field}>
-            <label className={styles.label}>Desktop Wallpaper (optional landscape override)</label>
-            <div className={styles.uploadRow}>
-              <input
-                className={styles.input}
-                value={desktopWallpaper}
-                onChange={(e) => setDesktopWallpaper(e.target.value)}
-                placeholder="Blank = use Scene Wallpaper above"
-                data-testid="character-desktop-wallpaper"
-              />
-              <button
-                className={styles.addBtn}
-                onClick={() => desktopWallpaperInputRef.current?.click()}
-                disabled={imageUploading !== null}
-              >
-                <Upload size={14} />{' '}
-                {imageUploading === 'desktop_wallpaper' ? 'Uploading…' : 'Upload'}
-              </button>
-              <input
-                ref={desktopWallpaperInputRef}
-                data-testid="character-desktop-wallpaper-upload"
-                type="file"
-                accept="image/*,video/*"
-                hidden
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) void handleUploadImage(file, 'desktop_wallpaper');
-                  e.target.value = '';
-                }}
-              />
-            </div>
-          </div>
-
-          <div className={styles.field}>
-            <label className={styles.label}>Mobile Wallpaper (optional portrait override)</label>
-            <div className={styles.uploadRow}>
-              <input
-                className={styles.input}
-                value={mobileWallpaper}
-                onChange={(e) => setMobileWallpaper(e.target.value)}
-                placeholder="Blank = use Scene Wallpaper above"
-                data-testid="character-mobile-wallpaper"
-              />
-              <button
-                className={styles.addBtn}
-                onClick={() => mobileWallpaperInputRef.current?.click()}
-                disabled={imageUploading !== null}
-              >
-                <Upload size={14} />{' '}
-                {imageUploading === 'mobile_wallpaper' ? 'Uploading…' : 'Upload'}
-              </button>
-              <input
-                ref={mobileWallpaperInputRef}
-                data-testid="character-mobile-wallpaper-upload"
-                type="file"
-                accept="image/*,video/*"
-                hidden
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) void handleUploadImage(file, 'mobile_wallpaper');
-                  e.target.value = '';
-                }}
-              />
-            </div>
-          </div>
-
-          <div className={styles.field}>
-            <label className={styles.label}>Interactive Live2D Model (Cubism 4)</label>
-            <select
-              className={styles.input}
-              value={live2dModelId}
-              onChange={(e) => setLive2dModelId(e.target.value)}
-              data-testid="character-live2d-select"
-            >
-              <option value="">None (use wallpaper / portrait)</option>
-              {live2dModels.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name} ({m.expressions.length} expr · {m.motions.length} motions)
-                </option>
-              ))}
-            </select>
-            {live2dModelId && (
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: '1fr 1fr 1fr',
-                  gap: 8,
-                  marginTop: 8,
-                }}
-              >
-                <label className={styles.label}>
-                  Scale ({live2dScale.toFixed(2)}x)
-                  <input
-                    type="range"
-                    min={0.5}
-                    max={2}
-                    step={0.05}
-                    value={live2dScale}
-                    onChange={(e) => setLive2dScale(Number(e.target.value))}
-                  />
-                </label>
-                <label className={styles.label}>
-                  Offset X ({live2dOffsetX}%)
-                  <input
-                    type="range"
-                    min={-40}
-                    max={40}
-                    step={1}
-                    value={live2dOffsetX}
-                    onChange={(e) => setLive2dOffsetX(Number(e.target.value))}
-                  />
-                </label>
-                <label className={styles.label}>
-                  Offset Y ({live2dOffsetY}%)
-                  <input
-                    type="range"
-                    min={-40}
-                    max={40}
-                    step={1}
-                    value={live2dOffsetY}
-                    onChange={(e) => setLive2dOffsetY(Number(e.target.value))}
-                  />
-                </label>
+              <div className={styles.field}>
+                <label className={styles.label}>Avatar Presentation</label>
+                <select
+                  className={styles.input}
+                  value={avatarMode}
+                  onChange={(e) => setAvatarMode(e.target.value as 'card' | 'animated')}
+                  data-testid="character-avatar-mode"
+                >
+                  <option value="card">Card only (no avatar animation)</option>
+                  <option value="animated">Animate with emotion clips</option>
+                </select>
               </div>
-            )}
-          </div>
 
-          <div className={styles.field}>
-            <label className={styles.label}>
-              Emotions & Expressions
-              <button className={styles.resetLink} onClick={handleResetEmotions}>
-                Reset to defaults
-              </button>
-            </label>
-            <div className={styles.emotionImageList}>
-              {emotions.map((e) => (
-                <div key={e} className={styles.emotionImageRow}>
-                  <div className={styles.emotionImageHeader}>
-                    <span className={styles.emotionTag}>
-                      {e}
-                      <button
-                        className={styles.emotionRemove}
-                        onClick={() => handleRemoveEmotion(e)}
-                      >
-                        <Trash2 size={10} />
-                      </button>
-                    </span>
-                    {emotionImages[e] &&
-                      (/\.(mp4|webm|mov|ogg)(\?|$)/i.test(emotionImages[e]) ? (
-                        <video
-                          src={emotionImages[e]}
-                          className={styles.emotionThumb}
-                          autoPlay
-                          loop
-                          muted
-                          playsInline
-                        />
-                      ) : (
-                        <img src={emotionImages[e]} alt={e} className={styles.emotionThumb} />
-                      ))}
-                  </div>
+              <div className={styles.field}>
+                <label className={styles.label}>Default Avatar (base image)</label>
+                <div className={styles.uploadRow}>
                   <input
                     className={styles.input}
-                    value={emotionImages[e] || ''}
-                    onChange={(ev) => updateEmotionImage(e, ev.target.value)}
-                    placeholder={`Image/Video URL for "${e}" (optional)`}
+                    value={imageUrl}
+                    onChange={(e) => setImageUrl(e.target.value)}
+                    placeholder="https://..."
+                  />
+                  <button
+                    className={styles.addBtn}
+                    onClick={() => avatarInputRef.current?.click()}
+                    disabled={imageUploading !== null}
+                  >
+                    <Upload size={14} /> {imageUploading === 'avatar' ? 'Uploading…' : 'Upload'}
+                  </button>
+                  <input
+                    ref={avatarInputRef}
+                    data-testid="character-avatar-upload"
+                    type="file"
+                    accept="image/*"
+                    hidden
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void handleUploadImage(file, 'avatar');
+                      e.target.value = '';
+                    }}
                   />
                 </div>
-              ))}
-            </div>
-            <div className={styles.emotionAdd}>
-              <input
-                className={styles.input}
-                value={newEmotion}
-                onChange={(e) => setNewEmotion(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleAddEmotion()}
-                placeholder="Add emotion..."
-              />
-              <button className={styles.addBtn} onClick={handleAddEmotion}>
-                <Plus size={14} />
-              </button>
-            </div>
-          </div>
+                <p className={styles.hint}>
+                  Upload saves the image on the host, or paste any image URL.
+                </p>
+                {imageUploadError && <p className={styles.uploadError}>{imageUploadError}</p>}
+              </div>
+
+              <div className={styles.field}>
+                <label className={styles.label}>Chat Theme</label>
+                <select
+                  className={styles.input}
+                  value={theme}
+                  onChange={(e) => {
+                    setTheme(e.target.value);
+                    if (e.target.value !== `custom-${character.id}`) setCustomPalette(null);
+                  }}
+                  data-testid="character-theme"
+                >
+                  {customPalette && (
+                    <option value={`custom-${character.id}`}>Generated from card</option>
+                  )}
+                  {getThemeList().map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  className={styles.resetLink}
+                  onClick={handleGeneratePalette}
+                  disabled={paletteBusy}
+                  data-testid="generate-palette"
+                >
+                  {paletteBusy ? 'Reading image…' : 'Generate from avatar'}
+                </button>
+                {paletteError && (
+                  <span style={{ color: 'var(--cc-danger, #f38ba8)', fontSize: 11 }}>
+                    {paletteError}
+                  </span>
+                )}
+              </div>
+
+              <div className={styles.field}>
+                <label className={styles.label}>Scene Wallpaper</label>
+                <div className={styles.uploadRow}>
+                  <input
+                    className={styles.input}
+                    value={wallpaper}
+                    onChange={(e) => setWallpaper(e.target.value)}
+                    placeholder="https://... (blank = default)"
+                  />
+                  <button
+                    className={styles.addBtn}
+                    onClick={() => wallpaperInputRef.current?.click()}
+                    disabled={imageUploading !== null}
+                  >
+                    <Upload size={14} /> {imageUploading === 'wallpaper' ? 'Uploading…' : 'Upload'}
+                  </button>
+                  <input
+                    ref={wallpaperInputRef}
+                    data-testid="character-wallpaper-upload"
+                    type="file"
+                    accept="image/*,video/*"
+                    hidden
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void handleUploadImage(file, 'wallpaper');
+                      e.target.value = '';
+                    }}
+                  />
+                </div>
+                <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
+                  <select
+                    className={styles.input}
+                    value={wallpaperFit}
+                    onChange={(e) => setWallpaperFit(e.target.value as 'cover' | 'contain')}
+                    title="Wallpaper fit"
+                  >
+                    <option value="cover">Cover</option>
+                    <option value="contain">Contain</option>
+                  </select>
+                  <select
+                    className={styles.input}
+                    value={wallpaperPosition}
+                    onChange={(e) => setWallpaperPosition(e.target.value)}
+                    title="Wallpaper position"
+                  >
+                    <option value="center">Center</option>
+                    <option value="top">Top</option>
+                    <option value="bottom">Bottom</option>
+                    <option value="left">Left</option>
+                    <option value="right">Right</option>
+                  </select>
+                </div>
+                <label className={styles.checkboxRow} style={{ marginTop: 8 }}>
+                  <input
+                    type="checkbox"
+                    checked={animatedBgEnabled}
+                    onChange={(e) => setAnimatedBgEnabled(e.target.checked)}
+                    data-testid="animated-bg-enabled"
+                  />
+                  <span>Use animated portrait clips as background wallpaper</span>
+                </label>
+              </div>
+
+              <div className={styles.field}>
+                <label className={styles.label}>
+                  Desktop Wallpaper (optional landscape override)
+                </label>
+                <div className={styles.uploadRow}>
+                  <input
+                    className={styles.input}
+                    value={desktopWallpaper}
+                    onChange={(e) => setDesktopWallpaper(e.target.value)}
+                    placeholder="Blank = use Scene Wallpaper above"
+                    data-testid="character-desktop-wallpaper"
+                  />
+                  <button
+                    className={styles.addBtn}
+                    onClick={() => desktopWallpaperInputRef.current?.click()}
+                    disabled={imageUploading !== null}
+                  >
+                    <Upload size={14} />{' '}
+                    {imageUploading === 'desktop_wallpaper' ? 'Uploading…' : 'Upload'}
+                  </button>
+                  <input
+                    ref={desktopWallpaperInputRef}
+                    data-testid="character-desktop-wallpaper-upload"
+                    type="file"
+                    accept="image/*,video/*"
+                    hidden
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void handleUploadImage(file, 'desktop_wallpaper');
+                      e.target.value = '';
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className={styles.field}>
+                <label className={styles.label}>
+                  Mobile Wallpaper (optional portrait override)
+                </label>
+                <div className={styles.uploadRow}>
+                  <input
+                    className={styles.input}
+                    value={mobileWallpaper}
+                    onChange={(e) => setMobileWallpaper(e.target.value)}
+                    placeholder="Blank = use Scene Wallpaper above"
+                    data-testid="character-mobile-wallpaper"
+                  />
+                  <button
+                    className={styles.addBtn}
+                    onClick={() => mobileWallpaperInputRef.current?.click()}
+                    disabled={imageUploading !== null}
+                  >
+                    <Upload size={14} />{' '}
+                    {imageUploading === 'mobile_wallpaper' ? 'Uploading…' : 'Upload'}
+                  </button>
+                  <input
+                    ref={mobileWallpaperInputRef}
+                    data-testid="character-mobile-wallpaper-upload"
+                    type="file"
+                    accept="image/*,video/*"
+                    hidden
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void handleUploadImage(file, 'mobile_wallpaper');
+                      e.target.value = '';
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className={styles.field}>
+                <label className={styles.label}>Interactive Live2D Model (Cubism 4)</label>
+                <select
+                  className={styles.input}
+                  value={live2dModelId}
+                  onChange={(e) => setLive2dModelId(e.target.value)}
+                  data-testid="character-live2d-select"
+                >
+                  <option value="">None (use wallpaper / portrait)</option>
+                  {live2dModels.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} ({m.expressions.length} expr · {m.motions.length} motions)
+                    </option>
+                  ))}
+                </select>
+                {live2dModelId && (
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: '1fr 1fr 1fr',
+                      gap: 8,
+                      marginTop: 8,
+                    }}
+                  >
+                    <label className={styles.label}>
+                      Scale ({live2dScale.toFixed(2)}x)
+                      <input
+                        type="range"
+                        min={0.5}
+                        max={2}
+                        step={0.05}
+                        value={live2dScale}
+                        onChange={(e) => setLive2dScale(Number(e.target.value))}
+                      />
+                    </label>
+                    <label className={styles.label}>
+                      Offset X ({live2dOffsetX}%)
+                      <input
+                        type="range"
+                        min={-40}
+                        max={40}
+                        step={1}
+                        value={live2dOffsetX}
+                        onChange={(e) => setLive2dOffsetX(Number(e.target.value))}
+                      />
+                    </label>
+                    <label className={styles.label}>
+                      Offset Y ({live2dOffsetY}%)
+                      <input
+                        type="range"
+                        min={-40}
+                        max={40}
+                        step={1}
+                        value={live2dOffsetY}
+                        onChange={(e) => setLive2dOffsetY(Number(e.target.value))}
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              <div className={styles.field}>
+                <label className={styles.label}>
+                  Emotions & Expressions
+                  <button className={styles.resetLink} onClick={handleResetEmotions}>
+                    Reset to defaults
+                  </button>
+                </label>
+                <div className={styles.emotionImageList}>
+                  {emotions.map((e) => (
+                    <div key={e} className={styles.emotionImageRow}>
+                      <div className={styles.emotionImageHeader}>
+                        <span className={styles.emotionTag}>
+                          {e}
+                          <button
+                            className={styles.emotionRemove}
+                            onClick={() => handleRemoveEmotion(e)}
+                          >
+                            <Trash2 size={10} />
+                          </button>
+                        </span>
+                        {emotionImages[e] &&
+                          (/\.(mp4|webm|mov|ogg)(\?|$)/i.test(emotionImages[e]) ? (
+                            <video
+                              src={emotionImages[e]}
+                              className={styles.emotionThumb}
+                              autoPlay
+                              loop
+                              muted
+                              playsInline
+                            />
+                          ) : (
+                            <img src={emotionImages[e]} alt={e} className={styles.emotionThumb} />
+                          ))}
+                      </div>
+                      <input
+                        className={styles.input}
+                        value={emotionImages[e] || ''}
+                        onChange={(ev) => updateEmotionImage(e, ev.target.value)}
+                        placeholder={`Image/Video URL for "${e}" (optional)`}
+                      />
+                    </div>
+                  ))}
+                </div>
+                <div className={styles.emotionAdd}>
+                  <input
+                    className={styles.input}
+                    value={newEmotion}
+                    onChange={(e) => setNewEmotion(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && handleAddEmotion()}
+                    placeholder="Add emotion..."
+                  />
+                  <button className={styles.addBtn} onClick={handleAddEmotion}>
+                    <Plus size={14} />
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
         </div>
 
         <div className={styles.panelFooter}>

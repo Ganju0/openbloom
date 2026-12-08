@@ -74,6 +74,7 @@ import {
 } from '@/lib/memoryManager';
 import { logger } from '@/lib/logger';
 import { getImageGenToolDefinitions, getVisionToolDefinitions } from '@/lib/imageGenTools';
+import { captureUiScreenshot } from '@/lib/uiScreenshot';
 import { getHtmlAppToolDefinitions } from '@/lib/htmlAppTools';
 import { getCanvasToolDefinitions, type CanvasPayload } from '@/lib/canvasTools';
 import { SANDBOX_BRIDGE } from '@/lib/sandboxBridge';
@@ -3157,6 +3158,25 @@ const ChatPanel: React.FC<{
           results.push({ tool_call_id: tc.id, content: executeListApps() });
           continue;
         }
+        if (name === 'capture_ui_screenshot') {
+          try {
+            const shot = await captureUiScreenshot();
+            results.push({
+              tool_call_id: tc.id,
+              content: JSON.stringify({
+                __visionImageUrl: shot.dataUrl,
+                label: `UI Screenshot (${shot.width}×${shot.height})`,
+                message: `success: captured live UI screenshot (${shot.width}×${shot.height}, ${shot.kb} KB) — inspect the attached image below.`,
+              }),
+            });
+          } catch (e) {
+            results.push({
+              tool_call_id: tc.id,
+              content: `error: screenshot capture failed: ${e instanceof Error ? e.message : String(e)}`,
+            });
+          }
+          continue;
+        }
         if (name === 'finish_target') {
           const targetIds = (params.target_ids as number[]) ?? [];
           if (mm) {
@@ -3475,17 +3495,30 @@ const ChatPanel: React.FC<{
     const mm = modManagerRef.current;
     const char = characterRef.current;
 
+    const isCharMode = char.role_mode === 'character';
+    const allowHtmlApps = char.allow_html_apps ?? !isCharMode;
+    const allowFileWrites = char.allow_file_writes ?? !isCharMode;
+    const allowUiScreenshot = char.allow_ui_screenshot ?? !isCharMode;
+    const allowImageGen = (char.allow_image_gen ?? true) && hasImageGen;
+
+    const fileTools = getFileToolDefinitions().filter(
+      (t) => allowFileWrites || t.function.name !== 'write_user_file',
+    );
+    const visionTools = getVisionToolDefinitions().filter(
+      (t) => allowUiScreenshot || t.function.name !== 'capture_ui_screenshot',
+    );
+
     const tools = [
       getRespondToUserToolDef(),
       getFinishTargetToolDef(),
       getListAppsToolDefinition(),
       getAppActionToolDefinition(),
-      ...getFileToolDefinitions(),
-      ...(character.memories_enabled !== false ? getMemoryToolDefinitions() : []),
-      ...(hasImageGen ? getImageGenToolDefinitions() : []),
-      ...getVisionToolDefinitions(),
-      ...(hasComfy ? getH3EditToolDefinitions() : []),
-      ...getHtmlAppToolDefinitions(),
+      ...fileTools,
+      ...(char.memories_enabled !== false ? getMemoryToolDefinitions() : []),
+      ...(allowImageGen ? getImageGenToolDefinitions() : []),
+      ...visionTools,
+      ...(hasComfy && allowImageGen ? getH3EditToolDefinitions() : []),
+      ...(allowHtmlApps ? getHtmlAppToolDefinitions() : []),
       ...getCanvasToolDefinitions(),
       ...getVideoToolDefinitions(),
     ];

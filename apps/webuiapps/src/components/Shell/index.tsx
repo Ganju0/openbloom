@@ -341,9 +341,27 @@ const Shell: React.FC = () => {
       return [];
     }
   });
+  const [draggingPinId, setDraggingPinId] = useState<number | null>(null);
   const togglePinApp = useCallback((appId: number) => {
     setPinnedAppIds((prev) => {
       const next = prev.includes(appId) ? prev.filter((id) => id !== appId) : [...prev, appId];
+      try {
+        localStorage.setItem('openroom-dock-pinned-apps', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+  const reorderPinnedApp = useCallback((fromId: number, toId: number) => {
+    if (fromId === toId) return;
+    setPinnedAppIds((prev) => {
+      const fromIdx = prev.indexOf(fromId);
+      const toIdx = prev.indexOf(toId);
+      if (fromIdx < 0 || toIdx < 0) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
       try {
         localStorage.setItem('openroom-dock-pinned-apps', JSON.stringify(next));
       } catch {
@@ -1782,7 +1800,27 @@ const Shell: React.FC = () => {
                   <button
                     key={`pinned-${pid}`}
                     type="button"
-                    className={styles.dockPinnedBtn}
+                    draggable
+                    onDragStart={(e) => {
+                      setDraggingPinId(pid);
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', String(pid));
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (draggingPinId !== null && draggingPinId !== pid) {
+                        reorderPinnedApp(draggingPinId, pid);
+                      }
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setDraggingPinId(null);
+                    }}
+                    onDragEnd={() => setDraggingPinId(null)}
+                    className={`${styles.dockPinnedBtn} ${
+                      draggingPinId === pid ? styles.dockPinnedDragging : ''
+                    }`}
                     style={{
                       background: `linear-gradient(180deg, ${app.color}28 0%, rgba(12, 14, 20, 0.72) 100%)`,
                       borderColor: `${app.color}55`,
@@ -1801,7 +1839,7 @@ const Shell: React.FC = () => {
                       e.preventDefault();
                       togglePinApp(pid);
                     }}
-                    title={`${app.displayName} (right-click to unpin)`}
+                    title={`${app.displayName} (drag to reorder, right-click to unpin)`}
                     data-testid={`dock-pinned-${pid}`}
                   >
                     <app.IconComp size={16} color={app.color} />
@@ -1991,62 +2029,125 @@ const Shell: React.FC = () => {
                     <X size={16} />
                   </button>
                 </div>
-                <div className={styles.recentsAppGrid} data-testid="recents-apps-grid">
-                  {desktopApps.map((app) => {
-                    const isPinned = pinnedAppIds.includes(app.appId);
-                    return (
-                      <div key={app.appId} className={styles.recentsAppItem}>
-                        <button
-                          type="button"
-                          className={styles.recentsAppIcon}
-                          data-testid={`recents-app-${app.appId}`}
-                          onClick={() => {
-                            setShowRecents(false);
-                            if (isMobile) setMobileChatCollapsed(true);
-                            if (app.appId === CANVAS_APP_ID) {
-                              window.dispatchEvent(new Event('openroom-open-canvas'));
-                            } else {
-                              openWindow(app.appId);
-                            }
-                            if (app.appId !== CHARACTERS_APP_ID) {
-                              reportUserOsAction('OPEN_APP', { app_id: String(app.appId) });
-                            }
-                          }}
-                        >
-                          <div
-                            className={styles.recentsAppCircle}
-                            style={{
-                              background: `linear-gradient(180deg, ${app.color}2a 0%, rgba(10, 12, 18, 0.78) 100%), rgba(10, 12, 18, 0.72)`,
-                              borderColor: `${app.color}55`,
-                            }}
-                          >
-                            <app.IconComp size={18} color={app.color} />
-                          </div>
-                          <span>{app.displayName}</span>
-                        </button>
-                        {!isMobile && (
-                          <button
-                            type="button"
-                            className={`${styles.recentsPinBtn} ${
-                              isPinned ? styles.recentsPinBtnActive : ''
-                            }`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              togglePinApp(app.appId);
-                            }}
-                            title={
-                              isPinned
-                                ? `Unpin ${app.displayName} from dock`
-                                : `Pin ${app.displayName} to dock`
-                            }
-                            data-testid={`pin-app-${app.appId}`}
-                          >
-                            <Pin size={10} />
-                          </button>
-                        )}
+                <div className={styles.recentsAppsScroll} data-testid="recents-apps-grid">
+                  {desktopApps.some((a) => a.appName === 'html') && (
+                    <div className={styles.recentsHtmlBlock} data-testid="recents-html-apps">
+                      <div className={styles.recentsSubLabel}>HTML Apps</div>
+                      <div className={styles.recentsAppGrid}>
+                        {desktopApps
+                          .filter((a) => a.appName === 'html')
+                          .map((app) => {
+                            const isPinned = pinnedAppIds.includes(app.appId);
+                            return (
+                              <div key={app.appId} className={styles.recentsAppItem}>
+                                <button
+                                  type="button"
+                                  className={styles.recentsAppIcon}
+                                  data-testid={`recents-app-${app.appId}`}
+                                  onClick={() => {
+                                    setShowRecents(false);
+                                    if (isMobile) setMobileChatCollapsed(true);
+                                    openWindow(app.appId);
+                                    reportUserOsAction('OPEN_APP', { app_id: String(app.appId) });
+                                  }}
+                                >
+                                  <div
+                                    className={styles.recentsAppCircle}
+                                    style={{
+                                      background: `linear-gradient(180deg, ${app.color}2a 0%, rgba(10, 12, 18, 0.78) 100%), rgba(10, 12, 18, 0.72)`,
+                                      borderColor: `${app.color}55`,
+                                    }}
+                                  >
+                                    <app.IconComp size={20} color={app.color} />
+                                  </div>
+                                  <span>{app.displayName}</span>
+                                </button>
+                                {!isMobile && (
+                                  <button
+                                    type="button"
+                                    className={`${styles.recentsPinBtn} ${
+                                      isPinned ? styles.recentsPinBtnActive : ''
+                                    }`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      togglePinApp(app.appId);
+                                    }}
+                                    title={
+                                      isPinned
+                                        ? `Unpin ${app.displayName} from dock`
+                                        : `Pin ${app.displayName} to dock`
+                                    }
+                                    data-testid={`pin-app-${app.appId}`}
+                                  >
+                                    <Pin size={10} />
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
                       </div>
-                    );
-                  })}
+                      <div className={styles.recentsHtmlDivider} />
+                    </div>
+                  )}
+                  <div className={styles.recentsAppGrid}>
+                    {desktopApps
+                      .filter((a) => a.appName !== 'html')
+                      .map((app) => {
+                        const isPinned = pinnedAppIds.includes(app.appId);
+                        return (
+                          <div key={app.appId} className={styles.recentsAppItem}>
+                            <button
+                              type="button"
+                              className={styles.recentsAppIcon}
+                              data-testid={`recents-app-${app.appId}`}
+                              onClick={() => {
+                                setShowRecents(false);
+                                if (isMobile) setMobileChatCollapsed(true);
+                                if (app.appId === CANVAS_APP_ID) {
+                                  window.dispatchEvent(new Event('openroom-open-canvas'));
+                                } else {
+                                  openWindow(app.appId);
+                                }
+                                if (app.appId !== CHARACTERS_APP_ID) {
+                                  reportUserOsAction('OPEN_APP', { app_id: String(app.appId) });
+                                }
+                              }}
+                            >
+                              <div
+                                className={styles.recentsAppCircle}
+                                style={{
+                                  background: `linear-gradient(180deg, ${app.color}2a 0%, rgba(10, 12, 18, 0.78) 100%), rgba(10, 12, 18, 0.72)`,
+                                  borderColor: `${app.color}55`,
+                                }}
+                              >
+                                <app.IconComp size={20} color={app.color} />
+                              </div>
+                              <span>{app.displayName}</span>
+                            </button>
+                            {!isMobile && (
+                              <button
+                                type="button"
+                                className={`${styles.recentsPinBtn} ${
+                                  isPinned ? styles.recentsPinBtnActive : ''
+                                }`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  togglePinApp(app.appId);
+                                }}
+                                title={
+                                  isPinned
+                                    ? `Unpin ${app.displayName} from dock`
+                                    : `Pin ${app.displayName} to dock`
+                                }
+                                data-testid={`pin-app-${app.appId}`}
+                              >
+                                <Pin size={10} />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                  </div>
                 </div>
               </div>
             )}
