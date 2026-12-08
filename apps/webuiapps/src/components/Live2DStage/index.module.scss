@@ -145,6 +145,44 @@
   font-weight: 700;
 }
 
+.posSliders {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.posRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.78);
+
+  span {
+    width: 48px;
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  input[type='range'] {
+    flex: 1;
+    accent-color: var(--cc-accent, #4da6ff);
+  }
+}
+
+.posActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+
+  button {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+}
+
 .resetBtn {
   display: inline-flex;
   align-items: center;

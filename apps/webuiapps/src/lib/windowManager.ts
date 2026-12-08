@@ -127,8 +127,12 @@ export function minimizeAllWindows(): void {
 export function moveWindow(appId: number, x: number, y: number): void {
   const win = windows.find((w) => w.appId === appId);
   if (win) {
-    win.x = x;
-    win.y = y;
+    const viewportW = typeof window === 'undefined' ? 1280 : window.innerWidth;
+    const viewportH = typeof window === 'undefined' ? 800 : window.innerHeight;
+    const maxX = Math.max(0, viewportW - Math.min(win.width, viewportW));
+    const maxY = Math.max(0, viewportH - Math.min(win.height, viewportH));
+    win.x = Math.max(0, Math.min(x, maxX));
+    win.y = Math.max(0, Math.min(y, maxY));
     win.tileZone = null;
     windows = [...windows];
     notify();

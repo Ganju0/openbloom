@@ -43,6 +43,7 @@ import {
   SkipForward,
   XSquare,
   Trash2,
+  Pin,
   Cpu,
   GitBranch,
   BookMarked,
@@ -331,7 +332,26 @@ const Shell: React.FC = () => {
   } | null>(null);
   const desktopNotifyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bottomBarRef = useRef<HTMLDivElement>(null);
-  const [dockShiftLeft, setDockShiftLeft] = useState(0);
+  const [pinnedAppIds, setPinnedAppIds] = useState<number[]>(() => {
+    try {
+      const raw = localStorage.getItem('openroom-dock-pinned-apps');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'number') : [];
+    } catch {
+      return [];
+    }
+  });
+  const togglePinApp = useCallback((appId: number) => {
+    setPinnedAppIds((prev) => {
+      const next = prev.includes(appId) ? prev.filter((id) => id !== appId) : [...prev, appId];
+      try {
+        localStorage.setItem('openroom-dock-pinned-apps', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
   const [dragZonesPreview, setDragZonesPreview] = useState<{
     zones: Array<{ x: number; y: number; width: number; height: number }>;
     hoverIndex: number | null;
@@ -985,9 +1005,12 @@ const Shell: React.FC = () => {
     return () => window.removeEventListener('resize', apply);
   }, [isMobile, tilingMode, getTilingBounds]);
 
-  // Drag-into-zone snapping when dragging an AppWindow while a tiling mode is active.
+  // Drag-into-zone snapping:
+  //  - In ALL modes: dragging to the top-left corner maximizes/full-screens the window.
+  //  - In tiling modes: visual zone indicators cover each tile, while the snap hit-box is
+  //    inset closer to each zone's center so windows don't snap accidentally near edges.
   useEffect(() => {
-    if (isMobile || tilingMode === 'floating') {
+    if (isMobile) {
       setDragZonesPreview(null);
       return undefined;
     }
@@ -1001,14 +1024,41 @@ const Shell: React.FC = () => {
         }>
       ).detail;
       if (!detail) return;
-      const zones = computeTilingZones(tilingMode, getTilingBounds());
-      const hitIdx = zones.findIndex(
-        (z) =>
-          detail.clientX >= z.x &&
-          detail.clientX <= z.x + z.width &&
-          detail.clientY >= z.y &&
-          detail.clientY <= z.y + z.height,
-      );
+      const bounds = getTilingBounds();
+      const topLeftHit = detail.clientX <= 56 && detail.clientY <= 56;
+      const fullRect = {
+        x: bounds.left,
+        y: bounds.top,
+        width: bounds.width,
+        height: bounds.height,
+      };
+
+      if (topLeftHit) {
+        if (detail.phase === 'move') {
+          setDragZonesPreview({ zones: [fullRect], hoverIndex: 0 });
+        } else {
+          setDragZonesPreview(null);
+          setWindowRect(detail.appId, fullRect, tilingMode === 'full' ? 0 : null);
+        }
+        return;
+      }
+
+      if (tilingMode === 'floating') {
+        setDragZonesPreview(null);
+        return;
+      }
+
+      const zones = computeTilingZones(tilingMode, bounds);
+      const hitIdx = zones.findIndex((z) => {
+        const insetX = Math.min(z.width * 0.22, Math.max(0, (z.width - 64) / 2));
+        const insetY = Math.min(z.height * 0.22, Math.max(0, (z.height - 64) / 2));
+        return (
+          detail.clientX >= z.x + insetX &&
+          detail.clientX <= z.x + z.width - insetX &&
+          detail.clientY >= z.y + insetY &&
+          detail.clientY <= z.y + z.height - insetY
+        );
+      });
       if (detail.phase === 'move') {
         setDragZonesPreview({ zones, hoverIndex: hitIdx >= 0 ? hitIdx : null });
       } else {
@@ -1021,41 +1071,6 @@ const Shell: React.FC = () => {
     window.addEventListener('openroom-window-drag', onDrag);
     return () => window.removeEventListener('openroom-window-drag', onDrag);
   }, [isMobile, tilingMode, getTilingBounds]);
-
-  // Keep desktop dock centered unless the open right-docked chat panel would actually overlap it.
-  useEffect(() => {
-    if (isMobile) {
-      setDockShiftLeft(0);
-      return undefined;
-    }
-    const updateShift = () => {
-      const bar = bottomBarRef.current;
-      if (!bar || !chatOpen || !desktopChatLayout.docked) {
-        setDockShiftLeft(0);
-        return;
-      }
-      const barW = bar.getBoundingClientRect().width;
-      const centeredRight = window.innerWidth / 2 + barW / 2;
-      const chatLeft = window.innerWidth - desktopChatLayout.width - 28;
-      const overlap = centeredRight - chatLeft;
-      setDockShiftLeft(overlap > 0 ? Math.ceil(overlap) : 0);
-    };
-    updateShift();
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateShift) : null;
-    if (bottomBarRef.current && ro) ro.observe(bottomBarRef.current);
-    window.addEventListener('resize', updateShift);
-    return () => {
-      ro?.disconnect();
-      window.removeEventListener('resize', updateShift);
-    };
-  }, [
-    isMobile,
-    chatOpen,
-    desktopChatLayout.docked,
-    desktopChatLayout.width,
-    desktopNotify,
-    chatActivity.generating,
-  ]);
 
   // Listen for OS events (e.g. wallpaper changes from agent or repeatable actions)
   useEffect(() => {
@@ -1756,13 +1771,48 @@ const Shell: React.FC = () => {
       />
 
       {!isMobile && (
-        <div
-          ref={bottomBarRef}
-          className={styles.bottomBar}
-          style={{
-            transform: `translateX(calc(-50% - ${dockShiftLeft}px))`,
-          }}
-        >
+        <div ref={bottomBarRef} className={styles.bottomBar}>
+          {pinnedAppIds.length > 0 && (
+            <>
+              {pinnedAppIds.map((pid) => {
+                const app = desktopApps.find((a) => a.appId === pid);
+                if (!app) return null;
+                const isOpen = windows.some((w) => w.appId === pid && !w.minimized);
+                return (
+                  <button
+                    key={`pinned-${pid}`}
+                    type="button"
+                    className={styles.dockPinnedBtn}
+                    style={{
+                      background: `linear-gradient(180deg, ${app.color}28 0%, rgba(12, 14, 20, 0.72) 100%)`,
+                      borderColor: `${app.color}55`,
+                    }}
+                    onClick={() => {
+                      if (app.appId === CANVAS_APP_ID) {
+                        window.dispatchEvent(new Event('openroom-open-canvas'));
+                      } else {
+                        openWindow(app.appId);
+                      }
+                      if (app.appId !== CHARACTERS_APP_ID) {
+                        reportUserOsAction('OPEN_APP', { app_id: String(app.appId) });
+                      }
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      togglePinApp(pid);
+                    }}
+                    title={`${app.displayName} (right-click to unpin)`}
+                    data-testid={`dock-pinned-${pid}`}
+                  >
+                    <app.IconComp size={16} color={app.color} />
+                    {isOpen && <span className={styles.dockPinnedDot} />}
+                  </button>
+                );
+              })}
+              <span className={styles.dockDivider} aria-hidden="true" />
+            </>
+          )}
+
           <button
             className={`${styles.barBtn} ${styles.stopBarBtn}`}
             onClick={() => window.dispatchEvent(new Event('openroom-hard-stop'))}
@@ -1932,8 +1982,8 @@ const Shell: React.FC = () => {
             onClick={(e) => e.stopPropagation()}
             data-testid="recents-panel"
           >
-            {/* Condensed scrollable App Menu at the top ONLY when home/desktop apps are hidden */}
-            {!showDesktopIcons && (
+            {/* Condensed scrollable App Menu: always on desktop (for launching & pinning), and on mobile when icons are hidden */}
+            {(!showDesktopIcons || !isMobile) && (
               <div className={styles.recentsSection}>
                 <div className={styles.recentsHeader}>
                   <span>Apps</span>
@@ -1942,37 +1992,61 @@ const Shell: React.FC = () => {
                   </button>
                 </div>
                 <div className={styles.recentsAppGrid} data-testid="recents-apps-grid">
-                  {desktopApps.map((app) => (
-                    <button
-                      key={app.appId}
-                      type="button"
-                      className={styles.recentsAppIcon}
-                      data-testid={`recents-app-${app.appId}`}
-                      onClick={() => {
-                        setShowRecents(false);
-                        if (isMobile) setMobileChatCollapsed(true);
-                        if (app.appId === CANVAS_APP_ID) {
-                          window.dispatchEvent(new Event('openroom-open-canvas'));
-                        } else {
-                          openWindow(app.appId);
-                        }
-                        if (app.appId !== CHARACTERS_APP_ID) {
-                          reportUserOsAction('OPEN_APP', { app_id: String(app.appId) });
-                        }
-                      }}
-                    >
-                      <div
-                        className={styles.recentsAppCircle}
-                        style={{
-                          background: `linear-gradient(180deg, ${app.color}2a 0%, rgba(10, 12, 18, 0.78) 100%), rgba(10, 12, 18, 0.72)`,
-                          borderColor: `${app.color}55`,
-                        }}
-                      >
-                        <app.IconComp size={18} color={app.color} />
+                  {desktopApps.map((app) => {
+                    const isPinned = pinnedAppIds.includes(app.appId);
+                    return (
+                      <div key={app.appId} className={styles.recentsAppItem}>
+                        <button
+                          type="button"
+                          className={styles.recentsAppIcon}
+                          data-testid={`recents-app-${app.appId}`}
+                          onClick={() => {
+                            setShowRecents(false);
+                            if (isMobile) setMobileChatCollapsed(true);
+                            if (app.appId === CANVAS_APP_ID) {
+                              window.dispatchEvent(new Event('openroom-open-canvas'));
+                            } else {
+                              openWindow(app.appId);
+                            }
+                            if (app.appId !== CHARACTERS_APP_ID) {
+                              reportUserOsAction('OPEN_APP', { app_id: String(app.appId) });
+                            }
+                          }}
+                        >
+                          <div
+                            className={styles.recentsAppCircle}
+                            style={{
+                              background: `linear-gradient(180deg, ${app.color}2a 0%, rgba(10, 12, 18, 0.78) 100%), rgba(10, 12, 18, 0.72)`,
+                              borderColor: `${app.color}55`,
+                            }}
+                          >
+                            <app.IconComp size={18} color={app.color} />
+                          </div>
+                          <span>{app.displayName}</span>
+                        </button>
+                        {!isMobile && (
+                          <button
+                            type="button"
+                            className={`${styles.recentsPinBtn} ${
+                              isPinned ? styles.recentsPinBtnActive : ''
+                            }`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              togglePinApp(app.appId);
+                            }}
+                            title={
+                              isPinned
+                                ? `Unpin ${app.displayName} from dock`
+                                : `Pin ${app.displayName} to dock`
+                            }
+                            data-testid={`pin-app-${app.appId}`}
+                          >
+                            <Pin size={10} />
+                          </button>
+                        )}
                       </div>
-                      <span>{app.displayName}</span>
-                    </button>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}

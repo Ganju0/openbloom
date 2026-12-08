@@ -207,12 +207,14 @@ export function listAlbumImagesServer({ user, sessionPath, limit = 30 }) {
   const sessionRoot = safeSession ? join(baseSessionsDir, safeSession) : baseSessionsDir;
 
   const byId = new Map();
-  const dirs = [
+  const jsonDirs = [
+    join(sessionRoot, 'apps', 'imagestudio', 'data', 'images'),
+    join(sessionRoot, 'apps', 'album', 'data', 'images'),
     join(sessionRoot, 'apps', 'imagestudio', 'images'),
     join(sessionRoot, 'apps', 'album', 'images'),
   ];
 
-  for (const dir of dirs) {
+  for (const dir of jsonDirs) {
     if (!existsSync(dir)) continue;
     let files = [];
     try {
@@ -236,6 +238,36 @@ export function listAlbumImagesServer({ user, sessionPath, limit = 30 }) {
       } catch {
         // skip unreadable entry
       }
+    }
+  }
+
+  // Also include any raw image files in generated-images/ or imagestudio/data/images/ not already indexed
+  const mediaDirs = [
+    { dir: join(sessionRoot, 'apps', 'generated-images'), relPrefix: 'apps/generated-images' },
+    {
+      dir: join(sessionRoot, 'apps', 'imagestudio', 'data', 'images'),
+      relPrefix: 'apps/imagestudio/data/images',
+    },
+  ];
+  for (const { dir, relPrefix } of mediaDirs) {
+    if (!existsSync(dir)) continue;
+    let files = [];
+    try {
+      files = readdirSync(dir).filter((f) => /\.(png|jpe?g|webp|gif)$/i.test(f));
+    } catch {
+      continue;
+    }
+    for (const file of files) {
+      const id = file.replace(/\.[^.]+$/, '');
+      if (byId.has(id)) continue;
+      const relPath = safeSession ? `${safeSession}/${relPrefix}/${file}` : `${relPrefix}/${file}`;
+      const src = `/api/session-data?path=${encodeURIComponent(relPath)}`;
+      byId.set(id, {
+        id,
+        src,
+        prompt: '',
+        createdAt: 0,
+      });
     }
   }
 

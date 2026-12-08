@@ -913,6 +913,11 @@
   border-radius: 18px;
   box-shadow: 0 18px 46px rgba(0, 0, 0, 0.55);
   overflow: hidden;
+
+  @media (min-width: 769px) {
+    max-width: 520px;
+    max-height: 78vh;
+  }
 }
 
 .recentsPanelGlass {
@@ -933,6 +938,59 @@
   padding: 4px 10px 12px;
   max-height: 205px;
   overflow-y: auto;
+
+  @media (min-width: 769px) {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 12px 10px;
+    padding: 8px 14px 14px;
+    max-height: 380px;
+  }
+}
+
+.recentsAppItem {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.recentsPinBtn {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.14);
+  background: rgba(14, 16, 22, 0.82);
+  color: rgba(var(--cc-text-rgb, 255, 255, 255), 0.65);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 0.15s ease,
+    background 0.15s ease,
+    color 0.15s ease;
+
+  &:hover {
+    background: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.22);
+    color: var(--cc-accent, #faea5f);
+    border-color: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.5);
+  }
+}
+
+.recentsAppItem:hover .recentsPinBtn,
+.recentsPinBtnActive {
+  opacity: 1;
+}
+
+.recentsPinBtnActive {
+  background: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.22);
+  color: var(--cc-accent, #faea5f);
+  border-color: rgba(var(--cc-accent-rgb, 250, 234, 95), 0.45);
 }
 
 .recentsAppIcon {
@@ -1251,6 +1309,38 @@
   height: 22px;
   background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.14);
   flex-shrink: 0;
+}
+
+.dockPinnedBtn {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid rgba(var(--cc-text-rgb, 255, 255, 255), 0.14);
+  background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.06);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    transform 0.14s ease,
+    background 0.14s ease;
+
+  &:hover {
+    transform: translateY(-2px);
+    background: rgba(var(--cc-text-rgb, 255, 255, 255), 0.14);
+  }
+}
+
+.dockPinnedDot {
+  position: absolute;
+  bottom: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--cc-accent, #faea5f);
 }
 
 .dockStatusPill {

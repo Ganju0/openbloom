@@ -708,22 +708,56 @@ const ChatPanel: React.FC<{
     });
   }, [canvasDimensions, isMobile]);
 
+  const persistCanvasOpenState = useCallback((charId: string, payload: CanvasPayload | null) => {
+    try {
+      const key = `openroom-canvas-open:${charId}`;
+      if (payload) {
+        sessionStorage.setItem(key, JSON.stringify(payload));
+      } else {
+        sessionStorage.removeItem(key);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const closeCanvas = useCallback(() => {
+    setCanvasOpen(false);
+    persistCanvasOpenState(characterRef.current.id, null);
+  }, [persistCanvasOpenState]);
+
   const openCanvas = useCallback(
     (payload: CanvasPayload) => {
       setCanvas(payload);
       setShowCanvasHistory(false);
       centerCanvas();
       setCanvasOpen(true);
+      persistCanvasOpenState(characterRef.current.id, payload);
     },
-    [centerCanvas],
+    [centerCanvas, persistCanvasOpenState],
   );
 
   useEffect(() => {
-    setCanvasHistory(getCanvasEntries(character.id));
+    const entries = getCanvasEntries(character.id);
+    setCanvasHistory(entries);
+    setShowCanvasHistory(false);
+    try {
+      const saved = sessionStorage.getItem(`openroom-canvas-open:${character.id}`);
+      if (saved) {
+        const parsed = JSON.parse(saved) as CanvasPayload;
+        if (parsed && typeof parsed.html === 'string') {
+          setCanvas(parsed);
+          centerCanvas();
+          setCanvasOpen(true);
+          return;
+        }
+      }
+    } catch {
+      // ignore
+    }
     setCanvasOpen(false);
     setCanvas(null);
-    setShowCanvasHistory(false);
-  }, [character.id]);
+  }, [character.id, centerCanvas]);
 
   const selectCanvasEntry = useCallback(
     (entry: CanvasEntry) => {
@@ -739,6 +773,7 @@ const ChatPanel: React.FC<{
         if (!canvas) setCanvas(latest);
         centerCanvas();
         setCanvasOpen(true);
+        persistCanvasOpenState(characterRef.current.id, latest);
         return;
       }
       openCanvas({
@@ -756,10 +791,13 @@ const ChatPanel: React.FC<{
       setCanvasHistory(entries);
       if (canvas?.id === id) {
         const next = entries[0];
-        if (next) setCanvas(next);
-        else {
+        if (next) {
+          setCanvas(next);
+          persistCanvasOpenState(characterRef.current.id, next);
+        } else {
           setCanvas(null);
           setCanvasOpen(false);
+          persistCanvasOpenState(characterRef.current.id, null);
         }
       }
     },
@@ -1116,8 +1154,6 @@ const ChatPanel: React.FC<{
       void generateOpeningReplies(lines[0], token);
     }
     setSwipeState(lines.length > 1 ? { historyIndex: 0, index: 0, contents: lines } : null);
-    setCanvas(null);
-    setCanvasOpen(false);
     setCurrentEmotion(undefined);
   }, [modCollection, character, generateOpeningReplies]);
 
@@ -1144,8 +1180,6 @@ const ChatPanel: React.FC<{
     setOpenChatTabIds([]);
     setShowDesktopChatsSidebar(false);
     setSwipeState(null);
-    setCanvas(null);
-    setCanvasOpen(false);
     pendingCanvasRef.current = null;
     seedTokenRef.current++;
     (async () => {
@@ -3374,7 +3408,10 @@ const ChatPanel: React.FC<{
       });
       void loadCharacterCollection()
         .then((latestCol) => {
-          if (latestCol) setCharCollection(latestCol);
+          if (!latestCol) return;
+          setCharCollection((prev) =>
+            JSON.stringify(prev) === JSON.stringify(latestCol) ? prev : latestCol,
+          );
         })
         .catch(() => {});
 
@@ -3827,7 +3864,7 @@ ${postHistory}`,
           </button>
           <button
             className={styles.canvasClose}
-            onClick={() => setCanvasOpen(false)}
+            onClick={closeCanvas}
             title="Close canvas"
             data-testid="canvas-close"
           >

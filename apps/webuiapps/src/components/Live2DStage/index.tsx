@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Sparkles, X, RefreshCw, Eye, EyeOff } from 'lucide-react';
+import { Sparkles, X, RefreshCw, Eye, EyeOff, Move } from 'lucide-react';
 import {
   ensureLive2DRuntime,
   fetchLive2DModels,
@@ -64,6 +64,58 @@ const Live2DStage: React.FC<Live2DStageProps> = ({
       return false;
     }
   });
+  const offsetStorageKey = `openroom-live2d-offset:${modelId || 'default'}`;
+  const [userOffset, setUserOffset] = useState<{ x: number; y: number }>(() => {
+    try {
+      const raw = localStorage.getItem(`openroom-live2d-offset:${modelId || 'default'}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { x?: number; y?: number };
+        return {
+          x: Number.isFinite(parsed.x) ? Math.max(-45, Math.min(45, Number(parsed.x))) : 0,
+          y: Number.isFinite(parsed.y) ? Math.max(-45, Math.min(45, Number(parsed.y))) : 0,
+        };
+      }
+    } catch {
+      // ignore
+    }
+    return { x: 0, y: 0 };
+  });
+  const userOffsetRef = useRef(userOffset);
+  userOffsetRef.current = userOffset;
+  const [moveMode, setMoveMode] = useState(false);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(offsetStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { x?: number; y?: number };
+        setUserOffset({
+          x: Number.isFinite(parsed.x) ? Math.max(-45, Math.min(45, Number(parsed.x))) : 0,
+          y: Number.isFinite(parsed.y) ? Math.max(-45, Math.min(45, Number(parsed.y))) : 0,
+        });
+      } else {
+        setUserOffset({ x: 0, y: 0 });
+      }
+    } catch {
+      setUserOffset({ x: 0, y: 0 });
+    }
+  }, [offsetStorageKey]);
+
+  const updateUserOffset = useCallback(
+    (next: { x: number; y: number }) => {
+      const clamped = {
+        x: Math.round(Math.max(-45, Math.min(45, next.x)) * 10) / 10,
+        y: Math.round(Math.max(-45, Math.min(45, next.y)) * 10) / 10,
+      };
+      setUserOffset(clamped);
+      try {
+        localStorage.setItem(offsetStorageKey, JSON.stringify(clamped));
+      } catch {
+        // ignore
+      }
+    },
+    [offsetStorageKey],
+  );
   const toggleCharacterHidden = useCallback(() => {
     setCharacterHidden((prev) => {
       const next = !prev;
@@ -117,9 +169,9 @@ const Live2DStage: React.FC<Live2DStageProps> = ({
     // - Mobile immersion: centered hero stage!
     const baseX = isMobile ? w * 0.5 : chatOpen ? w * 0.5 : w * 0.52;
     const baseY = isMobile ? (immersion ? h * 0.44 : h * 0.32) : h * 0.54;
-    model.x = baseX + (offsetX / 100) * w;
-    model.y = baseY + (offsetY / 100) * h;
-  }, [scale, offsetX, offsetY, isMobile, immersion, chatOpen]);
+    model.x = baseX + ((offsetX + userOffset.x) / 100) * w;
+    model.y = baseY + ((offsetY + userOffset.y) / 100) * h;
+  }, [scale, offsetX, offsetY, userOffset.x, userOffset.y, isMobile, immersion, chatOpen]);
 
   const clearExpressions = useCallback(() => {
     const model = modelRef.current;
@@ -294,18 +346,42 @@ const Live2DStage: React.FC<Live2DStageProps> = ({
     return () => window.removeEventListener('resize', onResize);
   }, [layoutModel]);
 
-  // Global cursor / touch gaze tracking + direct tap/pet hit-area detection
+  // Global cursor / touch gaze tracking + direct tap/pet OR drag-to-move on the Live2D model
   useEffect(() => {
+    let dragState: {
+      startX: number;
+      startY: number;
+      originOffsetX: number;
+      originOffsetY: number;
+      moved: boolean;
+      relY: number;
+    } | null = null;
+
     const onPointerMove = (e: PointerEvent) => {
       gazeTargetRef.current = { x: e.clientX, y: e.clientY };
+      if (!dragState) return;
+      const dx = e.clientX - dragState.startX;
+      const dy = e.clientY - dragState.startY;
+      if (!dragState.moved && Math.hypot(dx, dy) >= 6) {
+        dragState.moved = true;
+      }
+      if (dragState.moved) {
+        const w = Math.max(1, window.innerWidth);
+        const h = Math.max(1, window.innerHeight);
+        updateUserOffset({
+          x: dragState.originOffsetX + (dx / w) * 100,
+          y: dragState.originOffsetY + (dy / h) * 100,
+        });
+      }
     };
     const onPointerDown = (e: PointerEvent) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
       const target = e.target as HTMLElement | null;
       // Ignore clicks on buttons, inputs, app windows, chat panel, or modals
       if (
         target &&
         target.closest(
-          'button, input, textarea, select, a, [data-testid="chat-panel"], [data-chat-modal="true"], [data-testid="mobile-nav"]',
+          'button, input, textarea, select, a, [data-testid="chat-panel"], [data-chat-modal="true"], [data-testid="mobile-nav"], [data-testid="live2d-controls-popover"]',
         )
       ) {
         gazeTargetRef.current = { x: e.clientX, y: e.clientY };
@@ -313,15 +389,32 @@ const Live2DStage: React.FC<Live2DStageProps> = ({
       }
       const model = modelRef.current;
       const info = modelInfoRef.current;
-      if (!model || !info) return;
+      if (!model || !info || characterHidden) return;
       const bounds = model.getBounds?.();
       if (!bounds) return;
       const hitX = e.clientX >= bounds.x && e.clientX <= bounds.x + bounds.width;
       const hitY = e.clientY >= bounds.y && e.clientY <= bounds.y + bounds.height;
-      if (!hitX || !hitY) return;
+      if (!moveMode && (!hitX || !hitY)) return;
 
       const relY = (e.clientY - bounds.y) / Math.max(1, bounds.height);
-      if (relY < 0.42) {
+      dragState = {
+        startX: e.clientX,
+        startY: e.clientY,
+        originOffsetX: userOffsetRef.current.x,
+        originOffsetY: userOffsetRef.current.y,
+        moved: false,
+        relY,
+      };
+    };
+    const onPointerUp = (e: PointerEvent) => {
+      if (!dragState) return;
+      const finished = dragState;
+      dragState = null;
+      if (finished.moved || moveMode) return;
+
+      const info = modelInfoRef.current;
+      if (!info) return;
+      if (finished.relY < 0.42) {
         // Headpat!
         const exp = pickExpressionForMood('pet', info.expressions);
         const mot = pickReactionMotion('head', info.motions);
@@ -339,11 +432,13 @@ const Live2DStage: React.FC<Live2DStageProps> = ({
     };
     window.addEventListener('pointermove', onPointerMove, { passive: true });
     window.addEventListener('pointerdown', onPointerDown, { passive: true });
+    window.addEventListener('pointerup', onPointerUp, { passive: true });
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointerup', onPointerUp);
     };
-  }, [triggerExpression, triggerMotion, showReaction]);
+  }, [triggerExpression, triggerMotion, showReaction, updateUserOffset, characterHidden, moveMode]);
 
   // React to character emotion updates from chat
   useEffect(() => {
@@ -511,6 +606,59 @@ const Live2DStage: React.FC<Live2DStageProps> = ({
                 </div>
               </div>
             )}
+            <div className={styles.section}>
+              <div className={styles.sectionLabel}>Position (drag character or slide)</div>
+              <div className={styles.posSliders}>
+                <label className={styles.posRow}>
+                  <span>X {Math.round(userOffset.x)}%</span>
+                  <input
+                    type="range"
+                    min={-45}
+                    max={45}
+                    step={1}
+                    value={userOffset.x}
+                    onChange={(e) =>
+                      updateUserOffset({ x: Number(e.target.value), y: userOffset.y })
+                    }
+                    data-testid="live2d-offset-x"
+                  />
+                </label>
+                <label className={styles.posRow}>
+                  <span>Y {Math.round(userOffset.y)}%</span>
+                  <input
+                    type="range"
+                    min={-45}
+                    max={45}
+                    step={1}
+                    value={userOffset.y}
+                    onChange={(e) =>
+                      updateUserOffset({ x: userOffset.x, y: Number(e.target.value) })
+                    }
+                    data-testid="live2d-offset-y"
+                  />
+                </label>
+              </div>
+              <div className={styles.posActions}>
+                <button
+                  type="button"
+                  className={`${styles.chip} ${moveMode ? styles.chipActive : ''}`}
+                  onClick={() => setMoveMode((v) => !v)}
+                  data-testid="live2d-move-mode"
+                >
+                  <Move size={11} /> {moveMode ? 'Dragging Anywhere' : 'Drag Anywhere'}
+                </button>
+                {(userOffset.x !== 0 || userOffset.y !== 0) && (
+                  <button
+                    type="button"
+                    className={styles.chip}
+                    onClick={() => updateUserOffset({ x: 0, y: 0 })}
+                    data-testid="live2d-reset-pos"
+                  >
+                    Center
+                  </button>
+                )}
+              </div>
+            </div>
             <button
               type="button"
               className={styles.resetBtn}
