@@ -44,4 +44,4 @@ USER node
 
 EXPOSE 3000
 
-CMD ["pnpm", "--filter", "@openroom/webuiapps", "preview"]
+CMD ["node", "apps/webuiapps/server.mjs"]

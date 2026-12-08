@@ -21,7 +21,7 @@ if [ ! -f "$RUNTIME/apps/webuiapps/dist/index.html" ] || [ "$(cat "$RUNTIME/.bui
 fi
 
 cd "$RUNTIME/apps/webuiapps"
-"$HERE/usr/bin/node" ../../node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port "$PORT" &
+"$HERE/usr/bin/node" server.mjs --host 127.0.0.1 --port "$PORT" &
 PID=$!
 trap 'kill "$PID" 2>/dev/null || true' EXIT INT TERM
 

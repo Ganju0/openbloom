@@ -47,4 +47,4 @@ fi
 
 echo "[start] OpenBloom : http://localhost:${PORT} (data ${OPENROOM_DATA_DIR:-~/.openroom})"
 cd "$REPO"
-exec pnpm --filter @openroom/webuiapps preview
+exec pnpm --filter @openroom/webuiapps start

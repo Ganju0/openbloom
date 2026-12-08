@@ -10,7 +10,8 @@
     "build:test": "NODE_ENV=test vite build",
     "build": "NODE_ENV=production vite build",
     "build:analyze": "NODE_ENV=production ANALYZE=analyze vite build",
-    "preview": "NODE_ENV=production vite preview --host 0.0.0.0 --port 3000",
+    "start": "NODE_ENV=production node server.mjs",
+    "preview": "NODE_ENV=production node server.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage"
