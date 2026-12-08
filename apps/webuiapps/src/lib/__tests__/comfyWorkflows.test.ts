@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyParamsToWorkflow,
+  convertUiGraphToApiWorkflow,
   extractComfyWorkflowFromPng,
   inspectComfyWorkflow,
   isComfyApiWorkflow,
   type ComfyApiWorkflow,
+  type ComfyObjectInfoMap,
+  type ComfyUiWorkflow,
 } from '../comfyWorkflows';
 
 function buildMinimalPngWithTextChunk(keyword: string, text: string): ArrayBuffer {
@@ -88,5 +91,60 @@ describe('comfyWorkflows', () => {
     expect(patched['3'].inputs.steps).toBe(12);
     expect(patched['3'].inputs.cfg).toBe(4.5);
     expect(patched['3'].inputs.seed).toBe(999);
+  });
+
+  it('converts a ComfyUI UI-format graph to API format using /object_info', () => {
+    const uiGraph: ComfyUiWorkflow = {
+      nodes: [
+        {
+          id: 1,
+          type: 'EmptyLatentImage',
+          widgets_values: [1280, 720, 1],
+          inputs: [],
+        },
+        {
+          id: 2,
+          type: 'KSampler',
+          widgets_values: [12345, 'randomize', 8, 1.0, 'euler', 'simple', 1.0],
+          inputs: [{ name: 'latent_image', link: 10 }],
+        },
+        {
+          id: 99,
+          type: 'Note',
+          widgets_values: ['ignore me'],
+        },
+      ],
+      links: [[10, 1, 0, 2, 0, 'LATENT']],
+    };
+    const objInfo: ComfyObjectInfoMap = {
+      EmptyLatentImage: {
+        input: { required: { width: ['INT'], height: ['INT'], batch_size: ['INT'] } },
+      },
+      KSampler: {
+        input: {
+          required: {
+            seed: ['INT'],
+            steps: ['INT'],
+            cfg: ['FLOAT'],
+            sampler_name: [['euler', 'dpmpp']],
+            scheduler: [['simple', 'normal']],
+            latent_image: ['LATENT'],
+            denoise: ['FLOAT'],
+          },
+        },
+      },
+    };
+    const api = convertUiGraphToApiWorkflow(uiGraph, objInfo);
+    expect(api['99']).toBeUndefined();
+    expect(api['1'].inputs).toEqual({ width: 1280, height: 720, batch_size: 1 });
+    expect(api['2'].inputs).toEqual({
+      seed: 12345,
+      steps: 8,
+      cfg: 1.0,
+      sampler_name: 'euler',
+      scheduler: 'simple',
+      latent_image: ['1', 0],
+      denoise: 1.0,
+    });
   });
 });

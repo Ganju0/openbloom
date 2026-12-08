@@ -14,12 +14,15 @@ import {
 } from '@/lib/imageGenClient';
 import {
   applyParamsToWorkflow,
+  convertUiGraphToApiWorkflow,
   deleteWorkflowPreset,
   extractComfyWorkflowFromPng,
+  fetchComfyObjectInfo,
   fetchComfyServerWorkflow,
   fetchComfyServerWorkflows,
   inspectComfyWorkflow,
   isComfyApiWorkflow,
+  isComfyUiWorkflow,
   loadSavedWorkflows,
   runComfyApiWorkflow,
   saveWorkflowPreset,
@@ -343,10 +346,31 @@ const ImageStudio: React.FC = () => {
   );
 
   const importWorkflowObject = useCallback(
-    (name: string, obj: unknown, source: SavedComfyWorkflow['source']) => {
-      if (!isComfyApiWorkflow(obj)) {
+    async (name: string, obj: unknown, source: SavedComfyWorkflow['source']) => {
+      let apiWf: ComfyApiWorkflow | null = null;
+      if (isComfyApiWorkflow(obj)) {
+        apiWf = obj;
+      } else if (isComfyUiWorkflow(obj)) {
+        const baseUrl = imageCfg?.baseUrl || 'http://127.0.0.1:8188';
+        setStatus(`Converting UI workflow "${name}" via ComfyUI /object_info…`);
+        try {
+          const objInfo = await fetchComfyObjectInfo(baseUrl);
+          const converted = convertUiGraphToApiWorkflow(obj, objInfo);
+          if (isComfyApiWorkflow(converted)) {
+            apiWf = converted;
+          }
+        } catch (e) {
+          setError(
+            `Could not auto-convert UI workflow (${e instanceof Error ? e.message : String(e)}). Make sure ComfyUI is reachable or use an API-format workflow (e.g. api_krea2_t2i.json).`,
+          );
+          setStatus('');
+          return null;
+        }
+      }
+
+      if (!apiWf) {
         setError(
-          'That file is a ComfyUI UI graph rather than API format. In ComfyUI, use "Save (API Format)" or drop a ComfyUI-generated PNG (which embeds the API prompt automatically), or paste raw API JSON.',
+          'Unrecognized workflow JSON. Drop a ComfyUI .json (UI or API format), a ComfyUI-generated .png, or paste raw API JSON.',
         );
         return null;
       }
@@ -354,19 +378,19 @@ const ImageStudio: React.FC = () => {
         id: `wf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         name: name.replace(/\.(json|png)$/i, '').trim() || 'ComfyUI Workflow',
         source,
-        workflow: obj,
+        workflow: apiWf,
         createdAt: Date.now(),
       };
       const next = saveWorkflowPreset(preset);
       setWorkflows(next);
       setSelectedWorkflowId(preset.id);
-      syncSettingsFromWorkflow(obj);
+      syncSettingsFromWorkflow(apiWf);
       setShowSettings(true);
       setError(null);
       setStatus(`Loaded workflow "${preset.name}".`);
       return preset;
     },
-    [syncSettingsFromWorkflow],
+    [imageCfg, syncSettingsFromWorkflow],
   );
 
   const handleWorkflowFileDrop = useCallback(
@@ -376,18 +400,16 @@ const ImageStudio: React.FC = () => {
         if (file.name.toLowerCase().endsWith('.json') || file.type === 'application/json') {
           const text = await file.text();
           const parsed = JSON.parse(text);
-          importWorkflowObject(file.name, parsed, 'json');
+          await importWorkflowObject(file.name, parsed, 'json');
           return;
         }
         if (file.name.toLowerCase().endsWith('.png') || file.type === 'image/png') {
           const buf = await file.arrayBuffer();
           const extracted = extractComfyWorkflowFromPng(buf);
           if (extracted.apiWorkflow) {
-            importWorkflowObject(file.name, extracted.apiWorkflow, 'png');
-          } else if (extracted.hasUiGraphOnly) {
-            setError(
-              'PNG contains a UI workflow graph without an embedded API prompt. Re-save in ComfyUI with API format or let the assistant convert it.',
-            );
+            await importWorkflowObject(file.name, extracted.apiWorkflow, 'png');
+          } else if (extracted.uiWorkflow) {
+            await importWorkflowObject(file.name, extracted.uiWorkflow, 'png');
           } else {
             setError('No ComfyUI workflow metadata found in that PNG.');
           }
@@ -427,7 +449,7 @@ const ImageStudio: React.FC = () => {
       setStatus(`Loading ${wfFile}…`);
       try {
         const obj = await fetchComfyServerWorkflow(baseUrl, wfFile);
-        importWorkflowObject(wfFile, obj, 'server');
+        await importWorkflowObject(wfFile, obj, 'server');
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
         setStatus('');
@@ -588,10 +610,10 @@ const ImageStudio: React.FC = () => {
         const baseUrl = imageCfg?.baseUrl || 'http://127.0.0.1:8188';
         try {
           const obj = await fetchComfyServerWorkflow(baseUrl, target);
-          const imported = importWorkflowObject(target, obj, 'server');
+          const imported = await importWorkflowObject(target, obj, 'server');
           return imported
             ? `success: loaded and selected ComfyUI workflow "${imported.name}"`
-            : 'error: workflow is not in ComfyUI API format';
+            : 'error: could not parse or convert workflow';
         } catch (e) {
           return `error: ${e instanceof Error ? e.message : String(e)}`;
         }

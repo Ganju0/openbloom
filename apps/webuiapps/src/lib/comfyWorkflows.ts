@@ -59,6 +59,160 @@ export interface ComfyRunOutput {
 const STORAGE_KEY = 'openroom-comfy-workflows';
 const COMFY_PROXY_PATH = '/api/comfy';
 
+export interface ComfyUiNode {
+  id: number | string;
+  type: string;
+  mode?: number;
+  title?: string;
+  widgets_values?: unknown[];
+  inputs?: Array<{ name: string; type?: string; link?: number | null; widget?: { name?: string } }>;
+}
+
+export interface ComfyUiWorkflow {
+  nodes: ComfyUiNode[];
+  links: Array<[number, number | string, number, number | string, number, string?]>;
+}
+
+export function isComfyUiWorkflow(obj: unknown): obj is ComfyUiWorkflow {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
+  const rec = obj as Record<string, unknown>;
+  return Array.isArray(rec.nodes) && Array.isArray(rec.links);
+}
+
+const SKIP_UI_NODE_TYPES = new Set([
+  'Note',
+  'MarkdownNote',
+  'Reroute',
+  'PrimitiveNode',
+  'SetNode',
+  'GetNode',
+]);
+
+const SEED_CONTROL_VALUES = new Set(['fixed', 'increment', 'decrement', 'randomize']);
+
+export interface ComfyObjectInfoEntry {
+  input?: {
+    required?: Record<string, unknown[]>;
+    optional?: Record<string, unknown[]>;
+  };
+}
+
+export type ComfyObjectInfoMap = Record<string, ComfyObjectInfoEntry>;
+
+const objectInfoCache = new Map<string, ComfyObjectInfoMap>();
+
+/**
+ * Fetch ComfyUI /object_info (cached per baseUrl) so UI-format workflow graphs
+ * can be converted programmatically into API-format prompts.
+ */
+export async function fetchComfyObjectInfo(baseUrl: string): Promise<ComfyObjectInfoMap> {
+  const base = normalizeBaseUrl(baseUrl);
+  const cached = objectInfoCache.get(base);
+  if (cached) return cached;
+  const res = await fetch(COMFY_PROXY_PATH, {
+    method: 'GET',
+    headers: { 'X-Comfy-Target-URL': `${base}/object_info` },
+  });
+  if (!res.ok) {
+    throw new Error(`ComfyUI /object_info failed (${res.status})`);
+  }
+  const data = (await res.json()) as ComfyObjectInfoMap;
+  objectInfoCache.set(base, data);
+  return data;
+}
+
+/**
+ * Convert a ComfyUI UI-format workflow ({ nodes, links }) into ComfyUI API format
+ * using /object_info metadata to map widgets_values to named inputs.
+ */
+export function convertUiGraphToApiWorkflow(
+  ui: ComfyUiWorkflow,
+  objectInfo: ComfyObjectInfoMap,
+): ComfyApiWorkflow {
+  const linkMap = new Map<number, { fromNode: string; fromSlot: number }>();
+  for (const link of ui.links || []) {
+    if (!Array.isArray(link) || link.length < 5) continue;
+    linkMap.set(Number(link[0]), { fromNode: String(link[1]), fromSlot: Number(link[2]) });
+  }
+
+  const api: ComfyApiWorkflow = {};
+  for (const node of ui.nodes || []) {
+    // Skip muted (mode 2) or bypassed (mode 4) or non-executable annotation nodes
+    if (!node || !node.type || SKIP_UI_NODE_TYPES.has(node.type)) continue;
+    if (node.mode === 2 || node.mode === 4) continue;
+
+    const info = objectInfo[node.type];
+    const inputs: Record<string, unknown> = {};
+    const linkedInputNames = new Set<string>();
+
+    // 1. Wire all connected link inputs
+    for (const inp of node.inputs || []) {
+      if (inp.link !== null && inp.link !== undefined) {
+        const src = linkMap.get(Number(inp.link));
+        if (src) {
+          inputs[inp.name] = [src.fromNode, src.fromSlot];
+          linkedInputNames.add(inp.name);
+        }
+      }
+    }
+
+    // 2. Map widgets_values in /object_info input declaration order
+    const widgetVals = Array.isArray(node.widgets_values) ? node.widgets_values : [];
+    const schemaEntries: Array<[string, unknown[]]> = [];
+    if (info?.input?.required) {
+      schemaEntries.push(...Object.entries(info.input.required));
+    }
+    if (info?.input?.optional) {
+      schemaEntries.push(...Object.entries(info.input.optional));
+    }
+
+    let wIdx = 0;
+    for (const [inputName, spec] of schemaEntries) {
+      const typeSpec = Array.isArray(spec) ? spec[0] : undefined;
+      const isWidgetType =
+        Array.isArray(typeSpec) ||
+        typeSpec === 'INT' ||
+        typeSpec === 'FLOAT' ||
+        typeSpec === 'STRING' ||
+        typeSpec === 'BOOLEAN' ||
+        typeSpec === 'COMBO';
+
+      if (!isWidgetType) continue;
+
+      if (linkedInputNames.has(inputName)) {
+        // Connected widget still consumes a slot in ComfyUI's widgets_values if it has a widget definition
+        const hasWidgetSlot = (node.inputs || []).some((i) => i.name === inputName && i.widget);
+        if (hasWidgetSlot && wIdx < widgetVals.length) {
+          wIdx++;
+        }
+        continue;
+      }
+
+      if (wIdx < widgetVals.length) {
+        inputs[inputName] = widgetVals[wIdx];
+        wIdx++;
+        // ComfyUI UI inserts a synthetic "control_after_generate" widget right after seed/noise_seed
+        if (
+          (inputName === 'seed' || inputName === 'noise_seed') &&
+          wIdx < widgetVals.length &&
+          typeof widgetVals[wIdx] === 'string' &&
+          SEED_CONTROL_VALUES.has(String(widgetVals[wIdx]))
+        ) {
+          wIdx++;
+        }
+      }
+    }
+
+    api[String(node.id)] = {
+      class_type: node.type,
+      inputs,
+      ...(node.title ? { _meta: { title: node.title } } : {}),
+    };
+  }
+
+  return api;
+}
+
 export function isComfyApiWorkflow(obj: unknown): obj is ComfyApiWorkflow {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
   const record = obj as Record<string, unknown>;
@@ -82,6 +236,7 @@ export function isComfyApiWorkflow(obj: unknown): obj is ComfyApiWorkflow {
  */
 export function extractComfyWorkflowFromPng(buffer: ArrayBuffer): {
   apiWorkflow: ComfyApiWorkflow | null;
+  uiWorkflow: ComfyUiWorkflow | null;
   hasUiGraphOnly: boolean;
 } {
   const bytes = new Uint8Array(buffer);
@@ -93,7 +248,7 @@ export function extractComfyWorkflowFromPng(buffer: ArrayBuffer): {
     bytes[2] !== 0x4e ||
     bytes[3] !== 0x47
   ) {
-    return { apiWorkflow: null, hasUiGraphOnly: false };
+    return { apiWorkflow: null, uiWorkflow: null, hasUiGraphOnly: false };
   }
 
   const view = new DataView(buffer);
@@ -145,7 +300,7 @@ export function extractComfyWorkflowFromPng(buffer: ArrayBuffer): {
     try {
       const parsed = JSON.parse(promptJson);
       if (isComfyApiWorkflow(parsed)) {
-        return { apiWorkflow: parsed, hasUiGraphOnly: false };
+        return { apiWorkflow: parsed, uiWorkflow: null, hasUiGraphOnly: false };
       }
     } catch {
       // ignore invalid JSON
@@ -156,15 +311,18 @@ export function extractComfyWorkflowFromPng(buffer: ArrayBuffer): {
     try {
       const parsed = JSON.parse(workflowJson);
       if (isComfyApiWorkflow(parsed)) {
-        return { apiWorkflow: parsed, hasUiGraphOnly: false };
+        return { apiWorkflow: parsed, uiWorkflow: null, hasUiGraphOnly: false };
       }
-      return { apiWorkflow: null, hasUiGraphOnly: true };
+      if (isComfyUiWorkflow(parsed)) {
+        return { apiWorkflow: null, uiWorkflow: parsed, hasUiGraphOnly: true };
+      }
+      return { apiWorkflow: null, uiWorkflow: null, hasUiGraphOnly: true };
     } catch {
       // ignore
     }
   }
 
-  return { apiWorkflow: null, hasUiGraphOnly: false };
+  return { apiWorkflow: null, uiWorkflow: null, hasUiGraphOnly: false };
 }
 
 /**

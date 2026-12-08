@@ -21,6 +21,7 @@ import {
   Play,
   ImagePlus,
   SlidersHorizontal,
+  PanelLeft,
 } from 'lucide-react';
 import {
   chat,
@@ -969,6 +970,8 @@ const ChatPanel: React.FC<{
   const [showSettings, setShowSettings] = useState(false);
   const [showChatSettings, setShowChatSettings] = useState(false);
   const [showSamplersModal, setShowSamplersModal] = useState(false);
+  const [showDesktopChatsSidebar, setShowDesktopChatsSidebar] = useState(false);
+  const [openChatTabIds, setOpenChatTabIds] = useState<string[]>([]);
   const [config, setConfig] = useState<LLMConfig | null>(loadConfigSync);
   const [imageGenConfig, setImageGenConfig] = useState<ImageGenConfig | null>(
     loadImageGenConfigSync,
@@ -1017,6 +1020,9 @@ const ChatPanel: React.FC<{
   const activateLoadedChat = useCallback((sp: string, chatId: string) => {
     loadedChatKeyRef.current = chatId ? `${sp}::${chatId}` : null;
     setActiveChatId(chatId);
+    if (chatId) {
+      setOpenChatTabIds((prev) => (prev.includes(chatId) ? prev : [...prev, chatId]));
+    }
   }, []);
 
   const sessionPathRef = useRef(sessionPath);
@@ -1135,6 +1141,8 @@ const ChatPanel: React.FC<{
     setSuggestedReplies([]);
     setMemories([]);
     setChatIndex([]);
+    setOpenChatTabIds([]);
+    setShowDesktopChatsSidebar(false);
     setSwipeState(null);
     setCanvas(null);
     setCanvasOpen(false);
@@ -4142,13 +4150,13 @@ ${postHistory}`,
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation();
-                      setShowComposerMenu((v) => !v);
+                      setShowDesktopChatsSidebar((v) => !v);
                     }}
-                    title="Chat menu"
-                    aria-label="Chat menu"
-                    data-testid="desktop-chat-menu-btn"
+                    title="Recent chats"
+                    aria-label="Recent chats"
+                    data-testid="desktop-chats-sidebar-btn"
                   >
-                    <Menu size={15} />
+                    <PanelLeft size={15} />
                   </button>
                   <span className={styles.desktopCharName} data-testid="chat-header-character">
                     {character.character_name}
@@ -4170,20 +4178,48 @@ ${postHistory}`,
                 </span>
               </div>
               <div className={styles.desktopChatTabs} data-testid="desktop-chat-tabs">
-                {chatIndex.slice(0, 8).map((entry) => (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    className={`${styles.desktopChatTab} ${
-                      entry.id === activeChatId ? styles.desktopChatTabActive : ''
-                    }`}
-                    onClick={() => void handleSwitchChat(entry.id)}
-                    title={entry.title}
-                    data-testid={`desktop-chat-tab-${entry.id}`}
-                  >
-                    <span>{entry.title}</span>
-                  </button>
-                ))}
+                {openChatTabIds
+                  .map((id) => chatIndex.find((e) => e.id === id))
+                  .filter((e): e is ChatEntry => !!e)
+                  .map((entry) => (
+                    <div
+                      key={entry.id}
+                      className={`${styles.desktopChatTab} ${
+                        entry.id === activeChatId ? styles.desktopChatTabActive : ''
+                      }`}
+                      data-testid={`desktop-chat-tab-${entry.id}`}
+                    >
+                      <button
+                        type="button"
+                        className={styles.desktopChatTabLabel}
+                        onClick={() => void handleSwitchChat(entry.id)}
+                        title={entry.title}
+                      >
+                        <span>{entry.title}</span>
+                      </button>
+                      {openChatTabIds.length > 1 && (
+                        <button
+                          type="button"
+                          className={styles.desktopChatTabClose}
+                          title="Close tab"
+                          aria-label={`Close ${entry.title} tab`}
+                          data-testid={`desktop-chat-tab-close-${entry.id}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const idx = openChatTabIds.indexOf(entry.id);
+                            const nextTabs = openChatTabIds.filter((t) => t !== entry.id);
+                            setOpenChatTabIds(nextTabs);
+                            if (entry.id === activeChatId && nextTabs.length > 0) {
+                              const fallbackId = nextTabs[Math.min(idx, nextTabs.length - 1)];
+                              void handleSwitchChat(fallbackId);
+                            }
+                          }}
+                        >
+                          <X size={10} />
+                        </button>
+                      )}
+                    </div>
+                  ))}
                 <button
                   type="button"
                   className={styles.desktopChatTabNew}
@@ -4975,24 +5011,22 @@ ${postHistory}`,
                 e.target.value = '';
               }}
             />
-            {isMobile && (
-              <div className={styles.composerMenuWrap}>
-                <button
-                  ref={composerMenuBtnRef}
-                  type="button"
-                  className={styles.composerSideBtn}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleToggleComposerMenu();
-                  }}
-                  title="Chat menu"
-                  aria-label="Chat menu"
-                  data-testid="composer-menu-btn"
-                >
-                  <Menu size={15} />
-                </button>
-              </div>
-            )}
+            <div className={styles.composerMenuWrap}>
+              <button
+                ref={composerMenuBtnRef}
+                type="button"
+                className={styles.composerSideBtn}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleToggleComposerMenu();
+                }}
+                title="Chat menu"
+                aria-label="Chat menu"
+                data-testid="composer-menu-btn"
+              >
+                <Menu size={isMobile ? 15 : 17} />
+              </button>
+            </div>
             <textarea
               ref={chatInputRef}
               className={styles.input}
@@ -5057,6 +5091,85 @@ ${postHistory}`,
         </div>
       </div>
 
+      {showDesktopChatsSidebar && !isMobile && (
+        <div
+          className={styles.fixedPopoverBackdrop}
+          onClick={() => setShowDesktopChatsSidebar(false)}
+          data-chat-modal="true"
+        >
+          <div
+            className={styles.desktopChatSidebar}
+            style={(() => {
+              const rect = panelRef.current?.getBoundingClientRect();
+              if (!rect) return { right: '372px', top: '12px' };
+              const rightPx = Math.max(12, Math.round(window.innerWidth - rect.left + 8));
+              const topPx = Math.max(8, Math.round(rect.top + 4));
+              return {
+                right: `${rightPx}px`,
+                top: `${topPx}px`,
+                maxHeight: `${Math.max(240, Math.round(rect.height - 16))}px`,
+              };
+            })()}
+            onClick={(e) => e.stopPropagation()}
+            data-testid="desktop-chats-sidebar"
+            data-chat-modal="true"
+          >
+            <div className={styles.desktopChatsSidebarHeader}>
+              <span>Recent Chats</span>
+              <button
+                type="button"
+                className={styles.desktopChatTabNew}
+                onClick={() => {
+                  setShowDesktopChatsSidebar(false);
+                  void handleNewChat();
+                }}
+                title="New chat"
+              >
+                <Plus size={12} />
+              </button>
+            </div>
+            <div className={styles.desktopChatsSidebarList}>
+              {chatIndex.length === 0 && (
+                <div className={styles.desktopChatsEmpty}>No chats yet</div>
+              )}
+              {chatIndex.map((entry) => (
+                <div
+                  key={entry.id}
+                  className={`${styles.desktopChatsRow} ${
+                    entry.id === activeChatId ? styles.desktopChatsRowActive : ''
+                  }`}
+                >
+                  <button
+                    type="button"
+                    className={styles.desktopChatsRowBtn}
+                    onClick={() => {
+                      setShowDesktopChatsSidebar(false);
+                      void handleSwitchChat(entry.id);
+                    }}
+                    title={entry.title}
+                  >
+                    <span className={styles.desktopChatsRowTitle}>{entry.title}</span>
+                    <span className={styles.desktopChatsRowMeta}>{entry.messageCount}m</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.desktopChatTabClose}
+                    title="Delete chat"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setOpenChatTabIds((prev) => prev.filter((id) => id !== entry.id));
+                      void handleDeleteChat(entry);
+                    }}
+                  >
+                    <Trash2 size={11} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {showComposerMenu && (
         <div
           className={styles.fixedPopoverBackdrop}
@@ -5064,23 +5177,11 @@ ${postHistory}`,
           data-chat-modal="true"
         >
           <div
-            className={isMobile ? styles.composerPopoverFixed : styles.desktopChatSidebar}
+            className={styles.composerPopoverFixed}
             style={
-              isMobile
-                ? composerMenuPos
-                  ? { left: `${composerMenuPos.left}px`, bottom: `${composerMenuPos.bottom}px` }
-                  : { left: '12px', bottom: '124px' }
-                : (() => {
-                    const rect = panelRef.current?.getBoundingClientRect();
-                    if (!rect) return { right: '372px', top: '12px' };
-                    const rightPx = Math.max(12, Math.round(window.innerWidth - rect.left + 8));
-                    const topPx = Math.max(8, Math.round(rect.top + 4));
-                    return {
-                      right: `${rightPx}px`,
-                      top: `${topPx}px`,
-                      maxHeight: `${Math.max(240, Math.round(rect.height - 16))}px`,
-                    };
-                  })()
+              composerMenuPos
+                ? { left: `${composerMenuPos.left}px`, bottom: `${composerMenuPos.bottom}px` }
+                : { left: '12px', bottom: '124px' }
             }
             onClick={(e) => e.stopPropagation()}
             data-testid="composer-menu-popover"
