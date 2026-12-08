@@ -3937,8 +3937,8 @@ ${postHistory}`,
           ref={canvasIframeRef}
           className={styles.canvasFrame}
           title={canvas.title}
-          srcDoc={SANDBOX_BRIDGE + canvas.html}
-          sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox"
+          srcDoc={`<base href="${window.location.origin}/"><style>html,body{overflow-y:auto!important;max-width:100%!important;box-sizing:border-box;}</style>${SANDBOX_BRIDGE}${canvas.html}`}
+          sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox"
           allow="clipboard-write; fullscreen"
           data-testid="canvas-frame"
         />

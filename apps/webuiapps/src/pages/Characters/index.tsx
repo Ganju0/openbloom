@@ -92,6 +92,7 @@ const Characters: React.FC = () => {
     async (next: CharacterCollection, source: CharacterSaveSource = 'edit') => {
       const previousActive = collection.activeId;
       setCollection(next);
+      setAiDraft(null);
       await saveCharacterCollection(next, source);
       window.dispatchEvent(new CustomEvent('openroom-character-changed', { detail: next }));
       if (previousActive !== next.activeId) {
@@ -118,19 +119,28 @@ const Characters: React.FC = () => {
     if (action.action_type === 'LIST_CHARACTERS') {
       const list = Object.values(collection.items)
         .filter((c) => !c.trashed)
-        .map((c) => ({
-          id: c.id,
-          name: c.character_name,
-          active: c.id === collection.activeId,
-          role_mode: c.role_mode ?? 'assistant',
-          avatar_url: c.character_meta_info?.base_image_url || '',
-          wallpaper: c.wallpaper || '',
-          desktop_wallpaper: c.desktop_wallpaper || '',
-          mobile_wallpaper: c.mobile_wallpaper || '',
-          theme: c.theme || DEFAULT_THEME_ID,
-          tags: c.tags ?? [],
-        }));
-      return JSON.stringify({ activeId: collection.activeId, characters: list });
+        .map((c) => {
+          const desc = (c.character_desc || '').trim();
+          return {
+            id: c.id,
+            name: c.character_name,
+            active: c.id === collection.activeId,
+            role_mode: c.role_mode ?? 'assistant',
+            description: desc.length > 240 ? `${desc.slice(0, 240)}…` : desc,
+            avatar_url: c.character_meta_info?.base_image_url || '',
+            wallpaper: c.wallpaper || '',
+            desktop_wallpaper: c.desktop_wallpaper || '',
+            mobile_wallpaper: c.mobile_wallpaper || '',
+            theme: c.theme || DEFAULT_THEME_ID,
+            tags: c.tags ?? [],
+          };
+        });
+      return JSON.stringify({
+        activeId: collection.activeId,
+        hasStagedDraft: Boolean(aiDraft),
+        stagedCharacterId: aiDraft?.character.id ?? null,
+        characters: list,
+      });
     }
 
     if (action.action_type === 'UPDATE_CHARACTER') {

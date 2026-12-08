@@ -871,6 +871,28 @@ export async function runComfyApiWorkflow(
   const base = normalizeBaseUrl(baseUrl);
   const clientId = `openbloom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
+  onStatus?.('Validating workflow nodes…');
+  try {
+    const objInfo = await fetchComfyObjectInfo(base);
+    const missingNodes = Array.from(
+      new Set(
+        Object.values(workflow)
+          .map((n) => n?.class_type)
+          .filter((ct): ct is string => typeof ct === 'string' && !objInfo[ct]),
+      ),
+    );
+    if (missingNodes.length > 0) {
+      throw new Error(
+        `ComfyUI pre-flight failed: missing node class(es) not installed on server: ${missingNodes.join(', ')}`,
+      );
+    }
+  } catch (e) {
+    if (e instanceof Error && e.message.startsWith('ComfyUI pre-flight failed:')) {
+      throw e;
+    }
+    // If /object_info couldn't be fetched, let /prompt validate directly
+  }
+
   onStatus?.('Submitting workflow to ComfyUI…');
   const submitRes = await fetch(COMFY_PROXY_PATH, {
     method: 'POST',
@@ -1012,7 +1034,11 @@ export async function runComfyApiWorkflow(
   }
 
   if (mediaRefs.length === 0) {
-    throw new Error('ComfyUI finished but returned no output images or videos.');
+    const statusInfo = entry?.status ? JSON.stringify(entry.status).slice(0, 600) : 'none';
+    const outputKeys = entry?.outputs ? Object.keys(entry.outputs).join(', ') : 'none';
+    throw new Error(
+      `ComfyUI finished but returned no output images or videos. outputNodes=[${outputKeys}] status=${statusInfo}`,
+    );
   }
 
   onStatus?.(`Downloading ${mediaRefs.length} output(s)…`);

@@ -1445,14 +1445,32 @@ async function waitForClientToolResults(job, toolCalls, signal) {
     };
     signal?.addEventListener('abort', onAbort, { once: true });
 
+    const isLongMediaAction = toolCalls.some((tc) => {
+      if (tc.function?.name !== 'app_action') return false;
+      try {
+        const a = JSON.parse(tc.function.arguments || '{}');
+        return (
+          a.app_name === 'imagestudio' ||
+          a.app_name === 'animationstudio' ||
+          a.action_type === 'GENERATE' ||
+          a.action_type === 'RUN_RAW_WORKFLOW' ||
+          a.action_type === 'GENERATE_REACTION'
+        );
+      } catch {
+        return false;
+      }
+    });
+    const timeoutMs = isLongMediaAction ? 300_000 : 30_000;
     const timeout = setTimeout(() => {
       finish(
         toolCalls.map((tc) => ({
           tool_call_id: tc.id,
-          content: 'Desktop UI did not respond in time; finish your reply without live app actions.',
+          content: isLongMediaAction
+            ? 'Image/video generation timed out waiting on ComfyUI (5 min limit).'
+            : 'Desktop UI did not respond in time; finish your reply without live app actions.',
         })),
       );
-    }, 30_000);
+    }, timeoutMs);
 
     job.pendingClientTools = { batchId, toolCalls, resolve: finish };
     emitEvent(job, 'client_tools', { batchId, toolCalls });

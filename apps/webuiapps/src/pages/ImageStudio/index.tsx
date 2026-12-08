@@ -657,11 +657,24 @@ const ImageStudio: React.FC = () => {
           setSelectedWorkflowId(match.id);
           syncSettingsFromWorkflow(match.workflow);
           const bindings = inspectComfyWorkflow(match.workflow);
+          const controllableInputs = [
+            ...(bindings.positiveNode ? ['prompt'] : []),
+            ...(bindings.negativeNode ? ['negative_prompt'] : []),
+            ...(bindings.sizeNode ? ['width', 'height'] : []),
+            ...(bindings.batchNode ? ['batch_size'] : []),
+            ...(bindings.stepsNode ? ['steps'] : []),
+            ...(bindings.cfgNode ? ['cfg'] : []),
+            ...(bindings.seedNode ? ['seed'] : []),
+            ...(bindings.framesNode ? ['frames'] : []),
+            ...(bindings.loadImageNode ? ['image_url'] : []),
+          ];
           return JSON.stringify({
             status: 'success',
             selected: match.name,
             nodeCount: Object.keys(match.workflow).length,
             nodeTypes: Object.entries(match.workflow).map(([id, n]) => `${id}:${n.class_type}`),
+            controllableInputs,
+            shapeSource: bindings.sizeNode ? 'explicit_dimensions' : 'input_image_or_fixed',
             detectedBindings: bindings,
           });
         }
@@ -672,11 +685,24 @@ const ImageStudio: React.FC = () => {
           const imported = await importWorkflowObject(target, obj, 'server');
           if (!imported) return 'error: could not parse or convert workflow';
           const bindings = inspectComfyWorkflow(imported.workflow);
+          const controllableInputs = [
+            ...(bindings.positiveNode ? ['prompt'] : []),
+            ...(bindings.negativeNode ? ['negative_prompt'] : []),
+            ...(bindings.sizeNode ? ['width', 'height'] : []),
+            ...(bindings.batchNode ? ['batch_size'] : []),
+            ...(bindings.stepsNode ? ['steps'] : []),
+            ...(bindings.cfgNode ? ['cfg'] : []),
+            ...(bindings.seedNode ? ['seed'] : []),
+            ...(bindings.framesNode ? ['frames'] : []),
+            ...(bindings.loadImageNode ? ['image_url'] : []),
+          ];
           return JSON.stringify({
             status: 'success',
             selected: imported.name,
             nodeCount: Object.keys(imported.workflow).length,
             nodeTypes: Object.entries(imported.workflow).map(([id, n]) => `${id}:${n.class_type}`),
+            controllableInputs,
+            shapeSource: bindings.sizeNode ? 'explicit_dimensions' : 'input_image_or_fixed',
             detectedBindings: bindings,
           });
         } catch (e) {
@@ -757,10 +783,18 @@ const ImageStudio: React.FC = () => {
           else ignored.push('seed (active workflow has no detected seed node)');
         }
         setShowSettings(true);
+        if (ignored.length > 0) {
+          return JSON.stringify({
+            ok: false,
+            error: `Some requested settings are NOT supported by the active workflow and were ignored: ${ignored.join('; ')}. Choose a workflow that exposes those inputs (e.g. krea2_anypaint_workflow.json for outpaint/custom dimensions) or use RUN_RAW_WORKFLOW.`,
+            applied,
+            ignored,
+          });
+        }
         return JSON.stringify({
-          status: ignored.length > 0 ? 'partial' : 'success',
+          ok: true,
+          status: 'success',
           applied,
-          ...(ignored.length > 0 ? { ignored } : {}),
         });
       }
       if (action.action_type === 'RUN_RAW_WORKFLOW') {

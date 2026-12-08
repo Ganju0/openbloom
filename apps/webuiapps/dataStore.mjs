@@ -20,7 +20,10 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const DEFAULT_REPO_FILES_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'files');
 
 export const SAFE_USERNAME_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
@@ -63,11 +66,11 @@ export function getUserKey(user) {
   return `user:${normalizeUsername(user.username)}`;
 }
 
-export function getUserFilesDir(user, defaultRepoFilesDir) {
+export function getUserFilesDir(user, defaultRepoFilesDir = DEFAULT_REPO_FILES_DIR) {
   if (!user || user.primary || user.role === 'admin') {
     const envDir = process.env.OPENROOM_FILES_DIR;
     if (typeof envDir === 'string' && envDir.trim()) return resolve(envDir.trim());
-    return defaultRepoFilesDir;
+    return defaultRepoFilesDir || DEFAULT_REPO_FILES_DIR;
   }
   return join(getUserDataDir(user), 'files');
 }
