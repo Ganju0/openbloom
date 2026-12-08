@@ -23,13 +23,13 @@ const H3_EDIT_WORKFLOW = JSON.parse(
 
 export const KREA2_DEFAULTS = {
   unet: 'krea2_turbo_fp8_scaled.safetensors',
-  clip: 'gemma_3_12b_it_fp4_mixed.safetensors',
-  vae: 'ae.safetensors',
+  clip: 'qwen3vl_4b_fp8_scaled.safetensors',
+  vae: 'qwen_image_vae.safetensors',
   lora: '',
   loraStrength: 1.0,
-  width: 1024,
-  height: 576,
-  steps: 4,
+  width: 1280,
+  height: 720,
+  steps: 8,
   cfg: 1.0,
   sampler: 'euler',
   scheduler: 'simple',

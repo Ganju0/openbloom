@@ -147,4 +147,60 @@ describe('comfyWorkflows', () => {
       denoise: 1.0,
     });
   });
+
+  it('flattens ComfyUI definitions.subgraphs nodes into API format', () => {
+    const uiGraph = {
+      nodes: [
+        {
+          id: 30,
+          type: 'sg-uuid-1',
+          mode: 0,
+          inputs: [{ name: 'prompt_in', link: null, widget: { name: 'prompt_in' } }],
+          widgets_values: ['cyberpunk whale'],
+        },
+        {
+          id: 29,
+          type: 'SaveImage',
+          mode: 0,
+          inputs: [{ name: 'images', link: 44 }],
+          widgets_values: ['Krea2_turbo'],
+        },
+      ],
+      links: [[44, 30, 0, 29, 0, 'IMAGE']] as [number, number, number, number, number, string][],
+      definitions: {
+        subgraphs: [
+          {
+            id: 'sg-uuid-1',
+            inputNode: { id: -10 },
+            outputNode: { id: -20 },
+            inputs: [{ name: 'prompt_in', linkIds: [1] }],
+            outputs: [{ name: 'IMAGE', linkIds: [2] }],
+            nodes: [
+              {
+                id: 6,
+                type: 'CLIPTextEncode',
+                mode: 0,
+                inputs: [{ name: 'text', link: 1, widget: { name: 'text' } }],
+                widgets_values: ['placeholder'],
+              },
+            ],
+            links: [
+              { id: 1, origin_id: -10, origin_slot: 0, target_id: 6, target_slot: 0 },
+              { id: 2, origin_id: 6, origin_slot: 0, target_id: -20, target_slot: 0 },
+            ],
+          },
+        ],
+      },
+    };
+    const objInfo = {
+      CLIPTextEncode: { input: { required: { text: ['STRING'] } } },
+      SaveImage: { input: { required: { images: ['IMAGE'], filename_prefix: ['STRING'] } } },
+    };
+    const api = convertUiGraphToApiWorkflow(uiGraph, objInfo);
+    expect(api['30']).toBeUndefined();
+    expect(api['30:6'].class_type).toBe('CLIPTextEncode');
+    expect(api['30:6'].inputs.text).toBe('cyberpunk whale');
+    expect(api['29'].inputs.images).toEqual(['30:6', 0]);
+    expect(api['29'].inputs.filename_prefix).toBe('Krea2_turbo');
+  });
 });

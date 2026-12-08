@@ -68,9 +68,36 @@ export interface ComfyUiNode {
   inputs?: Array<{ name: string; type?: string; link?: number | null; widget?: { name?: string } }>;
 }
 
+export interface ComfyUiSubgraphLink {
+  id: number;
+  origin_id: number | string;
+  origin_slot: number;
+  target_id: number | string;
+  target_slot: number;
+  type?: string;
+}
+
+export interface ComfyUiSubgraph {
+  id: string;
+  name?: string;
+  inputNode?: { id: number | string };
+  outputNode?: { id: number | string };
+  inputs?: Array<{ name: string; linkIds?: number[] }>;
+  outputs?: Array<{ name: string; linkIds?: number[] }>;
+  nodes?: ComfyUiNode[];
+  links?: Array<
+    ComfyUiSubgraphLink | [number, number | string, number, number | string, number, string?]
+  >;
+}
+
 export interface ComfyUiWorkflow {
   nodes: ComfyUiNode[];
-  links: Array<[number, number | string, number, number | string, number, string?]>;
+  links: Array<
+    ComfyUiSubgraphLink | [number, number | string, number, number | string, number, string?]
+  >;
+  definitions?: {
+    subgraphs?: ComfyUiSubgraph[];
+  };
 }
 
 export function isComfyUiWorkflow(obj: unknown): obj is ComfyUiWorkflow {
@@ -121,95 +148,239 @@ export async function fetchComfyObjectInfo(baseUrl: string): Promise<ComfyObject
   return data;
 }
 
+function parseUiLink(
+  link: ComfyUiSubgraphLink | [number, number | string, number, number | string, number, string?],
+): {
+  id: number;
+  originId: string;
+  originSlot: number;
+  targetId: string;
+  targetSlot: number;
+} | null {
+  if (Array.isArray(link) && link.length >= 5) {
+    return {
+      id: Number(link[0]),
+      originId: String(link[1]),
+      originSlot: Number(link[2]),
+      targetId: String(link[3]),
+      targetSlot: Number(link[4]),
+    };
+  }
+  if (link && typeof link === 'object' && !Array.isArray(link) && 'id' in link) {
+    return {
+      id: Number(link.id),
+      originId: String(link.origin_id),
+      originSlot: Number(link.origin_slot),
+      targetId: String(link.target_id),
+      targetSlot: Number(link.target_slot),
+    };
+  }
+  return null;
+}
+
 /**
- * Convert a ComfyUI UI-format workflow ({ nodes, links }) into ComfyUI API format
- * using /object_info metadata to map widgets_values to named inputs.
+ * Convert a ComfyUI UI-format workflow ({ nodes, links, definitions?.subgraphs })
+ * into ComfyUI API format using /object_info metadata to map widgets_values to named inputs.
  */
 export function convertUiGraphToApiWorkflow(
   ui: ComfyUiWorkflow,
   objectInfo: ComfyObjectInfoMap,
 ): ComfyApiWorkflow {
-  const linkMap = new Map<number, { fromNode: string; fromSlot: number }>();
-  for (const link of ui.links || []) {
-    if (!Array.isArray(link) || link.length < 5) continue;
-    linkMap.set(Number(link[0]), { fromNode: String(link[1]), fromSlot: Number(link[2]) });
+  const subgraphMap = new Map<string, ComfyUiSubgraph>();
+  for (const sg of ui.definitions?.subgraphs || []) {
+    if (sg?.id) subgraphMap.set(sg.id, sg);
   }
+
+  type ResolvedSource =
+    | { kind: 'link'; fromNode: string; fromSlot: number }
+    | { kind: 'value'; value: unknown };
 
   const api: ComfyApiWorkflow = {};
-  for (const node of ui.nodes || []) {
-    // Skip muted (mode 2) or bypassed (mode 4) or non-executable annotation nodes
-    if (!node || !node.type || SKIP_UI_NODE_TYPES.has(node.type)) continue;
-    if (node.mode === 2 || node.mode === 4) continue;
 
-    const info = objectInfo[node.type];
-    const inputs: Record<string, unknown> = {};
-    const linkedInputNames = new Set<string>();
-
-    // 1. Wire all connected link inputs
-    for (const inp of node.inputs || []) {
-      if (inp.link !== null && inp.link !== undefined) {
-        const src = linkMap.get(Number(inp.link));
-        if (src) {
-          inputs[inp.name] = [src.fromNode, src.fromSlot];
-          linkedInputNames.add(inp.name);
-        }
+  function processGraph(
+    nodes: ComfyUiNode[],
+    links: ComfyUiWorkflow['links'],
+    idPrefix: string,
+    externalInputResolver?: (slotIndex: number) => ResolvedSource | null,
+  ): Map<number, { fromNode: string; fromSlot: number }> {
+    const rawLinkMap = new Map<
+      number,
+      { originId: string; originSlot: number; targetId: string; targetSlot: number }
+    >();
+    for (const raw of links || []) {
+      const parsed = parseUiLink(raw);
+      if (parsed) {
+        rawLinkMap.set(parsed.id, {
+          originId: parsed.originId,
+          originSlot: parsed.originSlot,
+          targetId: parsed.targetId,
+          targetSlot: parsed.targetSlot,
+        });
       }
     }
 
-    // 2. Map widgets_values in /object_info input declaration order
-    const widgetVals = Array.isArray(node.widgets_values) ? node.widgets_values : [];
-    const schemaEntries: Array<[string, unknown[]]> = [];
-    if (info?.input?.required) {
-      schemaEntries.push(...Object.entries(info.input.required));
-    }
-    if (info?.input?.optional) {
-      schemaEntries.push(...Object.entries(info.input.optional));
-    }
+    // Track output remapping for any subgraph nodes inside this graph
+    const subgraphOutputRemap = new Map<
+      string,
+      Map<number, { fromNode: string; fromSlot: number }>
+    >();
 
-    let wIdx = 0;
-    for (const [inputName, spec] of schemaEntries) {
-      const typeSpec = Array.isArray(spec) ? spec[0] : undefined;
-      const isWidgetType =
-        Array.isArray(typeSpec) ||
-        typeSpec === 'INT' ||
-        typeSpec === 'FLOAT' ||
-        typeSpec === 'STRING' ||
-        typeSpec === 'BOOLEAN' ||
-        typeSpec === 'COMBO';
-
-      if (!isWidgetType) continue;
-
-      if (linkedInputNames.has(inputName)) {
-        // Connected widget still consumes a slot in ComfyUI's widgets_values if it has a widget definition
-        const hasWidgetSlot = (node.inputs || []).some((i) => i.name === inputName && i.widget);
-        if (hasWidgetSlot && wIdx < widgetVals.length) {
-          wIdx++;
-        }
-        continue;
+    const resolveLinkSource = (linkId: number): ResolvedSource | null => {
+      const l = rawLinkMap.get(linkId);
+      if (!l) return null;
+      if (externalInputResolver && l.originId === '-10') {
+        return externalInputResolver(l.originSlot);
       }
-
-      if (wIdx < widgetVals.length) {
-        inputs[inputName] = widgetVals[wIdx];
-        wIdx++;
-        // ComfyUI UI inserts a synthetic "control_after_generate" widget right after seed/noise_seed
-        if (
-          (inputName === 'seed' || inputName === 'noise_seed') &&
-          wIdx < widgetVals.length &&
-          typeof widgetVals[wIdx] === 'string' &&
-          SEED_CONTROL_VALUES.has(String(widgetVals[wIdx]))
-        ) {
-          wIdx++;
-        }
+      const sgOuts = subgraphOutputRemap.get(l.originId);
+      if (sgOuts) {
+        const mapped = sgOuts.get(l.originSlot);
+        if (mapped) return { kind: 'link', fromNode: mapped.fromNode, fromSlot: mapped.fromSlot };
       }
-    }
-
-    api[String(node.id)] = {
-      class_type: node.type,
-      inputs,
-      ...(node.title ? { _meta: { title: node.title } } : {}),
+      return {
+        kind: 'link',
+        fromNode: idPrefix ? `${idPrefix}:${l.originId}` : l.originId,
+        fromSlot: l.originSlot,
+      };
     };
+
+    // Pass 1: Flatten any subgraph nodes first so downstream nodes can resolve their outputs
+    for (const node of nodes || []) {
+      if (!node || !node.type) continue;
+      if (node.mode === 2 || node.mode === 4) continue;
+      const sg = subgraphMap.get(node.type);
+      if (!sg) continue;
+
+      const nodeKey = String(node.id);
+      const nestedPrefix = idPrefix ? `${idPrefix}:${nodeKey}` : nodeKey;
+      const outerWidgets = Array.isArray(node.widgets_values) ? node.widgets_values : [];
+      const outerInputsByName = new Map<string, { link?: number | null }>();
+      for (const inp of node.inputs || []) {
+        outerInputsByName.set(inp.name, inp);
+      }
+
+      const sgInputs = sg.inputs || [];
+      const childResolver = (slotIndex: number): ResolvedSource | null => {
+        const sgInp = sgInputs[slotIndex];
+        if (sgInp) {
+          const outerInp = outerInputsByName.get(sgInp.name);
+          if (outerInp && outerInp.link !== null && outerInp.link !== undefined) {
+            return resolveLinkSource(Number(outerInp.link));
+          }
+        }
+        if (slotIndex < outerWidgets.length) {
+          return { kind: 'value', value: outerWidgets[slotIndex] };
+        }
+        return null;
+      };
+
+      const sgOutputs = processGraph(sg.nodes || [], sg.links || [], nestedPrefix, childResolver);
+      subgraphOutputRemap.set(nodeKey, sgOutputs);
+    }
+
+    // Pass 2: Emit normal executable nodes
+    for (const node of nodes || []) {
+      if (!node || !node.type || SKIP_UI_NODE_TYPES.has(node.type)) continue;
+      if (node.mode === 2 || node.mode === 4) continue;
+      if (subgraphMap.has(node.type)) continue;
+
+      const info = objectInfo[node.type];
+      const inputs: Record<string, unknown> = {};
+      const linkedInputNames = new Set<string>();
+
+      for (const inp of node.inputs || []) {
+        if (inp.link !== null && inp.link !== undefined) {
+          const src = resolveLinkSource(Number(inp.link));
+          if (src) {
+            if (src.kind === 'link') {
+              inputs[inp.name] = [src.fromNode, src.fromSlot];
+            } else {
+              inputs[inp.name] = src.value;
+            }
+            linkedInputNames.add(inp.name);
+          }
+        }
+      }
+
+      const widgetVals = Array.isArray(node.widgets_values) ? node.widgets_values : [];
+      const schemaEntries: Array<[string, unknown[]]> = [];
+      if (info?.input?.required) {
+        schemaEntries.push(...Object.entries(info.input.required));
+      }
+      if (info?.input?.optional) {
+        schemaEntries.push(...Object.entries(info.input.optional));
+      }
+
+      let wIdx = 0;
+      for (const [inputName, spec] of schemaEntries) {
+        const typeSpec = Array.isArray(spec) ? spec[0] : undefined;
+        const isWidgetType =
+          Array.isArray(typeSpec) ||
+          typeSpec === 'INT' ||
+          typeSpec === 'FLOAT' ||
+          typeSpec === 'STRING' ||
+          typeSpec === 'BOOLEAN' ||
+          typeSpec === 'COMBO';
+
+        if (!isWidgetType) continue;
+
+        if (linkedInputNames.has(inputName)) {
+          const hasWidgetSlot = (node.inputs || []).some((i) => i.name === inputName && i.widget);
+          if (hasWidgetSlot && wIdx < widgetVals.length) {
+            wIdx++;
+            if (
+              (inputName === 'seed' || inputName === 'noise_seed') &&
+              wIdx < widgetVals.length &&
+              typeof widgetVals[wIdx] === 'string' &&
+              SEED_CONTROL_VALUES.has(String(widgetVals[wIdx]))
+            ) {
+              wIdx++;
+            }
+          }
+          continue;
+        }
+
+        if (wIdx < widgetVals.length) {
+          inputs[inputName] = widgetVals[wIdx];
+          wIdx++;
+          if (
+            (inputName === 'seed' || inputName === 'noise_seed') &&
+            wIdx < widgetVals.length &&
+            typeof widgetVals[wIdx] === 'string' &&
+            SEED_CONTROL_VALUES.has(String(widgetVals[wIdx]))
+          ) {
+            wIdx++;
+          }
+        }
+      }
+
+      const fullId = idPrefix ? `${idPrefix}:${node.id}` : String(node.id);
+      api[fullId] = {
+        class_type: node.type,
+        inputs,
+        ...(node.title ? { _meta: { title: node.title } } : {}),
+      };
+    }
+
+    // Collect output links going to subgraph outputNode (-20)
+    const graphOutputs = new Map<number, { fromNode: string; fromSlot: number }>();
+    for (const l of rawLinkMap.values()) {
+      if (l.targetId === '-20') {
+        const sgOuts = subgraphOutputRemap.get(l.originId);
+        const mappedOut = sgOuts?.get(l.originSlot);
+        if (mappedOut) {
+          graphOutputs.set(l.targetSlot, mappedOut);
+        } else {
+          graphOutputs.set(l.targetSlot, {
+            fromNode: idPrefix ? `${idPrefix}:${l.originId}` : l.originId,
+            fromSlot: l.originSlot,
+          });
+        }
+      }
+    }
+    return graphOutputs;
   }
 
+  processGraph(ui.nodes || [], ui.links || [], '');
   return api;
 }
 
@@ -524,27 +695,36 @@ function normalizeBaseUrl(baseUrl: string): string {
 
 /**
  * Query a running ComfyUI server for saved workflow files via /api/userdata?dir=workflows.
+ * Throws if ComfyUI is unreachable or returns an error status.
  */
 export async function fetchComfyServerWorkflows(baseUrl: string): Promise<string[]> {
   const base = normalizeBaseUrl(baseUrl);
+  let lastError = '';
   for (const path of ['/api/userdata?dir=workflows', '/userdata?dir=workflows']) {
     try {
       const res = await fetch(COMFY_PROXY_PATH, {
         method: 'GET',
         headers: { 'X-Comfy-Target-URL': `${base}${path}` },
       });
-      if (!res.ok) continue;
+      if (!res.ok) {
+        const body = await res.text().catch(() => '');
+        lastError = `HTTP ${res.status}${body ? `: ${body.slice(0, 120)}` : ''}`;
+        continue;
+      }
       const data = await res.json();
       if (Array.isArray(data)) {
         return data
           .map((item) => (typeof item === 'string' ? item : String(item?.path || item?.name || '')))
           .filter((name) => name.toLowerCase().endsWith('.json'));
       }
-    } catch {
-      // try fallback path
+      return [];
+    } catch (e) {
+      lastError = e instanceof Error ? e.message : String(e);
     }
   }
-  return [];
+  throw new Error(
+    `Could not reach ComfyUI at ${base} (${lastError || 'no response'}). Check that ComfyUI is running and the URL in Settings matches.`,
+  );
 }
 
 /**

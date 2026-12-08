@@ -10,6 +10,7 @@ import {
 import {
   getDefaultImageGenConfig,
   loadImageGenConfig,
+  loadImageGenConfigSync,
   type ImageGenConfig,
 } from '@/lib/imageGenClient';
 import {
@@ -90,8 +91,23 @@ const ImageStudio: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState('');
-  const [imageCfg, setImageCfg] = useState<ImageGenConfig | null>(null);
+  const [imageCfg, setImageCfg] = useState<ImageGenConfig | null>(() => loadImageGenConfigSync());
+  const imageCfgRef = useRef<ImageGenConfig | null>(imageCfg);
   const [llmCfg, setLlmCfg] = useState<LLMConfig | null>(null);
+
+  const resolveImageCfg = useCallback(async (): Promise<ImageGenConfig> => {
+    const fresh = await loadImageGenConfig();
+    if (fresh) {
+      imageCfgRef.current = fresh;
+      setImageCfg(fresh);
+      return fresh;
+    }
+    if (imageCfgRef.current) return imageCfgRef.current;
+    const fallback: ImageGenConfig = { ...getDefaultImageGenConfig('comfyui'), apiKey: '' };
+    imageCfgRef.current = fallback;
+    setImageCfg(fallback);
+    return fallback;
+  }, []);
 
   // ComfyUI Workflow-in-a-Box state
   const [workflows, setWorkflows] = useState<SavedComfyWorkflow[]>(() => loadSavedWorkflows());
@@ -234,11 +250,7 @@ const ImageStudio: React.FC = () => {
 
   useEffect(() => {
     (async () => {
-      const cfg = (await loadImageGenConfig()) ?? {
-        ...getDefaultImageGenConfig('comfyui'),
-        apiKey: '',
-      };
-      setImageCfg(cfg);
+      await resolveImageCfg();
       setLlmCfg(await loadConfig());
       await refreshGallery();
       const active = await fetchActiveJob({ kind: 'image', sessionPath: getSessionPath() });
@@ -249,7 +261,7 @@ const ImageStudio: React.FC = () => {
     return () => {
       detachRef.current?.abort();
     };
-  }, [refreshGallery, attachToImageJob]);
+  }, [resolveImageCfg, refreshGallery, attachToImageJob]);
 
   useEffect(() => {
     const handler = () => {
@@ -351,7 +363,8 @@ const ImageStudio: React.FC = () => {
       if (isComfyApiWorkflow(obj)) {
         apiWf = obj;
       } else if (isComfyUiWorkflow(obj)) {
-        const baseUrl = imageCfg?.baseUrl || 'http://127.0.0.1:8188';
+        const cfg = await resolveImageCfg();
+        const baseUrl = cfg.baseUrl || 'http://127.0.0.1:8188';
         setStatus(`Converting UI workflow "${name}" via ComfyUI /object_info…`);
         try {
           const objInfo = await fetchComfyObjectInfo(baseUrl);
@@ -390,7 +403,7 @@ const ImageStudio: React.FC = () => {
       setStatus(`Loaded workflow "${preset.name}".`);
       return preset;
     },
-    [imageCfg, syncSettingsFromWorkflow],
+    [resolveImageCfg, syncSettingsFromWorkflow],
   );
 
   const handleWorkflowFileDrop = useCallback(
@@ -424,7 +437,8 @@ const ImageStudio: React.FC = () => {
   );
 
   const handleFetchServerWorkflows = useCallback(async () => {
-    const baseUrl = imageCfg?.baseUrl || 'http://127.0.0.1:8188';
+    const cfg = await resolveImageCfg();
+    const baseUrl = cfg.baseUrl || 'http://127.0.0.1:8188';
     setFetchingServerWfs(true);
     setError(null);
     try {
@@ -440,11 +454,12 @@ const ImageStudio: React.FC = () => {
     } finally {
       setFetchingServerWfs(false);
     }
-  }, [imageCfg]);
+  }, [resolveImageCfg]);
 
   const handleLoadServerWorkflow = useCallback(
     async (wfFile: string) => {
-      const baseUrl = imageCfg?.baseUrl || 'http://127.0.0.1:8188';
+      const cfg = await resolveImageCfg();
+      const baseUrl = cfg.baseUrl || 'http://127.0.0.1:8188';
       setError(null);
       setStatus(`Loading ${wfFile}…`);
       try {
@@ -455,7 +470,7 @@ const ImageStudio: React.FC = () => {
         setStatus('');
       }
     },
-    [imageCfg, importWorkflowObject],
+    [resolveImageCfg, importWorkflowObject],
   );
 
   const runWorkflowNow = useCallback(
@@ -473,7 +488,8 @@ const ImageStudio: React.FC = () => {
         seed?: number;
       },
     ): Promise<StudioImage[]> => {
-      const baseUrl = imageCfg?.baseUrl || 'http://127.0.0.1:8188';
+      const cfg = await resolveImageCfg();
+      const baseUrl = cfg.baseUrl || 'http://127.0.0.1:8188';
       detachRef.current?.abort();
       const ctrl = new AbortController();
       detachRef.current = ctrl;
@@ -507,7 +523,7 @@ const ImageStudio: React.FC = () => {
       }
     },
     [
-      imageCfg,
+      resolveImageCfg,
       prompt,
       negativePrompt,
       width,
@@ -543,10 +559,7 @@ const ImageStudio: React.FC = () => {
     }
 
     if (!prompt.trim()) return;
-    if (!imageCfg) {
-      setError('Image generator is not configured.');
-      return;
-    }
+    const cfg = await resolveImageCfg();
     setBusy(true);
     setError(null);
     setStatus('Submitting…');
@@ -554,7 +567,7 @@ const ImageStudio: React.FC = () => {
       const { jobId } = await startImageJob({
         sessionPath: getSessionPath(),
         prompt: prompt.trim(),
-        config: imageCfg,
+        config: cfg,
         imageId: generateId(),
         subdir: 'imagestudio/data/images',
       });
@@ -570,7 +583,7 @@ const ImageStudio: React.FC = () => {
     rawJsonDraft,
     activeWorkflow,
     prompt,
-    imageCfg,
+    resolveImageCfg,
     runWorkflowNow,
     attachToImageJob,
   ]);
@@ -583,13 +596,22 @@ const ImageStudio: React.FC = () => {
         return 'success';
       }
       if (action.action_type === 'LIST_WORKFLOWS') {
-        const baseUrl = imageCfg?.baseUrl || 'http://127.0.0.1:8188';
-        const remote = await fetchComfyServerWorkflows(baseUrl).catch(() => []);
-        setServerWorkflows(remote);
+        const cfg = await resolveImageCfg();
+        const baseUrl = cfg.baseUrl || 'http://127.0.0.1:8188';
+        let remote: string[] = [];
+        let comfyServerError: string | undefined;
+        try {
+          remote = await fetchComfyServerWorkflows(baseUrl);
+          setServerWorkflows(remote);
+        } catch (e) {
+          comfyServerError = e instanceof Error ? e.message : String(e);
+        }
         return JSON.stringify({
           activeWorkflowId: selectedWorkflowId,
+          comfyBaseUrl: baseUrl,
           saved: workflows.map((w) => ({ id: w.id, name: w.name, source: w.source })),
           comfyServerWorkflows: remote,
+          ...(comfyServerError ? { comfyServerError } : {}),
         });
       }
       if (action.action_type === 'SELECT_WORKFLOW') {
@@ -607,7 +629,8 @@ const ImageStudio: React.FC = () => {
           syncSettingsFromWorkflow(match.workflow);
           return `success: selected workflow "${match.name}"`;
         }
-        const baseUrl = imageCfg?.baseUrl || 'http://127.0.0.1:8188';
+        const cfg = await resolveImageCfg();
+        const baseUrl = cfg.baseUrl || 'http://127.0.0.1:8188';
         try {
           const obj = await fetchComfyServerWorkflow(baseUrl, target);
           const imported = await importWorkflowObject(target, obj, 'server');
@@ -675,14 +698,15 @@ const ImageStudio: React.FC = () => {
             return `error: ${e instanceof Error ? e.message : String(e)}`;
           }
         }
-        if (!imageCfg || !nextPrompt.trim()) {
-          return 'error: missing prompt or image generator config';
+        const cfg = await resolveImageCfg();
+        if (!nextPrompt.trim()) {
+          return 'error: missing prompt';
         }
         try {
           const { jobId } = await startImageJob({
             sessionPath: getSessionPath(),
             prompt: nextPrompt.trim(),
-            config: imageCfg,
+            config: cfg,
             imageId: generateId(),
             subdir: 'imagestudio/data/images',
           });
@@ -696,7 +720,7 @@ const ImageStudio: React.FC = () => {
     },
     [
       refreshGallery,
-      imageCfg,
+      resolveImageCfg,
       selectedWorkflowId,
       workflows,
       syncSettingsFromWorkflow,
