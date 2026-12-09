@@ -3,8 +3,11 @@ import { Sparkles, X, RefreshCw, Eye, EyeOff, Move } from 'lucide-react';
 import {
   ensureLive2DRuntime,
   fetchLive2DModels,
+  LIVE2D_SDK_URL,
+  Live2DRuntimeMissingError,
   pickExpressionForMood,
   pickReactionMotion,
+  uploadLive2DCoreFile,
   type Live2DModelInfo,
 } from '@/lib/live2dManager';
 import styles from './index.module.scss';
@@ -56,6 +59,10 @@ const Live2DStage: React.FC<Live2DStageProps> = ({
   const [models, setModels] = useState<Live2DModelInfo[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [needsRuntimeCore, setNeedsRuntimeCore] = useState(false);
+  const [uploadingCore, setUploadingCore] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const coreInputRef = useRef<HTMLInputElement>(null);
   const [showControls, setShowControls] = useState(false);
   const [characterHidden, setCharacterHidden] = useState<boolean>(() => {
     try {
@@ -313,6 +320,10 @@ const Live2DStage: React.FC<Live2DStageProps> = ({
       } catch (err) {
         if (!disposed) {
           setStatus('error');
+          if (err instanceof Live2DRuntimeMissingError) {
+            setNeedsRuntimeCore(true);
+            setShowControls(true);
+          }
           setErrorMsg(err instanceof Error ? err.message : String(err));
         }
       }
@@ -336,7 +347,7 @@ const Live2DStage: React.FC<Live2DStageProps> = ({
         // ignore
       }
     };
-  }, [activeInfo?.modelUrl]);
+  }, [activeInfo?.modelUrl, reloadNonce]);
 
   // Reflow position/scale cleanly whenever viewport or layout changes
   useEffect(() => {
@@ -554,6 +565,52 @@ const Live2DStage: React.FC<Live2DStageProps> = ({
               </button>
             </div>
             {errorMsg && <div className={styles.errorText}>{errorMsg}</div>}
+            {needsRuntimeCore && (
+              <div className={styles.section}>
+                <div className={styles.sectionLabel}>Install Live2D Core</div>
+                <div className={styles.posActions}>
+                  <a
+                    href={LIVE2D_SDK_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={styles.chip}
+                    style={{ textDecoration: 'none' }}
+                  >
+                    1. Get Cubism SDK for Web
+                  </a>
+                  <button
+                    type="button"
+                    className={styles.chip}
+                    disabled={uploadingCore}
+                    onClick={() => coreInputRef.current?.click()}
+                  >
+                    {uploadingCore ? 'Importing…' : '2. Import live2dcubismcore.min.js'}
+                  </button>
+                  <input
+                    ref={coreInputRef}
+                    type="file"
+                    accept=".js"
+                    hidden
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!f) return;
+                      setUploadingCore(true);
+                      try {
+                        await uploadLive2DCoreFile(f);
+                        setNeedsRuntimeCore(false);
+                        setErrorMsg(null);
+                        setReloadNonce((n) => n + 1);
+                      } catch (err) {
+                        setErrorMsg(err instanceof Error ? err.message : String(err));
+                      } finally {
+                        setUploadingCore(false);
+                      }
+                    }}
+                  />
+                </div>
+              </div>
+            )}
             {models.length > 1 && onSelectModel && (
               <div className={styles.section}>
                 <div className={styles.sectionLabel}>Model</div>

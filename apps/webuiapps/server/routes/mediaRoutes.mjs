@@ -6,6 +6,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { isAdminRequest } from '../../authServer.mjs';
 import {
   checkUserStorageQuota,
+  getRootDataDir,
   getUserDataDir,
   getUserFilesDir,
   getUserSessionsDir,
@@ -372,10 +373,59 @@ export function registerMediaRoutes(stack, { webuiRoot }) {
     return Array.from(map.values());
   }
 
-  stack.use('/api/live2d', (req, res) => {
+  stack.use('/api/live2d', async (req, res) => {
     const userDir = getUserDataDir(req.openroomUser ?? null);
+    const runtimeDir = join(getRootDataDir(), 'live2d', 'runtime');
+    const coreFile = join(runtimeDir, 'live2dcubismcore.min.js');
     const url = new URL(req.url || '/', 'http://localhost');
     const pathname = url.pathname.replace(/\/+$/, '') || '/';
+
+    if (pathname === '/runtime/status' && req.method === 'GET') {
+      sendJson(res, 200, {
+        installed: fs.existsSync(coreFile),
+        sdkUrl: 'https://www.live2d.com/en/sdk/download/web/',
+      });
+      return;
+    }
+
+    if (pathname === '/runtime/live2dcubismcore.min.js' && req.method === 'GET') {
+      if (!fs.existsSync(coreFile)) {
+        sendJson(res, 404, {
+          error: 'Live2D Cubism Core is not installed. Import live2dcubismcore.min.js from Live2D SDK for Web.',
+          sdkUrl: 'https://www.live2d.com/en/sdk/download/web/',
+        });
+        return;
+      }
+      res.writeHead(200, {
+        'Content-Type': 'application/javascript; charset=utf-8',
+        'Cache-Control': 'private, max-age=86400',
+      });
+      fs.createReadStream(coreFile).pipe(res);
+      return;
+    }
+
+    if (pathname === '/runtime/upload' && req.method === 'POST') {
+      if (!isAdminRequest(req)) {
+        sendJson(res, 403, { error: 'Admin privileges required' });
+        return;
+      }
+      try {
+        const buf = await readRequestBuffer(req, 5 * 1024 * 1024);
+        const text = buf.toString('utf-8');
+        if (!text.includes('Live2DCubismCore')) {
+          sendJson(res, 400, {
+            error: 'File does not look like live2dcubismcore.min.js (missing Live2DCubismCore symbol).',
+          });
+          return;
+        }
+        fs.mkdirSync(runtimeDir, { recursive: true });
+        fs.writeFileSync(coreFile, buf);
+        sendJson(res, 200, { ok: true, installed: true });
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+      }
+      return;
+    }
 
     if (pathname === '/' && req.method === 'GET') {
       const models = listAllModels(userDir).map(({ dir: _dir, ...pub }) => pub);

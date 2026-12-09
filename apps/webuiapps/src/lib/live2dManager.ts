@@ -44,10 +44,50 @@ function loadScript(src: string): Promise<void> {
   });
 }
 
+export const LIVE2D_SDK_URL = 'https://www.live2d.com/en/sdk/download/web/';
+
+export class Live2DRuntimeMissingError extends Error {
+  constructor() {
+    super(
+      'Live2D Cubism Core is not installed yet. Download the free Live2D Cubism SDK for Web and import live2dcubismcore.min.js.',
+    );
+    this.name = 'Live2DRuntimeMissingError';
+  }
+}
+
+export async function checkLive2DRuntimeInstalled(): Promise<boolean> {
+  try {
+    const res = await fetch('/api/live2d/runtime/status', { cache: 'no-store' });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { installed?: boolean };
+    return Boolean(data.installed);
+  } catch {
+    return false;
+  }
+}
+
+export async function uploadLive2DCoreFile(file: File): Promise<void> {
+  const buf = await file.arrayBuffer();
+  const res = await fetch('/api/live2d/runtime/upload', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/javascript' },
+    body: buf,
+  });
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error || `Upload failed (${res.status})`);
+  }
+  runtimePromise = null;
+}
+
 export function ensureLive2DRuntime(): Promise<void> {
   if (!runtimePromise) {
     runtimePromise = (async () => {
-      await loadScript('/vendor/live2d/live2dcubismcore.min.js');
+      const installed = await checkLive2DRuntimeInstalled();
+      if (!installed) {
+        throw new Live2DRuntimeMissingError();
+      }
+      await loadScript('/api/live2d/runtime/live2dcubismcore.min.js');
       await loadScript('/vendor/live2d/pixi.min.js');
       await loadScript('/vendor/live2d/cubism4.min.js');
     })().catch((err) => {

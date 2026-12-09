@@ -153,5 +153,33 @@ describe('Standalone OpenBloom Node server (server.mjs)', () => {
     expect(termRes.status).toBe(200);
     const termJson = (await termRes.json()) as { enabled: boolean };
     expect(typeof termJson.enabled).toBe('boolean');
+
+    // 5. Live2D drop-in runtime stub works cleanly
+    const l2dBefore = await fetch(`${base}/api/live2d/runtime/status`, { headers: authHeaders });
+    expect(l2dBefore.status).toBe(200);
+    expect((await l2dBefore.json()).installed).toBe(false);
+
+    const l2dBad = await fetch(`${base}/api/live2d/runtime/upload`, {
+      method: 'POST',
+      headers: { ...authHeaders, 'Content-Type': 'application/javascript' },
+      body: 'console.log("not cubism");',
+    });
+    expect(l2dBad.status).toBe(400);
+
+    const l2dGood = await fetch(`${base}/api/live2d/runtime/upload`, {
+      method: 'POST',
+      headers: { ...authHeaders, 'Content-Type': 'application/javascript' },
+      body: 'window.Live2DCubismCore = {};',
+    });
+    expect(l2dGood.status).toBe(200);
+
+    const l2dAfter = await fetch(`${base}/api/live2d/runtime/status`, { headers: authHeaders });
+    expect((await l2dAfter.json()).installed).toBe(true);
+
+    const l2dScript = await fetch(`${base}/api/live2d/runtime/live2dcubismcore.min.js`, {
+      headers: authHeaders,
+    });
+    expect(l2dScript.status).toBe(200);
+    expect(await l2dScript.text()).toContain('Live2DCubismCore');
   });
 });

@@ -117,3 +117,6 @@ llama-swap/
 dist-appimage/
 packaging/appimage/.cache/
 packaging/appimage/.work/
+
+# Proprietary Live2D Cubism Core (user-supplied at runtime, never committed)
+live2dcubismcore.min.js
