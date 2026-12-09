@@ -13,6 +13,7 @@ import { createMiddlewareStack } from './httpUtils.mjs';
 import { registerSessionRoutes } from './routes/sessionRoutes.mjs';
 import { registerProxyRoutes } from './routes/proxyRoutes.mjs';
 import { registerMediaRoutes } from './routes/mediaRoutes.mjs';
+import { registerPiRoutes } from './routes/piRoutes.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const WEBUI_ROOT = resolve(HERE, '..');
@@ -43,6 +44,7 @@ export function createOpenBloomMiddleware(options = {}) {
   registerProxyRoutes(stack);
   const { logFile } = registerSessionRoutes(stack, { webuiRoot });
   registerMediaRoutes(stack, { webuiRoot });
+  registerPiRoutes(stack);
 
   return {
     middleware: stack.handle,

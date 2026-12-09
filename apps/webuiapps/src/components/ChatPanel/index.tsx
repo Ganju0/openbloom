@@ -22,6 +22,7 @@ import {
   ImagePlus,
   SlidersHorizontal,
   PanelLeft,
+  Bot,
 } from 'lucide-react';
 import {
   chat,
@@ -860,6 +861,15 @@ const ChatPanel: React.FC<{
   const [openBubbleMenuId, setOpenBubbleMenuId] = useState<string | null>(null);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [showComposerMenu, setShowComposerMenu] = useState(false);
+  const [agentMode, setAgentMode] = useState(() => {
+    try {
+      return localStorage.getItem('openroom-agent-mode') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const agentModeRef = useRef(agentMode);
+  agentModeRef.current = agentMode;
   const [composerMenuPos, setComposerMenuPos] = useState<{ left: number; bottom: number } | null>(
     null,
   );
@@ -2487,6 +2497,86 @@ const ChatPanel: React.FC<{
     [compareRun],
   );
 
+  // Pi agent turn: one-shot CLI per message, streamed back as NDJSON.
+  const runPiAgentTurn = useCallback(
+    async (prompt: string, signal: AbortSignal) => {
+      setStreamingText('');
+      setActiveToolStatus(null);
+      const res = await fetch('/api/pi/agent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt, chatId: activeChatId, sessionPath }),
+        signal,
+      });
+      if (!res.ok || !res.body) {
+        const detail = await res.text().catch(() => '');
+        throw new Error(
+          `pi agent failed (${res.status}${detail ? `: ${detail.slice(0, 160)}` : ''})`,
+        );
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let text = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let index;
+        while ((index = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.slice(0, index).trim();
+          buffer = buffer.slice(index + 1);
+          if (!line) continue;
+          let event: Record<string, unknown>;
+          try {
+            event = JSON.parse(line) as Record<string, unknown>;
+          } catch {
+            continue;
+          }
+          const type = event.type;
+          if (type === 'message_update') {
+            const update = event.assistantMessageEvent as Record<string, unknown> | undefined;
+            if (update?.type === 'text_delta' && typeof update.delta === 'string') {
+              text += update.delta;
+              setStreamingText(text);
+            } else if (update?.type === 'text_end' && !text && typeof update.content === 'string') {
+              text = update.content;
+              setStreamingText(text);
+            }
+          } else if (type === 'tool_execution_start') {
+            setActiveToolStatus(`${String(event.toolName ?? 'tool')}…`);
+          } else if (type === 'agent_end') {
+            const msgs = Array.isArray(event.messages) ? event.messages : [];
+            const last = [...msgs].reverse().find((m) => m?.role === 'assistant') as
+              | { content?: unknown }
+              | undefined;
+            const content = last?.content;
+            if (Array.isArray(content)) {
+              const blocks = content
+                .filter((b) => (b as Record<string, unknown>)?.type === 'text')
+                .map((b) => String((b as Record<string, unknown>).text ?? ''))
+                .join('');
+              if (blocks && !text.trim()) {
+                text = blocks;
+                setStreamingText(text);
+              }
+            }
+          } else if (type === 'pi_error') {
+            throw new Error(String(event.message ?? 'pi error'));
+          }
+        }
+      }
+      setStreamingText('');
+      setActiveToolStatus(null);
+      const finalText = text.trim();
+      if (finalText) {
+        addMessage({ id: String(Date.now()), role: 'assistant', content: finalText });
+        setChatHistory((prev) => [...prev, { role: 'assistant', content: finalText }]);
+      }
+    },
+    [activeChatId, sessionPath, addMessage],
+  );
+
   const handleSend = useCallback(
     async (overrideText?: string) => {
       const text = overrideText ?? input.trim();
@@ -2496,7 +2586,7 @@ const ChatPanel: React.FC<{
       hardStopRef.current = false;
       const resolvedActive = resolveActiveModel(modelsRegistry, config);
       const activeCfg = resolvedActive?.config ?? config;
-      if (!hasUsableLLMConfig(activeCfg)) {
+      if (!agentModeRef.current && !hasUsableLLMConfig(activeCfg)) {
         openWindow(24);
         return;
       }
@@ -2659,6 +2749,28 @@ const ChatPanel: React.FC<{
         return;
       }
 
+      if (agentModeRef.current) {
+        const controller = new AbortController();
+        abortRef.current = controller;
+        setLoading(true);
+        try {
+          await runPiAgentTurn(text, controller.signal);
+        } catch (err) {
+          if (!controller.signal.aborted) {
+            logger.error('ChatPanel', 'pi agent error:', err);
+            addMessage({
+              id: String(Date.now()),
+              role: 'assistant',
+              content: `Agent error: ${err instanceof Error ? err.message : String(err)}`,
+            });
+          }
+        } finally {
+          abortRef.current = null;
+          setLoading(false);
+        }
+        return;
+      }
+
       const controller = new AbortController();
       abortRef.current = controller;
       setLoading(true);
@@ -2693,6 +2805,7 @@ const ChatPanel: React.FC<{
       modelsRegistry,
       lorebookCollection,
       systemPromptOverride,
+      runPiAgentTurn,
     ],
   );
 
@@ -2920,6 +3033,18 @@ const ChatPanel: React.FC<{
       return opening;
     });
   }, [config, modelsRegistry.connections]);
+
+  const toggleAgentMode = useCallback(() => {
+    setAgentMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('openroom-agent-mode', next ? '1' : '0');
+      } catch {
+        // storage unavailable
+      }
+      return next;
+    });
+  }, []);
 
   const handleToggleComposerMenu = useCallback(() => {
     setShowComposerMenu((prev) => {
@@ -5362,6 +5487,18 @@ ${postHistory}`,
             >
               <Brain size={14} style={{ opacity: modelThinking ? 1 : 0.45 }} />
               <span>Thinking: {modelThinking ? 'ON' : 'OFF'}</span>
+            </button>
+            <button
+              type="button"
+              className={styles.composerMenuItem}
+              onClick={() => {
+                toggleAgentMode();
+                setShowComposerMenu(false);
+              }}
+              data-testid="agent-mode-toggle"
+            >
+              <Bot size={14} style={{ opacity: agentMode ? 1 : 0.45 }} />
+              <span>Agent mode (pi): {agentMode ? 'ON' : 'OFF'}</span>
             </button>
             <button
               type="button"
