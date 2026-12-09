@@ -12,6 +12,7 @@ import {
   BarChart3,
   ChevronDown,
   ChevronRight,
+  AppWindow,
 } from 'lucide-react';
 import {
   DEFAULT_COLLECTION,
@@ -26,12 +27,19 @@ import {
   type DisplayMessage,
 } from '@/lib/chatHistoryStorage';
 import {
+  DEFAULT_MOD_COLLECTION,
+  loadModCollection,
+  loadModCollectionSync,
+  type ModCollection,
+} from '@/lib/modManager';
+import {
   deleteChatSnapshot,
   loadChatIndex,
   loadChatSnapshot,
   type ChatEntry,
 } from '@/lib/chatStore';
 import { closeWindow } from '@/lib/windowManager';
+import { useIsMobile } from '@/lib/useIsMobile';
 import styles from './index.module.scss';
 
 interface TreeNode {
@@ -89,7 +97,10 @@ const ChatsManagerApp: React.FC = () => {
     () => loadCharacterCollectionSync() ?? DEFAULT_COLLECTION,
   );
   const character = getActiveCharacter(collection);
-  const modId = character.mod_id ?? 'free';
+  const [modCollection, setModCollection] = useState<ModCollection | null>(() =>
+    loadModCollectionSync(),
+  );
+  const modId = character.mod_id ?? (modCollection ?? DEFAULT_MOD_COLLECTION).activeId;
   const sessionPath = buildSessionPath(character.id, modId);
 
   const [entries, setEntries] = useState<ChatEntry[]>([]);
@@ -98,10 +109,14 @@ const ChatsManagerApp: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
   const [expandedMsgIds, setExpandedMsgIds] = useState<Record<string, boolean>>({});
+  const isMobile = useIsMobile();
 
   useEffect(() => {
     void loadCharacterCollection()
       .then((col) => col && setCollection(col))
+      .catch(() => {});
+    void loadModCollection()
+      .then((col) => col && setModCollection(col))
       .catch(() => {});
     const handler = (e: Event) => {
       const next = (e as CustomEvent<CharacterCollection>).detail;
@@ -200,6 +215,13 @@ const ChatsManagerApp: React.FC = () => {
     closeWindow(25);
   };
 
+  const handleOpenInWindow = (chatId: string) => {
+    const title = entries.find((e) => e.id === chatId)?.title;
+    window.dispatchEvent(
+      new CustomEvent('openroom-open-chat-window', { detail: { chatId, title } }),
+    );
+  };
+
   const handleDelete = async (chatId: string) => {
     await deleteChatSnapshot(sessionPath, chatId);
     void refreshIndex();
@@ -222,7 +244,7 @@ const ChatsManagerApp: React.FC = () => {
   const toggleMsg = (id: string) => setExpandedMsgIds((prev) => ({ ...prev, [id]: !prev[id] }));
 
   return (
-    <div className={styles.app} data-testid="chats-manager-app">
+    <div className={styles.app} data-testid="chats-manager-app" data-session-path={sessionPath}>
       <div className={styles.topBar}>
         <div className={styles.titleRow}>
           <GitBranch size={17} />
@@ -308,6 +330,16 @@ const ChatsManagerApp: React.FC = () => {
                   >
                     <ExternalLink size={13} /> Open in Chat
                   </button>
+                  {!isMobile && (
+                    <button
+                      type="button"
+                      className={styles.ghostBtn}
+                      onClick={() => handleOpenInWindow(selectedId)}
+                      data-testid="chats-open-window-btn"
+                    >
+                      <AppWindow size={13} /> Open in window
+                    </button>
+                  )}
                   <button type="button" className={styles.ghostBtn} onClick={handleExport}>
                     <Download size={13} /> Export
                   </button>

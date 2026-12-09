@@ -600,6 +600,10 @@ const ChatPanel: React.FC<{
   onCycleChatMode?: () => void;
   mobileCollapsed?: boolean;
   onMobileCollapsedChange?: (collapsed: boolean) => void;
+  /** Bind this panel to one chat id (desktop chat windows) instead of the active chat. */
+  pinnedChatId?: string;
+  /** Render as a window body: fill the parent instead of the fixed desktop panel. */
+  windowed?: boolean;
 }> = ({
   visible = true,
   zIndex,
@@ -607,6 +611,8 @@ const ChatPanel: React.FC<{
   immersion = false,
   mobileCollapsed = false,
   onMobileCollapsedChange,
+  pinnedChatId,
+  windowed = false,
 }) => {
   // Character + Mod state (collection-based)
   const [charCollection, setCharCollection] = useState<CharacterCollection>(
@@ -1213,15 +1219,17 @@ const ChatPanel: React.FC<{
       } catch {
         // storage unavailable
       }
-      const id = index.some((e) => e.id === stored) ? stored! : index[0]?.id;
+      const id = pinnedChatId || (index.some((e) => e.id === stored) ? stored! : index[0]?.id);
       if (!id) {
         seedPrologue();
         return;
       }
-      try {
-        localStorage.setItem(activeChatKey(sessionPath), id);
-      } catch {
-        // storage unavailable
+      if (!pinnedChatId) {
+        try {
+          localStorage.setItem(activeChatKey(sessionPath), id);
+        } catch {
+          // storage unavailable
+        }
       }
       const data = await loadChatSnapshot(sessionPath, id);
       if (cancelled) return;
@@ -1292,6 +1300,7 @@ const ChatPanel: React.FC<{
     character,
     generateOpeningReplies,
     activateLoadedChat,
+    pinnedChatId,
   ]);
 
   // Load configs from file (async override).
@@ -2417,6 +2426,7 @@ const ChatPanel: React.FC<{
 
   // Allow external Chats Manager app to switch active chat/branch
   useEffect(() => {
+    if (pinnedChatId) return;
     const onSelectChat = (e: Event) => {
       const chatId = (e as CustomEvent<{ chatId?: string }>).detail?.chatId;
       if (!chatId) return;
@@ -2434,7 +2444,7 @@ const ChatPanel: React.FC<{
     };
     window.addEventListener('openroom-select-chat', onSelectChat);
     return () => window.removeEventListener('openroom-select-chat', onSelectChat);
-  }, [applySnapshot, activateLoadedChat]);
+  }, [applySnapshot, activateLoadedChat, pinnedChatId]);
 
   // Helper to toggle a model in/out of Multi-Model Compare
   const toggleCompareTarget = useCallback(
@@ -4129,7 +4139,7 @@ ${postHistory}`,
           isMobileImmersion ? styles.mobileImmersion : ''
         } ${immersionCollapsed ? styles.mobileImmersionCollapsed : ''} ${
           !isMobile && desktopFloat ? styles.desktopFloating : ''
-        }`}
+        } ${windowed ? styles.panelWindowed : ''}`}
         data-testid="chat-panel"
         style={
           {
@@ -4167,7 +4177,9 @@ ${postHistory}`,
                               : `${mobileChatHeight}dvh`,
                             maxHeight: 'calc(100dvh - 34px)',
                           }
-              : desktopPanelStyle),
+              : windowed
+                ? {}
+                : desktopPanelStyle),
             '--chat-scrim': String(chatScrim),
             '--chat-scrim-mid': String(chatScrimMid),
             '--chat-scrim-top': String(chatScrimTop),
@@ -4184,7 +4196,7 @@ ${postHistory}`,
           if (showModelSwitcher) setShowModelSwitcher(false);
         }}
       >
-        {!isMobile && (
+        {!isMobile && !windowed && (
           <div
             className={styles.desktopResizeHandle}
             onPointerDown={handleDesktopResizeStart}

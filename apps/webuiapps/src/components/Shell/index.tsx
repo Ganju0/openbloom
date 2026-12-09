@@ -52,6 +52,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import ChatPanel from '../ChatPanel';
+import ChatWindow from '../ChatWindow';
 import AppWindow from '../AppWindow';
 import Live2DStage from '../Live2DStage';
 import KeyedVideoStage from '../KeyedVideoStage';
@@ -143,7 +144,19 @@ const CHARACTERS_APP_ID = 21;
 const TILING_STORAGE_KEY = 'openroom-desktop-tiling';
 const MOBILE_CHAT_COLLAPSED_KEY = 'openroom-mobile-chat-collapsed';
 const OPEN_WINDOWS_STORAGE_KEY = 'openroom-open-windows';
+const CHAT_WINDOWS_STORAGE_KEY = 'openroom-chat-windows';
 const RECENT_SCENES_STORAGE_KEY = 'openroom-recent-scenes';
+
+interface ShellChatWindow {
+  id: string;
+  chatId: string;
+  title: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  zIndex: number;
+}
 
 interface RecentSceneItem {
   url: string;
@@ -387,6 +400,25 @@ const Shell: React.FC = () => {
   const lastCharWallpaperRef = useRef<string | null>(null);
   const [chatZIndex, setChatZIndex] = useState(() => claimZIndex());
   const windows = useWindows();
+  const [chatWindows, setChatWindows] = useState<ShellChatWindow[]>(() => {
+    try {
+      const raw = localStorage.getItem(CHAT_WINDOWS_STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .filter(
+          (w): w is ShellChatWindow =>
+            !!w &&
+            typeof w.chatId === 'string' &&
+            typeof w.x === 'number' &&
+            typeof w.y === 'number',
+        )
+        .map((w) => ({ ...w, zIndex: typeof w.zIndex === 'number' ? w.zIndex : claimZIndex() }));
+    } catch {
+      return [];
+    }
+  });
   // Persist mobile chat collapsed and open windows across reloads/sleep.
 
   useEffect(() => {
@@ -443,6 +475,49 @@ const Shell: React.FC = () => {
       // ignore
     }
   }, [windows]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CHAT_WINDOWS_STORAGE_KEY, JSON.stringify(chatWindows));
+    } catch {
+      // ignore
+    }
+  }, [chatWindows]);
+
+  // Desktop chat windows: one ChatPanel per chat, opened from the Chats app.
+  useEffect(() => {
+    const handler = (e: Event) => {
+      if (isMobile) return;
+      const detail = (e as CustomEvent<{ chatId?: string; title?: string }>).detail;
+      const chatId = detail?.chatId;
+      if (!chatId) return;
+      setChatWindows((prev) => {
+        const zIndex = claimZIndex();
+        const existing = prev.find((w) => w.chatId === chatId);
+        if (existing) {
+          return prev.map((w) =>
+            w.chatId === chatId ? { ...w, title: detail?.title || w.title, zIndex } : w,
+          );
+        }
+        const index = prev.length;
+        return [
+          ...prev,
+          {
+            id: `cw-${chatId}`,
+            chatId,
+            title: detail?.title || 'Chat',
+            x: Math.max(40, 72 + index * 32),
+            y: Math.max(24, 56 + index * 32),
+            width: 460,
+            height: 620,
+            zIndex,
+          },
+        ];
+      });
+    };
+    window.addEventListener('openroom-open-chat-window', handler);
+    return () => window.removeEventListener('openroom-open-chat-window', handler);
+  }, [isMobile]);
 
   // Home button: minimize open apps, collapse chat, close overlays -> back to desktop & app list!
   const handleMobileHome = useCallback(() => {
@@ -1854,6 +1929,32 @@ const Shell: React.FC = () => {
       {windows.map((win) => (
         <AppWindow key={win.appId} win={win} />
       ))}
+
+      {/* Desktop chat windows — one chat per window, opened from the Chats app */}
+      {!isMobile &&
+        chatWindows.map((w) => (
+          <ChatWindow
+            key={w.id}
+            chatId={w.chatId}
+            title={w.title}
+            x={w.x}
+            y={w.y}
+            width={w.width}
+            height={w.height}
+            zIndex={w.zIndex}
+            onClose={() => setChatWindows((prev) => prev.filter((item) => item.id !== w.id))}
+            onFocus={() =>
+              setChatWindows((prev) =>
+                prev.map((item) => (item.id === w.id ? { ...item, zIndex: claimZIndex() } : item)),
+              )
+            }
+            onGeometryChange={(geometry) =>
+              setChatWindows((prev) =>
+                prev.map((item) => (item.id === w.id ? { ...item, ...geometry } : item)),
+              )
+            }
+          />
+        ))}
 
       {/* Chat Panel — always mounted to preserve chat history */}
       <ChatPanel
