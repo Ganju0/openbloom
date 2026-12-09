@@ -22,6 +22,7 @@ import {
   WEBUI_ROOT,
 } from './server/createAppMiddleware.mjs';
 import { createStaticHandler } from './server/httpUtils.mjs';
+import { shutdownPiSessions } from './server/piRpcSession.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -114,6 +115,7 @@ if (isDirectEntry) {
   })
     .then(({ close }) => {
       const shutdown = () => {
+        shutdownPiSessions();
         close()
           .catch(() => {})
           .finally(() => process.exit(0));

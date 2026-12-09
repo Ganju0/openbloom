@@ -1,15 +1,16 @@
 /**
  * Pi agent bridge (/api/pi/agent).
  *
- * One-shot CLI mode: each message spawns `pi --mode json` in the active
- * session folder with a stable session id, so pi keeps per-chat context
- * between messages. stdout JSONL is forwarded to the browser as NDJSON.
+ * One long-lived `pi --mode rpc` child per chat (see piRpcSession.mjs), with a
+ * stable session id and cwd in the active session folder. Each HTTP request
+ * sends one prompt and streams the session's JSONL events back as NDJSON until
+ * pi settles. A disconnected request aborts the run instead of killing pi.
  */
-import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { getUserSessionsDir, sanitizeRelPath } from '../../dataStore.mjs';
 import { readRequestBuffer, sendJson } from '../httpUtils.mjs';
+import { getPiSession } from '../piRpcSession.mjs';
 
 const SYSTEM_PROMPT = `You are the OpenBloom agent, embedded in the OpenBloom desktop app.
 The current working directory is the user's active session folder. Its layout:
@@ -20,6 +21,20 @@ Read and edit those files to answer questions and perform tasks. Keep replies sh
 concrete; never invent file contents. Do not touch files outside this folder.`;
 
 const ALLOWED_TOOLS = 'read,write,edit,glob,grep';
+
+function sessionArgs(chatId) {
+  return [
+    '--approve',
+    '--session-id',
+    chatId,
+    '--tools',
+    ALLOWED_TOOLS,
+    '--thinking',
+    'off',
+    '--append-system-prompt',
+    SYSTEM_PROMPT,
+  ];
+}
 
 export function registerPiRoutes(stack) {
   stack.use('/api/pi/agent', async (req, res) => {
@@ -58,36 +73,17 @@ export function registerPiRoutes(stack) {
       return;
     }
 
-    const args = [
-      '--mode',
-      'json',
-      '--approve',
-      '--session-id',
-      chatId,
-      '--tools',
-      ALLOWED_TOOLS,
-      '--thinking',
-      'off',
-      '--append-system-prompt',
-      SYSTEM_PROMPT,
-      '--',
-      prompt,
-    ];
-
-    let child;
-    try {
-      child = spawn('pi', args, { cwd, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
-    } catch (err) {
-      sendJson(res, 500, { error: `Could not start pi: ${String(err)}` });
+    const session = getPiSession({ chatId, cwd, args: sessionArgs(chatId) });
+    if (session.exited) {
+      sendJson(res, 503, {
+        error: 'pi is not installed or not on PATH. Install pi, or turn off agent mode.',
+      });
       return;
     }
-
-    let finished = false;
-    let stderr = '';
-    const write = (record) => {
-      if (finished || res.writableEnded) return;
-      res.write(`${JSON.stringify(record)}\n`);
-    };
+    if (session.busy) {
+      sendJson(res, 409, { error: 'pi is already working on a prompt for this chat' });
+      return;
+    }
 
     res.writeHead(200, {
       'Content-Type': 'application/x-ndjson; charset=utf-8',
@@ -95,61 +91,33 @@ export function registerPiRoutes(stack) {
       Connection: 'keep-alive',
     });
 
-    let buffer = '';
-    child.stdout.setEncoding('utf-8');
-    child.stdout.on('data', (chunk) => {
-      buffer += chunk;
-      let index;
-      while ((index = buffer.indexOf('\n')) >= 0) {
-        const line = buffer.slice(0, index).replace(/\r$/, '');
-        buffer = buffer.slice(index + 1);
-        if (!line.trim()) continue;
-        let event;
-        try {
-          event = JSON.parse(line);
-        } catch {
-          continue;
-        }
-        write(event);
-      }
-    });
+    const write = (record) => {
+      if (res.writableEnded) return;
+      res.write(`${JSON.stringify(record)}\n`);
+    };
 
-    child.stderr.setEncoding('utf-8');
-    child.stderr.on('data', (chunk) => {
-      stderr = `${stderr}${chunk}`.slice(-4000);
-    });
-
-    const finish = (error) => {
-      if (finished) return;
-      finished = true;
-      if (buffer.trim()) {
-        try {
-          write(JSON.parse(buffer));
-        } catch {
-          // ignore trailing partial line
-        }
-      }
-      if (error) write({ type: 'pi_error', message: error });
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
       res.end();
     };
 
-    child.on('error', (err) => {
-      finish(
-        err && err.code === 'ENOENT'
-          ? 'pi is not installed or not on PATH. Install pi, or turn off agent mode.'
-          : `pi failed: ${err.message}`,
-      );
-    });
-    child.on('close', (code) => {
-      if (code && code !== 0) {
-        finish(stderr.trim().split('\n').slice(-3).join(' | ') || `pi exited with code ${code}`);
-      } else {
-        finish();
-      }
-    });
+    try {
+      session.prompt(prompt, (event) => {
+        write(event);
+        if (event.type === 'agent_settled' || event.type === 'pi_error') finish();
+      });
+    } catch (err) {
+      write({
+        type: 'pi_error',
+        message: err instanceof Error ? err.message : String(err),
+      });
+      finish();
+    }
 
     req.on('close', () => {
-      if (!child.killed) child.kill('SIGTERM');
+      if (!done) session.abort();
     });
   });
 }
