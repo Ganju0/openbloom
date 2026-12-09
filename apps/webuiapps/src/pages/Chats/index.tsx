@@ -26,6 +26,12 @@ import {
   type DisplayMessage,
 } from '@/lib/chatHistoryStorage';
 import {
+  DEFAULT_MOD_COLLECTION,
+  loadModCollection,
+  loadModCollectionSync,
+  type ModCollection,
+} from '@/lib/modManager';
+import {
   deleteChatSnapshot,
   loadChatIndex,
   loadChatSnapshot,
@@ -89,7 +95,10 @@ const ChatsManagerApp: React.FC = () => {
     () => loadCharacterCollectionSync() ?? DEFAULT_COLLECTION,
   );
   const character = getActiveCharacter(collection);
-  const modId = character.mod_id ?? 'free';
+  const [modCollection, setModCollection] = useState<ModCollection | null>(() =>
+    loadModCollectionSync(),
+  );
+  const modId = character.mod_id ?? (modCollection ?? DEFAULT_MOD_COLLECTION).activeId;
   const sessionPath = buildSessionPath(character.id, modId);
 
   const [entries, setEntries] = useState<ChatEntry[]>([]);
@@ -102,6 +111,9 @@ const ChatsManagerApp: React.FC = () => {
   useEffect(() => {
     void loadCharacterCollection()
       .then((col) => col && setCollection(col))
+      .catch(() => {});
+    void loadModCollection()
+      .then((col) => col && setModCollection(col))
       .catch(() => {});
     const handler = (e: Event) => {
       const next = (e as CustomEvent<CharacterCollection>).detail;
