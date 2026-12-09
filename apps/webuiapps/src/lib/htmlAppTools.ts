@@ -119,7 +119,7 @@ export function getHtmlAppToolDefinitions(): Array<{
       function: {
         name: WALLPAPER_TOOL,
         description:
-          'Generate and immediately apply a full-screen animated or procedural single-file HTML/CSS/JS live wallpaper behind the desktop and chat (for example: drifting cherry blossoms, rainy neon window, aurora sky, starry space, cozy fireplace, cyberpunk city, or WebGL/Canvas ambient art). Provide one complete self-contained HTML document (inline CSS/JS, CDN scripts allowed, max 300 KB). Ensure html/body use margin:0; width:100vw; height:100vh; overflow:hidden; guard canvas dimensions (> 0) and animation loops with try/catch. Pointer events are disabled on wallpapers so keep it purely visual/ambient.',
+          'Generate and immediately apply a full-screen animated or procedural single-file HTML/CSS/JS live wallpaper behind the desktop and chat (for example: drifting cherry blossoms, rainy neon window, aurora sky, starry space, cozy fireplace, cyberpunk city, or WebGL/Canvas ambient art). Provide one complete self-contained HTML document (inline CSS/JS, CDN scripts allowed, max 300 KB). Ensure html/body use margin:0; width:100vw; height:100vh; overflow:hidden; guard canvas dimensions (> 0) and animation loops with try/catch. It runs continuously behind the app, so keep it cheap: it renders at 1x pixel ratio and 30fps, so pre-render static layers and sprites once and avoid per-frame shadowBlur, filters, blur, and full-screen mix-blend-mode over animated content. Pointer events are disabled on wallpapers so keep it purely visual/ambient.',
         parameters: {
           type: 'object',
           properties: {

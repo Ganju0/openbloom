@@ -21,6 +21,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- HTML wallpapers now render at a capped 30 fps and 1x pixel ratio, so a busy animated wallpaper no
+  longer pins the GPU while sitting behind the app.
 - On page load the chat model now follows the model llama-swap has loaded, so the first message no
   longer unloads it. Selecting a different model still sends requests to that model.
 - OpenAI-compatible endpoints (TabbyAPI, vLLM, OpenAI) no longer receive the llama.cpp-only
