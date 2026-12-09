@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { initVibeApp, AppLifecycle } from '@gui/vibe-container';
 import {
@@ -123,6 +123,9 @@ const Album: React.FC = () => {
   const { t, i18n } = useTranslation('album');
   const [items, setItems] = useState<ImageItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const uploadInputRef = useRef<HTMLInputElement>(null);
   // Preview uses index, -1 means unselected (grid view)
   const [previewIndex, setPreviewIndex] = useState(-1);
 
@@ -336,6 +339,45 @@ const Album: React.FC = () => {
     }
   }, []);
 
+  const handleUploadImage = useCallback(
+    async (file: File) => {
+      setUploading(true);
+      setUploadError(null);
+      try {
+        const buf = await file.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        let bin = '';
+        const chunk = 0x8000;
+        for (let i = 0; i < bytes.length; i += chunk) {
+          bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+        }
+        const base64 = btoa(bin);
+        const mime = file.type || 'image/png';
+        const ext = (file.name.split('.').pop() || 'png').toLowerCase();
+        const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const fileName = `${id}.${ext}`;
+        await idb.putBinaryFile(`apps/album/data/images/${fileName}`, base64, mime);
+        const session = getSessionPath();
+        const full = session
+          ? `${session}/apps/album/data/images/${fileName}`
+          : `apps/album/data/images/${fileName}`;
+        const src = `/api/session-data?path=${encodeURIComponent(full)}`;
+        await albumFileApi.writeFile(`${IMAGES_DIR}/${id}.json`, {
+          id,
+          src,
+          createdAt: Date.now(),
+        });
+        await refreshFromCloud();
+        window.dispatchEvent(new CustomEvent('openroom-gallery-updated'));
+      } catch (err) {
+        setUploadError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setUploading(false);
+      }
+    },
+    [refreshFromCloud],
+  );
+
   // ============ Loading ============
   if (isLoading) {
     return (
@@ -351,6 +393,29 @@ const Album: React.FC = () => {
     <div className={styles.album}>
       {/* Grid view */}
       <div className={styles.gridWrap}>
+        <div className={styles.gridToolbar}>
+          <button
+            type="button"
+            className={styles.uploadBtn}
+            onClick={() => uploadInputRef.current?.click()}
+            disabled={uploading}
+            data-testid="album-upload"
+          >
+            {uploading ? t('uploading') : t('upload')}
+          </button>
+          <input
+            ref={uploadInputRef}
+            type="file"
+            accept="image/*"
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) void handleUploadImage(file);
+              e.target.value = '';
+            }}
+          />
+        </div>
+        {uploadError && <p className={styles.uploadError}>{uploadError}</p>}
         {items.length === 0 ? (
           <div className={styles.emptyState}>
             <p>{t('empty')}</p>

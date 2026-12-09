@@ -2,7 +2,7 @@
  * Session, user config, per-user JSON stores, HTML app storage, and debug log routes.
  */
 import * as fs from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   checkUserStorageQuota,
   getRootDataDir,
@@ -203,7 +203,7 @@ export function registerSessionRoutes(stack, { webuiRoot }) {
             res.end(JSON.stringify({ error: quota.error }));
             return;
           }
-          const dir = filePath.substring(0, filePath.lastIndexOf('/'));
+          const dir = dirname(filePath);
           fs.mkdirSync(dir, { recursive: true });
           const ct = (req.headers['content-type'] || '').toLowerCase();
           if (

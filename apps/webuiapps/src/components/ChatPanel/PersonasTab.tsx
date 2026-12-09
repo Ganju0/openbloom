@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Plus, Trash2, Upload, Star, Link2, Check } from 'lucide-react';
+import { Plus, Trash2, Upload, Star, Link2, Check, Images } from 'lucide-react';
 import {
   PERSONAS_CHANGED_EVENT,
   loadPersonas,
@@ -10,6 +10,7 @@ import {
 } from '@/lib/personaManager';
 import { saveCharacterImage } from '@/lib/characterImport';
 import type { CharacterConfig } from '@/lib/characterManager';
+import MediaPickerModal from '@/components/MediaPickerModal';
 import styles from './panel.module.scss';
 
 function uid(): string {
@@ -24,6 +25,8 @@ const PersonasTab: React.FC<PersonasTabProps> = ({ activeCharacter }) => {
   const [collection, setCollection] = useState<PersonaCollection>(() => loadPersonasSync());
   const [editing, setEditing] = useState<PersonaConfig | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -102,9 +105,12 @@ const PersonasTab: React.FC<PersonasTabProps> = ({ activeCharacter }) => {
   const handleUploadAvatar = async (file: File) => {
     if (!editing) return;
     setUploading(true);
+    setUploadError(null);
     try {
       const url = await saveCharacterImage(file, 'persona-avatars', 'avatar');
-      setEditing({ ...editing, avatarUrl: url });
+      setEditing((prev) => (prev ? { ...prev, avatarUrl: url } : prev));
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : String(err));
     } finally {
       setUploading(false);
     }
@@ -112,74 +118,99 @@ const PersonasTab: React.FC<PersonasTabProps> = ({ activeCharacter }) => {
 
   if (editing) {
     return (
-      <div className={styles.panelBody} data-testid="persona-editor">
-        <div className={styles.field}>
-          <label className={styles.label}>Persona Name (used as {'{{user}}'})</label>
-          <input
-            className={styles.input}
-            value={editing.name}
-            onChange={(e) => setEditing({ ...editing, name: e.target.value })}
-            placeholder="e.g. Alex"
-            data-testid="persona-name-input"
-          />
-        </div>
-        <div className={styles.field}>
-          <label className={styles.label}>Avatar URL or Upload</label>
-          <div className={styles.uploadRow}>
+      <>
+        <div className={styles.panelBody} data-testid="persona-editor">
+          <div className={styles.field}>
+            <label className={styles.label}>Persona Name (used as {'{{user}}'})</label>
             <input
               className={styles.input}
-              value={editing.avatarUrl || ''}
-              onChange={(e) => setEditing({ ...editing, avatarUrl: e.target.value })}
-              placeholder="Optional image URL"
-              data-testid="persona-avatar-input"
-            />
-            <button
-              type="button"
-              className={styles.addBtn}
-              onClick={() => fileRef.current?.click()}
-              disabled={uploading}
-            >
-              <Upload size={14} /> {uploading ? 'Uploading…' : 'Upload'}
-            </button>
-            <input
-              ref={fileRef}
-              type="file"
-              accept="image/*"
-              hidden
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) void handleUploadAvatar(file);
-                e.target.value = '';
-              }}
+              value={editing.name}
+              onChange={(e) => setEditing({ ...editing, name: e.target.value })}
+              placeholder="e.g. Alex"
+              data-testid="persona-name-input"
             />
           </div>
+          <div className={styles.field}>
+            <label className={styles.label}>Avatar URL or Upload</label>
+            {editing.avatarUrl && (
+              <div className={styles.avatarPreview}>
+                <img src={editing.avatarUrl} alt="" className={styles.avatarImg} />
+              </div>
+            )}
+            <div className={styles.uploadRow}>
+              <input
+                className={styles.input}
+                value={editing.avatarUrl || ''}
+                onChange={(e) => setEditing({ ...editing, avatarUrl: e.target.value })}
+                placeholder="Optional image URL"
+                data-testid="persona-avatar-input"
+              />
+              <button
+                type="button"
+                className={styles.addBtn}
+                onClick={() => setPickerOpen(true)}
+                disabled={uploading}
+                data-testid="persona-avatar-album-pick"
+              >
+                <Images size={14} /> Album
+              </button>
+              <button
+                type="button"
+                className={styles.addBtn}
+                onClick={() => fileRef.current?.click()}
+                disabled={uploading}
+              >
+                <Upload size={14} /> {uploading ? 'Uploading…' : 'Upload'}
+              </button>
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/*"
+                hidden
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void handleUploadAvatar(file);
+                  e.target.value = '';
+                }}
+              />
+            </div>
+            {uploadError && <p className={styles.uploadError}>{uploadError}</p>}
+          </div>
+          <div className={styles.field}>
+            <label className={styles.label}>Persona Description (injected into prompts)</label>
+            <textarea
+              className={styles.textarea}
+              rows={5}
+              value={editing.description}
+              onChange={(e) => setEditing({ ...editing, description: e.target.value })}
+              placeholder="Who you are in this chat (appearance, background, preferences)…"
+              data-testid="persona-desc-input"
+            />
+          </div>
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 8 }}>
+            <button type="button" className={styles.cancelBtn} onClick={() => setEditing(null)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className={styles.saveBtn}
+              onClick={handleSaveDraft}
+              disabled={!editing.name.trim()}
+              data-testid="persona-save-btn"
+            >
+              <Check size={14} /> Save Persona
+            </button>
+          </div>
         </div>
-        <div className={styles.field}>
-          <label className={styles.label}>Persona Description (injected into prompts)</label>
-          <textarea
-            className={styles.textarea}
-            rows={5}
-            value={editing.description}
-            onChange={(e) => setEditing({ ...editing, description: e.target.value })}
-            placeholder="Who you are in this chat (appearance, background, preferences)…"
-            data-testid="persona-desc-input"
-          />
-        </div>
-        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 8 }}>
-          <button type="button" className={styles.cancelBtn} onClick={() => setEditing(null)}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className={styles.saveBtn}
-            onClick={handleSaveDraft}
-            disabled={!editing.name.trim()}
-            data-testid="persona-save-btn"
-          >
-            <Check size={14} /> Save Persona
-          </button>
-        </div>
-      </div>
+        <MediaPickerModal
+          open={pickerOpen}
+          title="Choose Persona Avatar"
+          accept="image"
+          currentUrl={editing.avatarUrl}
+          onSelect={(url) => setEditing((prev) => (prev ? { ...prev, avatarUrl: url } : prev))}
+          onClose={() => setPickerOpen(false)}
+        />
+      </>
     );
   }
 
