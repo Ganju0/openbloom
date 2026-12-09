@@ -925,6 +925,12 @@ const ChatPanel: React.FC<{
     return 52;
   });
   const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const pinnedToBottomRef = useRef(true);
+  const handleMessagesScroll = useCallback(() => {
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    pinnedToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+  }, []);
   const turnReplayActionsRef = useRef<ReplayAction[]>([]);
   const importInputRef = useRef<HTMLInputElement>(null);
 
@@ -1445,18 +1451,18 @@ const ChatPanel: React.FC<{
     };
   }, [isMobile, mobileCollapsed, onMobileCollapsedChange]);
 
-  // Auto-scroll smoothly when new messages arrive OR while text/reasoning streams in
+  // Follow streaming output only while the reader is pinned to the bottom.
+  // The previous distance heuristic pulled the chat down on every token and again
+  // when a reply finished, which fought manual scrolling and short conversations.
   useEffect(() => {
+    if (!pinnedToBottomRef.current || mobileDragPx !== null) return;
     const el = messagesContainerRef.current;
     if (!el) {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
       return;
     }
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (distanceFromBottom < 180 || !loading) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [messages, loading, streamingText, streamingReasoning, videoProgress]);
+    el.scrollTop = el.scrollHeight;
+  }, [messages, loading, streamingText, streamingReasoning, videoProgress, mobileDragPx]);
 
   // Keep chat anchored to the latest message whenever chat opens/expands or mode/chat switches
   useEffect(() => {
@@ -2486,6 +2492,7 @@ const ChatPanel: React.FC<{
       const text = overrideText ?? input.trim();
       const attachedImg = overrideText ? null : pendingImage;
       if ((!text && !attachedImg) || loading) return;
+      pinnedToBottomRef.current = true;
       hardStopRef.current = false;
       const resolvedActive = resolveActiveModel(modelsRegistry, config);
       const activeCfg = resolvedActive?.config ?? config;
@@ -3217,6 +3224,22 @@ const ChatPanel: React.FC<{
             results.push({
               tool_call_id: tc.id,
               content: `error: screenshot capture failed: ${e instanceof Error ? e.message : String(e)}`,
+            });
+          }
+          continue;
+        }
+        if (name === 'read_debug_log') {
+          try {
+            const requested = Number(params.lines);
+            const lines = Number.isFinite(requested) ? Math.min(2000, Math.max(1, requested)) : 200;
+            const res = await fetch(`/api/log?lines=${lines}`, { cache: 'no-store' });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = (await res.json()) as { file?: string; lines?: string[] };
+            results.push({ tool_call_id: tc.id, content: JSON.stringify(data) });
+          } catch (e) {
+            results.push({
+              tool_call_id: tc.id,
+              content: `error: ${e instanceof Error ? e.message : String(e)}`,
             });
           }
           continue;
@@ -4388,6 +4411,7 @@ ${postHistory}`,
             ref={messagesContainerRef}
             className={`${styles.messages} ${chatBubbleStyle === 'cards' ? styles.stMessages : ''}`}
             data-testid="chat-messages"
+            onScroll={handleMessagesScroll}
           >
             {messages.length === 0 && (
               <div className={styles.emptyState}>

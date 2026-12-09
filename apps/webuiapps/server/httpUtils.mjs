@@ -159,9 +159,50 @@ export function generateLogFileName(now = new Date()) {
   return `debug-${date}_${time}.log`;
 }
 
+let activeLogFile = null;
+
+export function setActiveLogFile(file) {
+  activeLogFile = file || null;
+}
+
+/** Append a server-side line to the active debug log (no-op before the log exists). */
+export function appendDebugLine(level, tag, message) {
+  if (!activeLogFile) return;
+  try {
+    const d = new Date();
+    const time =
+      `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ` +
+      `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}.${pad3(d.getMilliseconds())}`;
+    fs.mkdirSync(dirname(activeLogFile), { recursive: true });
+    fs.appendFileSync(
+      activeLogFile,
+      `${time} [${String(level).toUpperCase()}] [${tag}] ${message}\n`,
+      'utf8',
+    );
+  } catch {
+    // logging must never break a job
+  }
+}
+
 export function createLogMiddleware(logFile) {
   const logDir = dirname(logFile);
+  activeLogFile = logFile;
   return (req, res) => {
+    if (req.method === 'GET') {
+      const url = new URL(req.url || '/', 'http://localhost');
+      const requested = Number(url.searchParams.get('lines'));
+      const lines = Math.min(2000, Math.max(1, Number.isFinite(requested) ? requested : 200));
+      let text = '';
+      try {
+        if (fs.existsSync(logFile)) text = fs.readFileSync(logFile, 'utf8');
+      } catch {
+        // unreadable log is reported as empty
+      }
+      const tail = text.trimEnd() ? text.trimEnd().split('\n').slice(-lines) : [];
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ file: logFile, lines: tail }));
+      return;
+    }
     if (req.method !== 'POST') {
       res.writeHead(405);
       res.end();

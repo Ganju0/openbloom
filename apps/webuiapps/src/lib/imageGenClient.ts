@@ -266,6 +266,63 @@ async function comfyFetch(
   return res;
 }
 
+/** Fetch the list of installed files a ComfyUI loader accepts, e.g. UNETLoader.unet_name. */
+async function comfyNodeOptions(
+  baseUrl: string,
+  node: string,
+  input: string,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  try {
+    const res = await comfyFetch(baseUrl, `/object_info/${encodeURIComponent(node)}`, { signal });
+    const info = (await res.json()) as Record<
+      string,
+      { input?: { required?: Record<string, unknown[]> } }
+    >;
+    const spec = info?.[node]?.input?.required?.[input];
+    return Array.isArray(spec?.[0]) ? (spec[0] as unknown[]).map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Fail with an actionable message instead of ComfyUI's raw "not in list" validation error. */
+async function assertComfyModel(
+  baseUrl: string,
+  node: string,
+  input: string,
+  value: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const installed = await comfyNodeOptions(baseUrl, node, input, signal);
+  if (installed.length === 0 || installed.includes(value)) return;
+  const sample = installed.slice(0, 8).join(', ');
+  throw new Error(
+    `ComfyUI has no ${input} "${value}" installed. Available: ${sample}` +
+      `${installed.length > 8 ? ` (+${installed.length - 8} more)` : ''}. ` +
+      'Pick an installed model in Settings → Image generation.',
+  );
+}
+
+/** Model files the connected ComfyUI can actually see, for a settings diagnostics line. */
+export interface ComfyServerCapabilities {
+  unets: string[];
+  clips: string[];
+  vaes: string[];
+}
+
+export async function fetchComfyServerCapabilities(
+  baseUrl: string,
+  signal?: AbortSignal,
+): Promise<ComfyServerCapabilities> {
+  const [unets, clips, vaes] = await Promise.all([
+    comfyNodeOptions(baseUrl, 'UNETLoader', 'unet_name', signal),
+    comfyNodeOptions(baseUrl, 'CLIPLoader', 'clip_name', signal),
+    comfyNodeOptions(baseUrl, 'VAELoader', 'vae_name', signal),
+  ]);
+  return { unets, clips, vaes: vaes.filter((name) => name !== 'pixel_space') };
+}
+
 interface ComfyHistoryEntry {
   status?: { status_str?: string; messages?: unknown };
   outputs?: Record<
@@ -281,6 +338,8 @@ async function generateImageComfyUI(
 ): Promise<ImageGenResult> {
   const baseUrl = config.baseUrl.replace(/\/+$/, '');
   const unet = config.model?.trim() || KREA2_DEFAULTS.unet;
+
+  await assertComfyModel(baseUrl, 'UNETLoader', 'unet_name', unet, signal);
 
   const clientId = `openroom-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const workflow = buildKrea2Workflow(prompt, { unet });

@@ -452,6 +452,47 @@ export function isComfyApiWorkflow(obj: unknown): obj is ComfyApiWorkflow {
 }
 
 /**
+ * Keep only nodes that feed an output node (SaveImage, PreviewImage, video combine).
+ * Saved ComfyUI graphs often carry dead branches whose custom nodes are not installed;
+ * those must not fail pre-flight or /prompt validation.
+ */
+export function pruneUnreachableNodes(workflow: ComfyApiWorkflow): ComfyApiWorkflow {
+  const outputIds = Object.keys(workflow).filter((id) => {
+    const cls = workflow[id].class_type;
+    return /^(Save|Preview)/i.test(cls) || /VideoCombine/i.test(cls);
+  });
+  if (outputIds.length === 0) return workflow;
+
+  const refsOf = (value: unknown, out: string[] = []): string[] => {
+    if (Array.isArray(value)) {
+      if (value.length === 2 && typeof value[0] === 'string' && typeof value[1] === 'number') {
+        out.push(value[0]);
+      } else {
+        for (const item of value) refsOf(item, out);
+      }
+    } else if (value && typeof value === 'object') {
+      for (const item of Object.values(value as Record<string, unknown>)) refsOf(item, out);
+    }
+    return out;
+  };
+
+  const keep = new Set<string>();
+  const stack = [...outputIds];
+  while (stack.length > 0) {
+    const id = stack.pop() as string;
+    if (keep.has(id) || !workflow[id]) continue;
+    keep.add(id);
+    stack.push(...refsOf(workflow[id].inputs));
+  }
+
+  const pruned: ComfyApiWorkflow = {};
+  for (const id of Object.keys(workflow)) {
+    if (keep.has(id)) pruned[id] = workflow[id];
+  }
+  return pruned;
+}
+
+/**
  * Parse a PNG binary buffer and extract ComfyUI's embedded `prompt` (API workflow)
  * or `workflow` metadata chunk without external dependencies.
  */
@@ -762,7 +803,10 @@ function normalizeBaseUrl(baseUrl: string): string {
 export async function fetchComfyServerWorkflows(baseUrl: string): Promise<string[]> {
   const base = normalizeBaseUrl(baseUrl);
   let lastError = '';
-  for (const path of ['/api/userdata?dir=workflows', '/userdata?dir=workflows']) {
+  for (const path of [
+    '/api/userdata?dir=workflows&recurse=true',
+    '/userdata?dir=workflows&recurse=true',
+  ]) {
     try {
       const res = await fetch(COMFY_PROXY_PATH, {
         method: 'GET',
@@ -870,13 +914,14 @@ export async function runComfyApiWorkflow(
 ): Promise<ComfyRunOutput[]> {
   const base = normalizeBaseUrl(baseUrl);
   const clientId = `openbloom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const active = pruneUnreachableNodes(workflow);
 
   onStatus?.('Validating workflow nodes…');
   try {
     const objInfo = await fetchComfyObjectInfo(base);
     const missingNodes = Array.from(
       new Set(
-        Object.values(workflow)
+        Object.values(active)
           .map((n) => n?.class_type)
           .filter((ct): ct is string => typeof ct === 'string' && !objInfo[ct]),
       ),
@@ -900,7 +945,7 @@ export async function runComfyApiWorkflow(
       'Content-Type': 'application/json',
       'X-Comfy-Target-URL': `${base}/prompt`,
     },
-    body: JSON.stringify({ prompt: workflow, client_id: clientId }),
+    body: JSON.stringify({ prompt: active, client_id: clientId }),
     signal,
   });
 

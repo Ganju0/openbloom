@@ -6,6 +6,7 @@
 import * as idb from './diskStorage';
 import { getSessionPath } from './sessionPath';
 import { generateImage, type ImageGenConfig } from './imageGenClient';
+import { logger } from './logger';
 
 const TOOL_NAME = 'generate_image';
 const IMAGES_DIR = 'generated-images';
@@ -141,6 +142,24 @@ export function getVisionToolDefinitions(): Array<{
         },
       },
     },
+    {
+      type: 'function',
+      function: {
+        name: 'read_debug_log',
+        description:
+          'Read the tail of the OpenBloom debug log (browser logger entries plus server errors, including image-generation and ComfyUI failures). Use it to diagnose why a generation, an app action, or a backend call failed.',
+        parameters: {
+          type: 'object',
+          properties: {
+            lines: {
+              type: 'number',
+              description: 'Trailing log lines to return (default 200, max 2000).',
+            },
+          },
+          required: [],
+        },
+      },
+    },
   ];
 }
 
@@ -165,6 +184,11 @@ export async function executeImageGenTool(
   try {
     imageResult = await generateImage(prompt, config, signal);
   } catch (err) {
+    logger.error(
+      'ImageGen',
+      'generate_image failed:',
+      err instanceof Error ? err.message : String(err),
+    );
     emitImageState({
       status: 'error',
       prompt,

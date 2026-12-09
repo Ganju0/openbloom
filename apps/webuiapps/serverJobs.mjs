@@ -25,6 +25,7 @@ import {
 } from 'node:fs';
 import { appendFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { appendDebugLine } from './server/httpUtils.mjs';
 import {
   checkUserStorageQuota,
   getRootDataDir,
@@ -1762,6 +1763,7 @@ async function runChatTurnJob(job, payload, user) {
             toolOutput = `success: image generated, url=${saved.src} (call view_image with this url to visually inspect it)`;
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
+            appendDebugLine('error', 'ImageGen', msg);
             emitEvent(job, 'image_state', { status: 'error', prompt, id: imageId, error: msg });
             toolOutput = `error: ${msg}`;
           }
@@ -1895,6 +1897,7 @@ async function runChatTurnJob(job, payload, user) {
               toolOutput = `success: live video wallpaper set (url=${finalUrl}, mode=${mode}, loop=${loop}${title ? `, title=${title}` : ''})`;
             } catch (err) {
               const msg = err instanceof Error ? err.message : String(err);
+              appendDebugLine('error', 'VideoGen', msg);
               emitEvent(job, 'video_state', { status: 'error', stage: 'error', percent: 0, error: msg });
               toolOutput = `error: ${msg}`;
             }
@@ -2333,6 +2336,7 @@ function startServerJob(kind, payload, user, runner) {
         job.status = 'error';
         job.stage = 'Error';
         job.error = err instanceof Error ? err.message : String(err);
+        appendDebugLine('error', 'serverJobs', `${job.id} ${job.kind || job.tool || ''} failed: ${job.error}`);
       }
     } finally {
       job.updatedAt = Date.now();

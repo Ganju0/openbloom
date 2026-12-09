@@ -149,6 +149,28 @@ async function comfyFetch(baseUrl, path, init = {}) {
   return res;
 }
 
+async function comfyNodeOptions(baseUrl, node, input, signal) {
+  try {
+    const res = await comfyFetch(baseUrl, `/object_info/${encodeURIComponent(node)}`, { signal });
+    const info = await res.json();
+    const spec = info?.[node]?.input?.required?.[input];
+    return Array.isArray(spec?.[0]) ? spec[0].map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function assertComfyModel(baseUrl, node, input, value, signal) {
+  const installed = await comfyNodeOptions(baseUrl, node, input, signal);
+  if (installed.length === 0 || installed.includes(value)) return;
+  const sample = installed.slice(0, 8).join(', ');
+  throw new Error(
+    `ComfyUI has no ${input} "${value}" installed. Available: ${sample}` +
+      `${installed.length > 8 ? ` (+${installed.length - 8} more)` : ''}. ` +
+      'Pick an installed model in Settings → Image generation.',
+  );
+}
+
 export async function resolveImageBytes(imageUrl, user, signal) {
   const raw = String(imageUrl || '').trim();
   if (!raw) throw new Error('Missing source image URL');
@@ -300,6 +322,7 @@ async function generateImageComfyUI(prompt, config, signal, onStatus) {
     '',
   );
   const unet = config.model?.trim() || KREA2_DEFAULTS.unet;
+  await assertComfyModel(baseUrl, 'UNETLoader', 'unet_name', unet, signal);
   const workflow = buildKrea2Workflow(prompt, { unet });
   const clientId = `openroom-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 

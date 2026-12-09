@@ -8,6 +8,7 @@ import {
   type CharacterAppAction,
 } from '@/lib';
 import {
+  fetchComfyServerCapabilities,
   getDefaultImageGenConfig,
   loadImageGenConfig,
   loadImageGenConfigSync,
@@ -121,6 +122,44 @@ const ImageStudio: React.FC = () => {
   const [showRawJson, setShowRawJson] = useState(false);
   const [rawJsonDraft, setRawJsonDraft] = useState('');
   const [dragOverWf, setDragOverWf] = useState(false);
+  const [serverCaps, setServerCaps] = useState<{
+    unets: number;
+    clips: number;
+    vaes: number;
+    workflows: number;
+  } | null>(null);
+  const [capsError, setCapsError] = useState<string | null>(null);
+  const [capsLoading, setCapsLoading] = useState(false);
+  const [capsNonce, setCapsNonce] = useState(0);
+
+  useEffect(() => {
+    if (!showSettings || imageCfg?.provider !== 'comfyui') return;
+    const baseUrl = imageCfg.baseUrl || 'http://127.0.0.1:8188';
+    let cancelled = false;
+    setCapsLoading(true);
+    setCapsError(null);
+    Promise.all([fetchComfyServerCapabilities(baseUrl), fetchComfyServerWorkflows(baseUrl)])
+      .then(([caps, wfs]) => {
+        if (cancelled) return;
+        setServerCaps({
+          unets: caps.unets.length,
+          clips: caps.clips.length,
+          vaes: caps.vaes.length,
+          workflows: wfs.length,
+        });
+      })
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        setServerCaps(null);
+        setCapsError(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (!cancelled) setCapsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showSettings, imageCfg?.provider, imageCfg?.baseUrl, capsNonce]);
 
   // Standard ComfyUI flare settings
   const [width, setWidth] = useState(1280);
@@ -1381,6 +1420,29 @@ const ImageStudio: React.FC = () => {
                   data-testid="studio-negative-prompt"
                 />
               </label>
+              {imageCfg?.provider === 'comfyui' && (
+                <div className={styles.serverCaps} data-testid="studio-server-caps">
+                  <span className={styles.serverCapsLabel}>Server</span>
+                  <span className={styles.serverCapsValue}>
+                    {capsLoading
+                      ? 'checking…'
+                      : capsError
+                        ? `unreachable — ${capsError}`
+                        : serverCaps
+                          ? `unets: ${serverCaps.unets} · clips: ${serverCaps.clips} · vaes: ${serverCaps.vaes} · workflows: ${serverCaps.workflows}`
+                          : 'not checked'}
+                  </span>
+                  <button
+                    type="button"
+                    className={styles.serverCapsRefresh}
+                    onClick={() => setCapsNonce((n) => n + 1)}
+                    disabled={capsLoading}
+                    aria-label="Refresh server capabilities"
+                  >
+                    <RefreshCw size={11} />
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
