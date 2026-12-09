@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Eraser } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Eraser, FileCode, RefreshCw, ScrollText } from 'lucide-react';
 import { getSessionPath } from '@/lib/sessionPath';
 import { activeChatKey } from '@/lib/chatStore';
 import styles from './index.module.scss';
@@ -12,6 +12,11 @@ interface LogLine {
   text: string;
 }
 
+interface Artifact {
+  name: string;
+  path: string;
+}
+
 const KIND_LABEL: Record<LineKind, string> = {
   tool: 'tool',
   text: 'pi',
@@ -20,18 +25,50 @@ const KIND_LABEL: Record<LineKind, string> = {
   error: 'err',
 };
 
+const ARTIFACT_DIR = 'pi/artifacts';
+
 const PiAgent: React.FC = () => {
   const [lines, setLines] = useState<LogLine[]>([]);
   const [status, setStatus] = useState<'idle' | 'working' | 'offline'>('idle');
   const [chatId, setChatId] = useState('');
+  const [sessionPath, setSessionPath] = useState('');
+  const [view, setView] = useState<'log' | 'artifacts'>('log');
+  const [artifacts, setArtifacts] = useState<Artifact[]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
   const seqRef = useRef(0);
   const logRef = useRef<HTMLDivElement>(null);
+  const pinnedRef = useRef(true);
+
+  const loadArtifacts = useCallback(async (session: string) => {
+    if (!session) return;
+    try {
+      const res = await fetch(
+        `/api/session-data?path=${encodeURIComponent(`${session}/${ARTIFACT_DIR}`)}&action=list`,
+      );
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        files?: Array<{ path?: string; type?: number }>;
+      };
+      const files = (data.files ?? [])
+        .filter((f) => (f.path ?? '').toLowerCase().endsWith('.html'))
+        .map((f) => {
+          const name = (f.path ?? '').split('/').pop() || '';
+          return { name, path: `${session}/${ARTIFACT_DIR}/${name}` };
+        });
+      setArtifacts(files);
+    } catch {
+      // listing is best effort
+    }
+  }, []);
 
   useEffect(() => {
-    const sessionPath = getSessionPath();
+    const session = getSessionPath();
+    setSessionPath(session);
+    void loadArtifacts(session);
+
     let id = '';
     try {
-      id = localStorage.getItem(activeChatKey(sessionPath)) || '';
+      id = localStorage.getItem(activeChatKey(session)) || '';
     } catch {
       // storage unavailable
     }
@@ -54,7 +91,7 @@ const PiAgent: React.FC = () => {
     };
 
     const source = new EventSource(
-      `/api/pi/events?chatId=${encodeURIComponent(id)}&sessionPath=${encodeURIComponent(sessionPath)}`,
+      `/api/pi/events?chatId=${encodeURIComponent(id)}&sessionPath=${encodeURIComponent(session)}`,
     );
 
     source.onmessage = (message) => {
@@ -77,6 +114,7 @@ const PiAgent: React.FC = () => {
       if (type === 'agent_settled') {
         setStatus('idle');
         push('event', '— run settled —');
+        void loadArtifacts(session);
         return;
       }
       if (type === 'tool_execution_start') {
@@ -101,12 +139,20 @@ const PiAgent: React.FC = () => {
     source.onerror = () => setStatus('offline');
 
     return () => source.close();
-  }, []);
+  }, [loadArtifacts]);
 
   useEffect(() => {
     const el = logRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el && pinnedRef.current) el.scrollTop = el.scrollHeight;
   }, [lines]);
+
+  const handleLogScroll = useCallback(() => {
+    const el = logRef.current;
+    if (!el) return;
+    pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  }, []);
+
+  const artifactUrl = selected ? `/api/session-data?path=${encodeURIComponent(selected)}` : '';
 
   return (
     <div className={styles.app} data-testid="pi-agent-app">
@@ -116,26 +162,93 @@ const PiAgent: React.FC = () => {
         <span className={styles.chatId}>{chatId || 'no active chat'}</span>
         <button
           type="button"
-          className={styles.clearBtn}
-          onClick={() => setLines([])}
-          data-testid="pi-log-clear"
+          className={`${styles.tabBtn} ${view === 'log' ? styles.tabActive : ''}`}
+          onClick={() => setView('log')}
+          data-testid="pi-view-log"
         >
-          <Eraser size={12} /> Clear
+          <ScrollText size={12} /> Log
         </button>
-      </div>
-      <div className={styles.log} ref={logRef} data-testid="pi-log">
-        {lines.length === 0 && (
-          <div className={styles.empty}>
-            Waiting for pi. Send a message in chat with agent mode on.
-          </div>
+        <button
+          type="button"
+          className={`${styles.tabBtn} ${view === 'artifacts' ? styles.tabActive : ''}`}
+          onClick={() => setView('artifacts')}
+          data-testid="pi-view-artifacts"
+        >
+          <FileCode size={12} /> Artifacts {artifacts.length ? `(${artifacts.length})` : ''}
+        </button>
+        {view === 'log' ? (
+          <button
+            type="button"
+            className={styles.iconBtn}
+            onClick={() => setLines([])}
+            aria-label="Clear log"
+            data-testid="pi-log-clear"
+          >
+            <Eraser size={12} />
+          </button>
+        ) : (
+          <button
+            type="button"
+            className={styles.iconBtn}
+            onClick={() => void loadArtifacts(sessionPath)}
+            aria-label="Refresh artifacts"
+            data-testid="pi-artifacts-refresh"
+          >
+            <RefreshCw size={12} />
+          </button>
         )}
-        {lines.map((line) => (
-          <div key={line.id} className={`${styles.line} ${styles[line.kind]}`}>
-            <span className={styles.kind}>{KIND_LABEL[line.kind]}</span>
-            <span className={styles.text}>{line.text}</span>
-          </div>
-        ))}
       </div>
+
+      {view === 'log' ? (
+        <div className={styles.log} ref={logRef} onScroll={handleLogScroll} data-testid="pi-log">
+          {lines.length === 0 && (
+            <div className={styles.empty}>
+              Waiting for pi. Send a message in chat with agent mode on.
+            </div>
+          )}
+          {lines.map((line) => (
+            <div key={line.id} className={`${styles.line} ${styles[line.kind]}`}>
+              <span className={styles.kind}>{KIND_LABEL[line.kind]}</span>
+              <span className={styles.text}>{line.text}</span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className={styles.artifacts}>
+          <div className={styles.artifactList} data-testid="pi-artifact-list">
+            {artifacts.length === 0 && (
+              <div className={styles.empty}>
+                No HTML artifacts yet. Ask pi to write a report to {ARTIFACT_DIR}/.
+              </div>
+            )}
+            {artifacts.map((artifact) => (
+              <button
+                key={artifact.path}
+                type="button"
+                className={`${styles.artifactItem} ${
+                  selected === artifact.path ? styles.artifactActive : ''
+                }`}
+                onClick={() => setSelected(artifact.path)}
+              >
+                {artifact.name}
+              </button>
+            ))}
+          </div>
+          <div className={styles.artifactView}>
+            {selected ? (
+              <iframe
+                key={selected}
+                className={styles.artifactFrame}
+                src={artifactUrl}
+                sandbox="allow-scripts"
+                title="Pi artifact"
+              />
+            ) : (
+              <div className={styles.empty}>Select an artifact to render it.</div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

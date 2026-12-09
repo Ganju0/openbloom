@@ -18,7 +18,11 @@ The current working directory is the user's active session folder. Its layout:
   with {"id","src","createdAt"} and the image files sit beside them.
 - wallpapers/, chat/, apps/imagestudio/ hold wallpapers, chat history and generated images.
 Read and edit those files to answer questions and perform tasks. Keep replies short and
-concrete; never invent file contents. Do not touch files outside this folder.`;
+concrete; never invent file contents. Do not touch files outside this folder.
+
+Presentation: when a result is easier to read as HTML (tables, comparisons, reports,
+dashboards), write a self-contained file to pi/artifacts/<name>.html with inline CSS/JS and
+no external assets. The Pi app lists those files and renders them in a viewer.`;
 
 const ALLOWED_TOOLS = 'read,write,edit,glob,grep';
 
@@ -68,6 +72,7 @@ export function registerPiRoutes(stack) {
     const cwd = join(getUserSessionsDir(user), sanitizeRelPath(sessionPath));
     try {
       mkdirSync(cwd, { recursive: true });
+      mkdirSync(join(cwd, 'pi', 'artifacts'), { recursive: true });
     } catch (err) {
       sendJson(res, 500, { error: `Could not create session folder: ${String(err)}` });
       return;
@@ -146,6 +151,7 @@ export function registerPiRoutes(stack) {
     const cwd = join(getUserSessionsDir(user), sanitizeRelPath(sessionPath));
     try {
       mkdirSync(cwd, { recursive: true });
+      mkdirSync(join(cwd, 'pi', 'artifacts'), { recursive: true });
     } catch (err) {
       sendJson(res, 500, { error: `Could not create session folder: ${String(err)}` });
       return;

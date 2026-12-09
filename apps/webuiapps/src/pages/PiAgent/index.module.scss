@@ -57,7 +57,8 @@
   color: rgba(154, 164, 178, 0.7);
 }
 
-.clearBtn {
+.tabBtn,
+.iconBtn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -73,6 +74,80 @@
     color: var(--cc-text, #fff);
     border-color: var(--cc-accent, #7dd3fc);
   }
+}
+
+.tabActive {
+  color: var(--cc-accent, #7dd3fc);
+  border-color: rgba(125, 211, 252, 0.45);
+  background: rgba(125, 211, 252, 0.1);
+}
+
+.iconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid var(--cc-border, #263041);
+  background: transparent;
+  color: var(--cc-text-muted, #9aa4b2);
+  cursor: pointer;
+}
+
+.artifacts {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.artifactList {
+  width: 170px;
+  flex-shrink: 0;
+  overflow: auto;
+  padding: 6px;
+  border-right: 1px solid var(--cc-border, #263041);
+}
+
+.artifactItem {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 4px 7px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--cc-text-muted, #9aa4b2);
+  font-size: 11px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  &:hover {
+    color: var(--cc-text, #fff);
+    background: rgba(125, 211, 252, 0.08);
+  }
+}
+
+.artifactActive {
+  color: var(--cc-accent, #7dd3fc);
+  border-color: rgba(125, 211, 252, 0.35);
+}
+
+.artifactView {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.artifactFrame {
+  flex: 1;
+  width: 100%;
+  border: 0;
+  background: #fff;
 }
 
 .log {
