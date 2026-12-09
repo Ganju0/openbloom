@@ -103,12 +103,18 @@ export function registerPiRoutes(stack) {
       res.end();
     };
 
+    const unsubscribe = session.subscribe((event) => {
+      write(event);
+      if (event.type === 'agent_settled' || event.type === 'pi_error') {
+        unsubscribe();
+        finish();
+      }
+    });
+
     try {
-      session.prompt(prompt, (event) => {
-        write(event);
-        if (event.type === 'agent_settled' || event.type === 'pi_error') finish();
-      });
+      session.prompt(prompt);
     } catch (err) {
+      unsubscribe();
       write({
         type: 'pi_error',
         message: err instanceof Error ? err.message : String(err),
@@ -117,7 +123,56 @@ export function registerPiRoutes(stack) {
     }
 
     req.on('close', () => {
+      unsubscribe();
       if (!done) session.abort();
+    });
+  });
+
+  // Live session feed for the Pi app: every event, including runs started from chat.
+  stack.use('/api/pi/events', (req, res) => {
+    if (req.method !== 'GET') {
+      sendJson(res, 405, { error: 'Method not allowed' });
+      return;
+    }
+    const url = new URL(req.url || '/', 'http://localhost');
+    const chatId = url.searchParams.get('chatId') || '';
+    const sessionPath = url.searchParams.get('sessionPath') || '';
+    if (!/^[a-zA-Z0-9_-]{1,80}$/.test(chatId)) {
+      sendJson(res, 400, { error: 'chatId is required' });
+      return;
+    }
+
+    const user = req.openroomUser ?? null;
+    const cwd = join(getUserSessionsDir(user), sanitizeRelPath(sessionPath));
+    try {
+      mkdirSync(cwd, { recursive: true });
+    } catch (err) {
+      sendJson(res, 500, { error: `Could not create session folder: ${String(err)}` });
+      return;
+    }
+
+    const session = getPiSession({ chatId, cwd, args: sessionArgs(chatId) });
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+    });
+
+    const send = (event) => {
+      if (!res.writableEnded) res.write(`data: ${JSON.stringify(event)}\n\n`);
+    };
+    send({ type: 'hello', chatId, busy: session.busy, exited: session.exited });
+    for (const event of session.recent.slice(-120)) send(event);
+
+    const unsubscribe = session.subscribe(send);
+    const heartbeat = setInterval(() => {
+      if (!res.writableEnded) res.write(': ping\n\n');
+    }, 15000);
+    if (heartbeat.unref) heartbeat.unref();
+
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      unsubscribe();
     });
   });
 }

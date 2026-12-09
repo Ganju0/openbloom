@@ -258,6 +258,16 @@ const APP_STATIC_REGISTRY: AppStaticDef[] = [
     defaultSize: { width: 1000, height: 720 },
   },
   {
+    appId: 28,
+    appName: 'pi',
+    route: '/pi',
+    displayName: 'Pi',
+    sourceDir: 'PiAgent',
+    icon: 'Terminal',
+    color: '#7dd3fc',
+    defaultSize: { width: 760, height: 520 },
+  },
+  {
     appId: 27,
     appName: 'htmlvault',
     route: '/htmlvault',

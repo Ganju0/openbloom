@@ -1,14 +1,16 @@
 /**
  * Long-lived pi RPC sessions (one child per chat).
  *
- * `pi --mode rpc` speaks JSONL on stdin/stdout: we send `prompt` commands and
- * forward session events to the current HTTP request. Idle sessions are shut
- * down after a timeout; an aborted request sends `abort` instead of killing.
+ * `pi --mode rpc` speaks JSONL on stdin/stdout. Events fan out to every
+ * subscriber: the chat request that sent the prompt and any viewer (the Pi
+ * app) watching the same chat. Idle sessions shut down after a timeout; an
+ * aborted request sends `abort` instead of killing pi.
  */
 import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 
 const IDLE_MS = 15 * 60 * 1000;
+const RECENT_LIMIT = 400;
 
 export class PiRpcSession {
   constructor({ chatId, cwd, args }) {
@@ -16,7 +18,9 @@ export class PiRpcSession {
     this.cwd = cwd;
     this.args = args;
     this.child = null;
-    this.listener = null;
+    this.listeners = new Set();
+    this.recent = [];
+    this.activePrompt = false;
     this.promptSeq = 0;
     this.idleTimer = null;
     this.buffer = '';
@@ -37,15 +41,33 @@ export class PiRpcSession {
     this.child.on('error', (err) => this.fail(String(err)));
     this.child.on('close', (code) => {
       this.exited = true;
-      if (this.listener) {
-        this.listener({
+      if (this.activePrompt) {
+        this.emit({
           type: 'pi_error',
           message: this.lastStderr?.trim() || `pi exited with code ${code}`,
         });
       }
-      this.listener = null;
+      this.activePrompt = false;
+      this.listeners.clear();
     });
     return this;
+  }
+
+  subscribe(fn) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  emit(event) {
+    this.recent.push(event);
+    if (this.recent.length > RECENT_LIMIT) this.recent.splice(0, this.recent.length - RECENT_LIMIT);
+    for (const listener of this.listeners) {
+      try {
+        listener(event);
+      } catch {
+        // a broken viewer must not break the run
+      }
+    }
   }
 
   onData(chunk) {
@@ -67,21 +89,22 @@ export class PiRpcSession {
 
   dispatch(event) {
     if (event.type === 'response' && event.command === 'prompt' && event.success === false) {
-      this.listener?.({ type: 'pi_error', message: String(event.error ?? 'prompt failed') });
+      this.emit({ type: 'pi_error', message: String(event.error ?? 'prompt failed') });
+      this.activePrompt = false;
       return;
     }
     if (event.type === 'agent_settled') {
-      this.listener?.(event);
-      this.listener = null;
+      this.activePrompt = false;
+      this.emit(event);
       this.touchIdle();
       return;
     }
-    this.listener?.(event);
+    this.emit(event);
   }
 
   fail(message) {
-    this.listener?.({ type: 'pi_error', message });
-    this.listener = null;
+    this.emit({ type: 'pi_error', message });
+    this.activePrompt = false;
   }
 
   touchIdle() {
@@ -91,13 +114,13 @@ export class PiRpcSession {
   }
 
   get busy() {
-    return this.listener !== null;
+    return this.activePrompt;
   }
 
-  prompt(text, onEvent) {
+  prompt(text) {
     if (this.exited) throw new Error('pi session has exited');
-    if (this.busy) throw new Error('pi is already working on a prompt for this chat');
-    this.listener = onEvent;
+    if (this.activePrompt) throw new Error('pi is already working on a prompt for this chat');
+    this.activePrompt = true;
     this.promptSeq += 1;
     const id = `prompt-${this.promptSeq}`;
     this.child.stdin.write(`${JSON.stringify({ id, type: 'prompt', message: text })}\n`);
