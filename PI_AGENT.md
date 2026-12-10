@@ -95,26 +95,12 @@ cd <data>/sessions/<character>/<mod>
 pi --session-id <chatId>
 ```
 
-## OpenBloom tools
-
-With shell access enabled, every session gets a helper at `pi/bin/openbloom`:
-
-```
-pi/bin/openbloom canvas "Title" <html-file>
-```
-
-It posts `show_canvas` to `POST /api/pi/tool` with the session token in `OPENROOM_PI_TOOL_TOKEN`;
-the chat window opens the canvas immediately. The token belongs to the pi process and the route is
-the only `/api` path that accepts it in place of a login cookie. The helper is rewritten on every
-request, so server updates reach it.
-
 ## Endpoints
 
 | Method | Path                                    | Purpose                                                           |
 | ------ | --------------------------------------- | ----------------------------------------------------------------- |
 | `POST` | `/api/pi/agent`                         | `{prompt, chatId, sessionPath}` → NDJSON event stream for one run |
 | `GET`  | `/api/pi/events?chatId=…&sessionPath=…` | SSE feed of every event for that chat (Pi app)                    |
-| `POST` | `/api/pi/tool`                          | `{chatId, name, args}` + `x-pi-token` → host tool (canvas)        |
 
 ## Files
 
@@ -138,8 +124,7 @@ request, so server updates reach it.
 ## Limits
 
 - Agent mode ignores the character persona; pi gets a fixed OpenBloom agent prompt.
-- Tools are file-only (`read/write/edit/glob/grep`) unless `PI_AGENT_ALLOW_BASH=1`. Canvas is
-  bridged through `pi/bin/openbloom`; wallpaper, image generation and album actions are not exposed
-  to pi yet.
+- Tools are file-only (`read/write/edit/glob/grep`) unless `PI_AGENT_ALLOW_BASH=1`; app actions such
+  as canvas, wallpaper and image generation are not exposed to pi yet.
 - The packaged Windows build does not bundle pi.
 - The RPC protocol is version-specific — pin the pi version you test with.
