@@ -25,18 +25,27 @@ dashboards), write a self-contained file to pi/artifacts/<name>.html with inline
 no external assets. The Pi app lists those files and renders them in a viewer.`;
 
 const ALLOWED_TOOLS = 'read,write,edit,glob,grep';
+const SHELL_ENABLED = process.env.PI_AGENT_ALLOW_BASH === '1';
 
 function sessionArgs(chatId) {
+  const tools = SHELL_ENABLED ? `${ALLOWED_TOOLS},bash` : ALLOWED_TOOLS;
+  const prompt = SHELL_ENABLED
+    ? SYSTEM_PROMPT.replace(
+        'Do not touch files outside this folder.',
+        'Shell access is enabled: run anything the user could run in a terminal, but prefer ' +
+          'the session folder and ask before destructive or system-wide changes.',
+      )
+    : SYSTEM_PROMPT;
   return [
     '--approve',
     '--session-id',
     chatId,
     '--tools',
-    ALLOWED_TOOLS,
+    tools,
     '--thinking',
     'off',
     '--append-system-prompt',
-    SYSTEM_PROMPT,
+    prompt,
   ];
 }
 

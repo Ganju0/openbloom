@@ -1,8 +1,8 @@
 # Pi agent setup
 
-OpenBloom can hand a chat to [pi](https://pi.dev) — the local coding agent — instead of the
-chat model. The chat keeps the conversation; a separate **Pi** app shows the live run (tool
-calls, streamed text, thinking, errors).
+OpenBloom can hand a chat to [pi](https://pi.dev) — the local coding agent — instead of the chat
+model. The chat keeps the conversation; a separate **Pi** app shows the live run (tool calls,
+streamed text, thinking, errors).
 
 ```mermaid
 flowchart LR
@@ -33,9 +33,9 @@ pi --version    # 1.8.x or newer
 which pi        # must resolve inside the server's environment
 ```
 
-Systemd units, containers and service managers often do not inherit `~/.local/bin`. If
-`which pi` works in your shell but the app reports `503 pi is not installed`, fix the PATH
-for the server process, not the app.
+Systemd units, containers and service managers often do not inherit `~/.local/bin`. If `which pi`
+works in your shell but the app reports `503 pi is not installed`, fix the PATH for the server
+process, not the app.
 
 ## 2. Configure a model
 
@@ -66,11 +66,11 @@ printf '{"id":"1","type":"get_state"}\n' | pi --mode rpc --no-session   # prints
 ## 3. Use it
 
 1. Start OpenBloom (`./start.sh`, `node apps/webuiapps/server.mjs`, or the packaged build).
-2. Open a chat → hamburger menu → **Agent mode (pi): ON**. The choice is stored in the
-   browser (`openroom-agent-mode`).
+2. Open a chat → hamburger menu → **Agent mode (pi): ON**. The choice is stored in the browser
+   (`openroom-agent-mode`).
 3. Send a message. pi runs in the active session folder and streams the reply into the chat.
-4. Open the **Pi** app from the app grid to watch the run: run markers, tool calls with
-   arguments, streamed text, thinking, errors, and a status dot.
+4. Open the **Pi** app from the app grid to watch the run: run markers, tool calls with arguments,
+   streamed text, thinking, errors, and a status dot.
 
 ## What the server runs
 
@@ -83,6 +83,9 @@ pi --mode rpc --approve --session-id <chatId>
 ```
 
 - One long-lived child per chat; idle sessions shut down after 15 minutes and with the server.
+- Shell access is off by default. Set `PI_AGENT_ALLOW_BASH=1` on the server process to add pi's
+  `bash` tool. That is full command execution as the server user: only enable it on a machine where
+  that is acceptable. Without the flag pi can only read, write and search the session folder.
 - Disconnecting a request sends `abort` — the session survives for the next message.
 - Working directory: `<OPENROOM_DATA_DIR>/sessions/<character>/<mod>/`.
 - `chatId` is also pi's session id, so the same conversation can be resumed in a terminal:
@@ -94,10 +97,10 @@ pi --session-id <chatId>
 
 ## Endpoints
 
-| Method | Path | Purpose |
-|---|---|---|
-| `POST` | `/api/pi/agent` | `{prompt, chatId, sessionPath}` → NDJSON event stream for one run |
-| `GET` | `/api/pi/events?chatId=…&sessionPath=…` | SSE feed of every event for that chat (Pi app) |
+| Method | Path                                    | Purpose                                                           |
+| ------ | --------------------------------------- | ----------------------------------------------------------------- |
+| `POST` | `/api/pi/agent`                         | `{prompt, chatId, sessionPath}` → NDJSON event stream for one run |
+| `GET`  | `/api/pi/events?chatId=…&sessionPath=…` | SSE feed of every event for that chat (Pi app)                    |
 
 ## Files
 
@@ -109,18 +112,19 @@ pi --session-id <chatId>
 
 ## Troubleshooting
 
-| Symptom | Cause / fix |
-|---|---|
-| `503 pi is not installed or not on PATH` | Fix the server process PATH; reinstall pi |
-| `409 pi is already working on a prompt for this chat` | A run is active; wait or stop it from chat |
-| `Agent error: …` in chat | Read the Pi app for the full event log |
-| Empty reply, no error | The model answered inside thinking; check `--thinking off` and the Pi app |
-| Model missing | `pi --list-models`; fix the provider entry in `models.json` |
+| Symptom                                               | Cause / fix                                                               |
+| ----------------------------------------------------- | ------------------------------------------------------------------------- |
+| `503 pi is not installed or not on PATH`              | Fix the server process PATH; reinstall pi                                 |
+| `409 pi is already working on a prompt for this chat` | A run is active; wait or stop it from chat                                |
+| `Agent error: …` in chat                              | Read the Pi app for the full event log                                    |
+| pi says it has no shell                               | Start the server with `PI_AGENT_ALLOW_BASH=1`                             |
+| Empty reply, no error                                 | The model answered inside thinking; check `--thinking off` and the Pi app |
+| Model missing                                         | `pi --list-models`; fix the provider entry in `models.json`               |
 
 ## Limits
 
 - Agent mode ignores the character persona; pi gets a fixed OpenBloom agent prompt.
-- Tools are file-only (`read/write/edit/glob/grep`); app actions such as canvas, wallpaper
-  and image generation are not exposed to pi yet.
+- Tools are file-only (`read/write/edit/glob/grep`) unless `PI_AGENT_ALLOW_BASH=1`; app actions such
+  as canvas, wallpaper and image generation are not exposed to pi yet.
 - The packaged Windows build does not bundle pi.
 - The RPC protocol is version-specific — pin the pi version you test with.
