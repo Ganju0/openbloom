@@ -2624,6 +2624,25 @@
   align-items: center;
 }
 
+.agentModeBadge {
+  position: absolute;
+  top: -4px;
+  right: -2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: #0ea5e9;
+  color: #04121c;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+}
+
 .composerSideBtn {
   width: 36px;
   height: 36px;

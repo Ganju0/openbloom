@@ -5291,6 +5291,15 @@ ${postHistory}`,
               >
                 <Menu size={isMobile ? 15 : 17} />
               </button>
+              {agentMode && (
+                <span
+                  className={styles.agentModeBadge}
+                  title="Agent mode (pi) is on: messages run through pi"
+                  data-testid="agent-mode-badge"
+                >
+                  π
+                </span>
+              )}
             </div>
             <textarea
               ref={chatInputRef}
@@ -5320,7 +5329,7 @@ ${postHistory}`,
                   setTimeout(() => window.scrollTo(0, 0), 50);
                 }
               }}
-              placeholder="Type a message or paste an image..."
+              placeholder={agentMode ? 'Message pi…' : 'Type a message or paste an image...'}
               rows={1}
               disabled={loading}
               data-testid="chat-input"
