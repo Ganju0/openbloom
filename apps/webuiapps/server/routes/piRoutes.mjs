@@ -6,11 +6,11 @@
  * sends one prompt and streams the session's JSONL events back as NDJSON until
  * pi settles. A disconnected request aborts the run instead of killing pi.
  */
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { getUserSessionsDir, sanitizeRelPath } from '../../dataStore.mjs';
 import { readRequestBuffer, sendJson } from '../httpUtils.mjs';
-import { getPiSession } from '../piRpcSession.mjs';
+import { getPiSession, getExistingPiSession } from '../piRpcSession.mjs';
 
 const SYSTEM_PROMPT = `You are the OpenBloom agent, embedded in the OpenBloom desktop app.
 The current working directory is the user's active session folder. Its layout:
@@ -27,15 +27,54 @@ no external assets. The Pi app lists those files and renders them in a viewer.`;
 const ALLOWED_TOOLS = 'read,write,edit,glob,grep';
 const SHELL_ENABLED = process.env.PI_AGENT_ALLOW_BASH === '1';
 
+const TOOL_SCRIPT = `#!/bin/sh
+cmd=$1
+shift
+case "$cmd" in
+  canvas)
+    title=$1
+    file=$2
+    if [ -z "$title" ] || [ ! -f "$file" ]; then
+      echo "usage: openbloom canvas <title> <html-file>" >&2
+      exit 2
+    fi
+    jq -n --arg t "$title" --arg c "$OPENROOM_CHAT_ID" --rawfile h "$file" \
+      '{chatId:$c,name:"show_canvas",args:{title:$t,html:$h}}' \
+      | curl -sf -X POST "$OPENROOM_PI_TOOL_URL" \
+          -H "x-pi-token: $OPENROOM_PI_TOOL_TOKEN" \
+          -H "content-type: application/json" \
+          --data-binary @-
+    ;;
+  *)
+    echo "usage: openbloom canvas <title> <html-file>" >&2
+    exit 2
+    ;;
+esac
+`;
+
+function ensureToolScript(cwd) {
+  mkdirSync(join(cwd, 'pi', 'bin'), { recursive: true });
+  writeFileSync(join(cwd, 'pi', 'bin', 'openbloom'), TOOL_SCRIPT, { mode: 0o755 });
+}
+
+const HOST_TOOLS = new Set(['show_canvas']);
+
 function sessionArgs(chatId) {
   const tools = SHELL_ENABLED ? `${ALLOWED_TOOLS},bash` : ALLOWED_TOOLS;
-  const prompt = SHELL_ENABLED
-    ? SYSTEM_PROMPT.replace(
+  let prompt = SYSTEM_PROMPT;
+  if (SHELL_ENABLED) {
+    prompt = prompt
+      .replace(
         'Do not touch files outside this folder.',
         'Shell access is enabled: run anything the user could run in a terminal, but prefer ' +
           'the session folder and ask before destructive or system-wide changes.',
       )
-    : SYSTEM_PROMPT;
+      .concat(
+        '\n\nVisuals: to open a canvas in the user\'s chat window, write a self-contained HTML\n' +
+          'file and run: pi/bin/openbloom canvas "Title" <file>. It appears immediately; prefer\n' +
+          'it for diagrams, tables, comparisons and reports over long text.',
+      );
+  }
   return [
     '--approve',
     '--session-id',
@@ -82,12 +121,18 @@ export function registerPiRoutes(stack) {
     try {
       mkdirSync(cwd, { recursive: true });
       mkdirSync(join(cwd, 'pi', 'artifacts'), { recursive: true });
+      ensureToolScript(cwd);
     } catch (err) {
       sendJson(res, 500, { error: `Could not create session folder: ${String(err)}` });
       return;
     }
 
-    const session = getPiSession({ chatId, cwd, args: sessionArgs(chatId) });
+    const session = getPiSession({
+      chatId,
+      cwd,
+      args: sessionArgs(chatId),
+      env: { OPENROOM_PI_TOOL_URL: `http://${req.headers.host}/api/pi/tool` },
+    });
     if (session.exited) {
       sendJson(res, 503, {
         error: 'pi is not installed or not on PATH. Install pi, or turn off agent mode.',
@@ -142,6 +187,39 @@ export function registerPiRoutes(stack) {
     });
   });
 
+  // Host-tool bridge: pi runs `pi/bin/openbloom` to show a canvas in the chat window.
+  stack.use('/api/pi/tool', async (req, res) => {
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { error: 'Method not allowed' });
+      return;
+    }
+    let body;
+    try {
+      const buf = await readRequestBuffer(req, 512 * 1024);
+      body = JSON.parse(buf.toString('utf-8') || '{}');
+    } catch {
+      sendJson(res, 400, { error: 'Invalid JSON body' });
+      return;
+    }
+    const chatId = typeof body.chatId === 'string' ? body.chatId : '';
+    const name = typeof body.name === 'string' ? body.name : '';
+    const args = body.args && typeof body.args === 'object' ? body.args : {};
+    if (!HOST_TOOLS.has(name)) {
+      sendJson(res, 400, { error: `unknown tool: ${name}` });
+      return;
+    }
+
+    const session = getExistingPiSession(chatId);
+    const token = req.headers['x-pi-token'];
+    if (!session || session.exited || !token || token !== session.toolToken) {
+      sendJson(res, 403, { error: 'invalid tool token' });
+      return;
+    }
+
+    session.emit({ type: 'host_tool_call', name, args });
+    sendJson(res, 200, { ok: true });
+  });
+
   // Live session feed for the Pi app: every event, including runs started from chat.
   stack.use('/api/pi/events', (req, res) => {
     if (req.method !== 'GET') {
@@ -161,12 +239,18 @@ export function registerPiRoutes(stack) {
     try {
       mkdirSync(cwd, { recursive: true });
       mkdirSync(join(cwd, 'pi', 'artifacts'), { recursive: true });
+      ensureToolScript(cwd);
     } catch (err) {
       sendJson(res, 500, { error: `Could not create session folder: ${String(err)}` });
       return;
     }
 
-    const session = getPiSession({ chatId, cwd, args: sessionArgs(chatId) });
+    const session = getPiSession({
+      chatId,
+      cwd,
+      args: sessionArgs(chatId),
+      env: { OPENROOM_PI_TOOL_URL: `http://${req.headers.host}/api/pi/tool` },
+    });
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache, no-transform',

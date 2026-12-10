@@ -77,7 +77,7 @@ import { logger } from '@/lib/logger';
 import { getImageGenToolDefinitions, getVisionToolDefinitions } from '@/lib/imageGenTools';
 import { captureUiScreenshot } from '@/lib/uiScreenshot';
 import { getHtmlAppToolDefinitions } from '@/lib/htmlAppTools';
-import { getCanvasToolDefinitions, type CanvasPayload } from '@/lib/canvasTools';
+import { getCanvasToolDefinitions, parseCanvasArgs, type CanvasPayload } from '@/lib/canvasTools';
 import { SANDBOX_BRIDGE } from '@/lib/sandboxBridge';
 import {
   createCanvasEntry,
@@ -739,6 +739,9 @@ const ChatPanel: React.FC<{
     [centerCanvas, persistCanvasOpenState],
   );
 
+  const openCanvasRef = useRef<(payload: CanvasPayload) => void>(() => {});
+  openCanvasRef.current = openCanvas;
+
   useEffect(() => {
     const entries = getCanvasEntries(character.id);
     setCanvasHistory(entries);
@@ -870,6 +873,28 @@ const ChatPanel: React.FC<{
   });
   const agentModeRef = useRef(agentMode);
   agentModeRef.current = agentMode;
+  useEffect(() => {
+    if (!agentMode || !activeChatId) return;
+    const source = new EventSource(
+      `/api/pi/events?chatId=${encodeURIComponent(activeChatId)}&sessionPath=${encodeURIComponent(sessionPath)}`,
+    );
+    source.onmessage = (message) => {
+      let event: Record<string, unknown>;
+      try {
+        event = JSON.parse(message.data) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      if (event.type === 'host_tool_call' && event.name === 'show_canvas') {
+        try {
+          openCanvasRef.current(parseCanvasArgs((event.args ?? {}) as Record<string, string>));
+        } catch {
+          // ignore malformed canvas payloads
+        }
+      }
+    };
+    return () => source.close();
+  }, [agentMode, activeChatId, sessionPath]);
   const [composerMenuPos, setComposerMenuPos] = useState<{ left: number; bottom: number } | null>(
     null,
   );

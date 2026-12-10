@@ -7,16 +7,19 @@
  * aborted request sends `abort` instead of killing pi.
  */
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
 
 const IDLE_MS = 15 * 60 * 1000;
 const RECENT_LIMIT = 400;
 
 export class PiRpcSession {
-  constructor({ chatId, cwd, args }) {
+  constructor({ chatId, cwd, args, env }) {
     this.chatId = chatId;
     this.cwd = cwd;
     this.args = args;
+    this.env = env;
+    this.toolToken = randomBytes(16).toString('hex');
     this.child = null;
     this.listeners = new Set();
     this.recent = [];
@@ -31,7 +34,12 @@ export class PiRpcSession {
   start() {
     this.child = spawn('pi', ['--mode', 'rpc', ...this.args], {
       cwd: this.cwd,
-      env: process.env,
+      env: {
+        ...process.env,
+        ...this.env,
+        OPENROOM_PI_TOOL_TOKEN: this.toolToken,
+        OPENROOM_CHAT_ID: this.chatId,
+      },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     this.child.stdout.on('data', (chunk) => this.onData(chunk));
@@ -149,12 +157,17 @@ export class PiRpcSession {
 
 const sessions = new Map();
 
-export function getPiSession({ chatId, cwd, args }) {
+export function getPiSession({ chatId, cwd, args, env }) {
   const existing = sessions.get(chatId);
   if (existing && !existing.exited) return existing;
-  const session = new PiRpcSession({ chatId, cwd, args }).start();
+  const session = new PiRpcSession({ chatId, cwd, args, env }).start();
   sessions.set(chatId, session);
   return session;
+}
+
+export function getExistingPiSession(chatId) {
+  const session = sessions.get(chatId);
+  return session && !session.exited ? session : null;
 }
 
 export function dropPiSession(chatId) {

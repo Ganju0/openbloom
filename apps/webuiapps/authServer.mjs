@@ -560,6 +560,10 @@ export async function authMiddleware(req, res, next) {
     next();
     return;
   }
+  if (pathname === '/api/pi/tool' && req.headers['x-pi-token']) {
+    next();
+    return;
+  }
   if (isAsset(pathname)) {
     next();
     return;
